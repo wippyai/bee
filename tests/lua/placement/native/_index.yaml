@@ -748,7 +748,7 @@ entries:
       provider.options.folder_trust: {kind: declared}
     executables: {}
     environment: {}
-- name: agy_trust_launch_policy
+- name: driver_trust_launch_policy
   kind: registry.entry
   meta: {type: bee.launch_policy, test_support: true}
   data:

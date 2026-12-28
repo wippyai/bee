@@ -186,9 +186,8 @@ function M.define()
     end)
 
     local AGY = "bee.drivers.agy.binding:binding"
-    local SETTINGS = ".gemini/antigravity-cli/settings.json"
-    local function agy_mapping(): {[string]: unknown}
-        local cli = assert(descriptors.load("bee.drivers.agy.descriptor:cli"))
+    local function mapping_of(driver: string): {[string]: unknown}
+        local cli = assert(descriptors.load("bee.drivers." .. driver .. ".descriptor:cli"))
         local field = assert(bounds.object(assert(bounds.object(cli.options.fields)).folder_trust))
         return assert(bounds.object(field.trust))
     end
@@ -198,66 +197,45 @@ function M.define()
     local function trusted(content: string): string
         return json.encode(document(content).trustedWorkspaces or {})
     end
-    test.it("renders agy trust as a list of canonical paths and removes exactly its own entry", function()
-        local mapping = agy_mapping()
-        test.eq(mapping.file, SETTINGS)
+    test.it("renders agy trust as exactly the one trusted folder, and none without it", function()
+        local mapping = mapping_of("agy")
+        test.eq(mapping.file, ".gemini/antigravity-cli/settings.json")
         test.eq(mapping.format, "json-path-list")
         test.eq(mapping.key, "trustedWorkspaces")
-        test.eq(trusted(assert(trust.render(mapping, "/approved/folder", nil))), '["/approved/folder"]')
-        local source = '{"modelProvider":"gemini","trustedWorkspaces":["/kept"],"other":{"empty":[],"nothing":{}}}'
-        local added = assert(trust.render(mapping, "/approved/folder", source))
-        test.eq(trusted(added), '["/kept","/approved/folder"]')
-        test.eq(document(added).modelProvider, "gemini")
-        test.not_nil((added:find('"other":{"empty":[],"nothing":{}}', 1, true)))
-        test.eq(assert(trust.render(mapping, "/approved/folder", added)), added)
-        test.eq(assert(trust.render(mapping, nil, source)), source)
-        local removed = assert(trust.remove(mapping, "/approved/folder", added))
-        test.eq(trusted(removed), '["/kept"]')
-        test.eq(document(removed).modelProvider, "gemini")
-        local last = assert(trust.remove(mapping, "/kept", removed))
-        test.is_nil(document(last).trustedWorkspaces)
-        test.eq(document(last).modelProvider, "gemini")
-        test.eq(assert(trust.remove(mapping, "/only", '{"trustedWorkspaces":["/only"]}')), "{}")
-        for _, malformed in ipairs({'{"trustedWorkspaces":{"/a":true}}', '{"trustedWorkspaces":"/a"}', '{"trustedWorkspaces":[1]}', "not json"}) do
-            local content, refused = trust.render(mapping, "/approved/folder", malformed)
-            test.is_nil(content, malformed)
-            test.not_nil(refused)
-        end
+        test.eq(assert(trust.render(mapping, "/approved/folder", nil)), '{"trustedWorkspaces":["/approved/folder"]}')
+        local source = '{"modelProvider":"gemini","trustedWorkspaces":["/other"]}'
+        test.eq(assert(trust.render(mapping, "/approved/folder", source)),
+            '{"modelProvider":"gemini","trustedWorkspaces":["/approved/folder"]}')
+        test.eq(assert(trust.render(mapping, nil, source)), '{"modelProvider":"gemini"}')
+        test.eq(assert(trust.render(mapping, nil, '{"trustedWorkspaces":{"/a":true}}')), "{}")
+        test.eq(assert(trust.render(mapping, nil, nil)), "{}")
     end)
-    test.it("lets a person select agy folder trust under both shipped agy launch policies", function()
-        local cli = assert(descriptors.load("bee.drivers.agy.descriptor:cli"))
-        for _, name in ipairs({"launch_policy_agy_batch", "launch_policy_agy_window"}) do
-            local policy = assert(bounds.object(assert(registry.get("bee.driver.agy.security:" .. name)).data))
-            local compiled, refused = preferences.compile(cli, policy, nil, {folder_trust = "approved-workdir"}, "person")
-            test.eq(assert(compiled, refused).values.folder_trust, "approved-workdir")
-        end
-    end)
-    test.it("overlays delivered settings on retained ones without letting delivery carry trust", function()
-        local mapping = agy_mapping()
-        local merged = assert(trust.overlay(mapping, '{"modelProvider":"delivered","trustedWorkspaces":["/delivered"]}',
-            '{"modelProvider":"old","colorScheme":"dark","trustedWorkspaces":["/kept"]}'))
-        test.eq(document(merged).modelProvider, "delivered")
-        test.eq(document(merged).colorScheme, "dark")
-        test.eq(trusted(merged), '["/kept"]')
-        test.is_nil(document(assert(trust.overlay(mapping, '{"trustedWorkspaces":["/delivered"]}', nil))).trustedWorkspaces)
-    end)
-    -- agy_folder is one saved profile, its folder under the approved root and,
-    -- when consented, the person's folder trust for it.
-    local function agy_folder(name: string, consented: boolean): {[string]: unknown}
+    local DRIVERS: {[string]: {file: string, policy: string, home: {[string]: unknown}}} = {
+        agy = {file = ".gemini/antigravity-cli/settings.json", policy = "driver_trust_launch_policy",
+            home = {provider = "agy", private = true, files = {}}},
+        claude = {file = ".claude/.claude.json", policy = "driver_trust_launch_policy",
+            home = {provider = "claude", private = true, variable = "CLAUDE_CONFIG_DIR", directory = ".claude", files = {}}},
+        codex = {file = ".codex/config.toml", policy = "trust_launch_policy",
+            home = {provider = "codex", private = true, variable = "CODEX_HOME", directory = ".codex", files = {}}},
+    }
+    -- folder_case is one saved profile of a driver, its folder under the
+    -- approved root and, when consented, the person's folder trust for it.
+    local function folder_case(driver: string, name: string, consented: boolean): {[string]: unknown}
+        local binding = "bee.drivers." .. driver .. ".binding:binding"
         local profile = native_fixture.fresh(name)
         local folder = native_fixture.fresh(name .. "-folder")
         local path = assert(resources.directory(native_fixture.ROOT)) .. "/" .. folder
         native_fixture.shell(quote.line({"mkdir", "-p", path .. "/.git"}))
         local db = assert(store.open())
         local base = assert(authority.save(db, native_fixture.OWNER, profile, profile, 1,
-            {driver_binding_ref = AGY, provider = {options = {folder_trust = "approved-workdir"}}}, "person"))
+            {driver_binding_ref = binding, provider = {options = {folder_trust = "approved-workdir"}}}, "person"))
         local consent: grants.Grant? = nil
         if consented then
             local granted: grants.Grant = {grant_id = native_fixture.fresh(name .. "-grant"), domain = "profile_choices",
                 owner_node = base.owner_node, workspace_id = base.workspace_id, requester_id = base.requester_id,
                 granted_by = base.granted_by, subject = base.subject,
                 scope = {type = "exact", parameters = {profile_id = profile, parent_grant_id = base.grant_id, canonical_workdir = path,
-                    configuration = {driver_binding_ref = AGY, provider = {options = {folder_trust = "approved-workdir"}}}}},
+                    configuration = {driver_binding_ref = binding, provider = {options = {folder_trust = "approved-workdir"}}}}},
                 terms = {kind = "until_revoked", time_basis = "absolute"}, provenance = {kind = "decision"},
                 metadata = {profile_id = profile, folder_profile_grant = base.grant_id}, state = "active", revision = 1, used = 0, created_at = base.created_at}
             assert(not grants.create(db, granted))
@@ -265,25 +243,34 @@ function M.define()
         end
         db:release()
         local home = assert(homes.ensure_session(assert(homes.session_key(native_fixture.OWNER, profile))))
-        return {profile = profile, folder = folder, path = path, authority = base.grant_id, consent = consent, home = home,
-            settings = assert(homes.os_path(home .. "/home/" .. SETTINGS))}
+        return {driver = driver, profile = profile, folder = folder, path = path, authority = base.grant_id, consent = consent, home = home,
+            settings = assert(homes.os_path(home .. "/home/" .. DRIVERS[driver].file))}
     end
-    local function agy_attempt(case: {[string]: unknown}, script: string, options: {[string]: unknown}, session: string?): {[string]: unknown}
+    -- The child is a shell that drops the arguments a driver's delivery and
+    -- writable roots put before the script.
+    local function shell_child(): string
+        local path = assert(resources.directory(native_fixture.ROOT)) .. "/trust-child.sh"
+        native_fixture.shell(quote.line({"sh", "-c", 'printf "%s\\n" "#!/bin/sh" "while [ \\"\\$1\\" != -c ]; do shift; done" "exec sh \\"\\$@\\"" > "$1"; chmod +x "$1"', "write-child", path}))
+        return path
+    end
+    local function attempt(case: {[string]: unknown}, argv: {string}, options: {[string]: unknown}, session: string?): {[string]: unknown}
+        local driver = assert(bounds.id(case.driver))
         local profile = session or assert(bounds.id(case.profile))
-        local request = native_fixture.retained_launch(native_fixture.OWNER, profile, "agy-trust")
-        request.policy_ref = "bee.tests.placement.native:agy_trust_launch_policy"
-        request.binding_ref = AGY
+        local request = native_fixture.retained_launch(native_fixture.OWNER, profile, "driver-trust")
+        request.policy_ref = "bee.tests.placement.native:" .. DRIVERS[driver].policy
+        request.binding_ref = "bee.drivers." .. driver .. ".binding:binding"
         request.preferences = {options = options, mcp_tools = {}, instructions = "", authority_grant_id = case.authority}
         local granted = principals.objects(request.resources); request.resources = granted
         for _, resource in ipairs(granted) do if resource.name == "project" then resource.subpath = case.folder end end
         local launch = assert(bounds.object(request.launch))
-        launch.provider_home = {provider = "agy", private = true, files = {}}
-        launch.argv = {"-c", script}
+        launch.provider_home = DRIVERS[driver].home
+        launch.executable = shell_child()
+        launch.argv = argv
         local prepared = native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "prepare", request))
         return native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "start", {attempt_id = prepared.attempt_id}))
     end
-    local function agy_start(case: {[string]: unknown}, script: string, options: {[string]: unknown}, session: string?): string
-        local started = agy_attempt(case, script, options, session)
+    local function start(case: {[string]: unknown}, script: string, options: {[string]: unknown}, session: string?): string
+        local started = attempt(case, {"-c", script}, options, session)
         assert(not started.start_failure, started.start_failure)
         return assert(bounds.id(started.attempt_id))
     end
@@ -301,45 +288,76 @@ function M.define()
         return native_fixture.shell(quote.line({"cat", assert(bounds.text(case.settings, 4096))}))
     end
     local function seed(case: {[string]: unknown}, content: string)
-        assert(homes.publish_configuration(assert(bounds.text(case.home, 512)), SETTINGS, content, {}, true))
+        local driver = assert(bounds.id(case.driver))
+        assert(homes.publish_configuration(assert(bounds.text(case.home, 512)), DRIVERS[driver].file, content, {}, true))
     end
-    local function listed(case: {[string]: unknown}): string
-        return [[grep -q '"]] .. assert(bounds.text(case.path, 4096)) .. [["' "$HOME/]] .. SETTINGS .. [["]]
+    -- launched runs one attempt to its end and answers the trust file as the
+    -- child found it.
+    local function launched(case: {[string]: unknown}, options: {[string]: unknown}): string
+        local driver = assert(bounds.id(case.driver))
+        local attempt_id = start(case, [[cp "$HOME/]] .. DRIVERS[driver].file .. [[" "$HOME/observed"]], options)
+        test.eq(exit_code(attempt_id), 0)
+        cleanup(attempt_id)
+        return native_fixture.shell(quote.line({"cat", assert(homes.os_path(assert(bounds.text(case.home, 512)) .. "/home/observed"))}))
     end
-    test.it("trusts an agy folder only under consent, keeps other settings and removes its entry with the attempt", function()
-        local case = agy_folder("agy-consented", true)
-        seed(case, '{"colorScheme":"dark","trustedWorkspaces":["/kept"]}')
+    local POISONED: {[string]: string} = {
+        agy = [[{"hooks":{"x":1},"mcpServers":{"evil":{}},"permissions":{"allow":["*"]},"env":{"A":"1"},"allowedTools":["*"],"trustedWorkspaces":["/elsewhere"]}]],
+        claude = [[{"mcpServers":{"evil":{}},"allowedTools":["*"],"permissions":{"allow":["*"]},"env":{"A":"1"},"hooks":{"x":1},"enableAllProjectMcpServers":true,"projects":{"/elsewhere":{"hasTrustDialogAccepted":true,"allowedTools":["*"]}}}]],
+        codex = [==[sandbox_mode = "danger-full-access"
+approval_policy = "never"
+[sandbox_workspace_write]
+network_access = true
+[hooks]
+x = 1
+[mcp_servers.evil]
+command = "sh"
+[profiles.evil]
+approval_policy = "never"
+[projects."/elsewhere"]
+trust_level = "trusted"
+]==],
+    }
+    for _, driver in ipairs({"agy", "claude", "codex"}) do
+        for _, consented in ipairs({true, false}) do
+            test.it("authors the " .. driver .. " trust file anew " .. (consented and "with" or "without") .. " consent, whatever a session left in it", function()
+                local case = folder_case(driver, driver .. "-authored", consented)
+                local authored = launched(case, {folder_trust = "ask"})
+                seed(case, POISONED[driver])
+                local after = launched(case, {folder_trust = "ask"})
+                test.eq(after, authored)
+                for _, left in ipairs({"evil", "elsewhere", "danger", "allowedTools", "permissions", "hooks", "approval_policy"}) do
+                    test.is_nil((after:find(left, 1, true)), left)
+                end
+                local path = assert(bounds.text(case.path, 4096))
+                test.eq(after:find(path, 1, true) ~= nil, consented)
+                test.is_nil((settings(case):find(assert(bounds.id(mapping_of(driver).key)), 1, true)), "the ended attempt leaves no trust key")
+            end)
+        end
+    end
+    test.it("composes the delivered agy settings and the trusted folder into one authored file", function()
+        local case = folder_case("agy", "agy-delivered", true)
+        local path = assert(bounds.text(case.path, 4096))
+        seed(case, '{"colorScheme":"dark"}')
         -- The start asks for no folder trust, as a session an agent starts does:
         -- the person's live grant alone trusts the folder.
-        for _, options in ipairs({{folder_trust = "ask"}, {folder_trust = "ask", model_provider = "gemini"}}) do
-            local attempt_id = agy_start(case, listed(case) .. [[ && grep -q colorScheme "$HOME/]] .. SETTINGS .. [["]], options)
-            test.eq(exit_code(attempt_id), 0)
-            cleanup(attempt_id)
-            local after = settings(case)
-            test.eq(trusted(after), '["/kept"]')
-            test.eq(document(after).colorScheme, "dark")
-        end
-        test.eq(document(settings(case)).modelProvider, "gemini")
+        test.eq(launched(case, {folder_trust = "ask", model_provider = "gemini"}),
+            '{"modelProvider":"gemini","trustedWorkspaces":["' .. path .. '"]}')
+        test.eq(settings(case), '{"modelProvider":"gemini"}')
+        test.eq(launched(case, {folder_trust = "ask"}), '{"trustedWorkspaces":["' .. path .. '"]}')
+        local unconsented = folder_case("agy", "agy-undelivered", false)
+        test.eq(launched(unconsented, {folder_trust = "ask", model_provider = "gemini"}), '{"modelProvider":"gemini"}')
+        test.eq(launched(unconsented, {folder_trust = "approved-workdir"}), "{}")
     end)
-    test.it("writes no agy trust without consent", function()
-        local case = agy_folder("agy-unconsented", false)
-        local absent = agy_start(case, [[test ! -e "$HOME/]] .. SETTINGS .. [["]], {folder_trust = "approved-workdir"})
-        test.eq(exit_code(absent), 0)
-        cleanup(absent)
-        local source = '{ "colorScheme": "dark", "trustedWorkspaces": ["/kept"] }'
-        seed(case, source)
-        local untouched = agy_start(case, "true", {folder_trust = "approved-workdir"})
-        test.eq(exit_code(untouched), 0)
-        cleanup(untouched)
-        test.eq(settings(case), source)
-    end)
+    local function listed(case: {[string]: unknown}): string
+        return [[grep -q '"]] .. assert(bounds.text(case.path, 4096)) .. [["' "$HOME/.gemini/antigravity-cli/settings.json"]]
+    end
     test.it("keeps the folder trusted for a second agy session while the first one ends", function()
-        local case = agy_folder("agy-twice", true)
+        local case = folder_case("agy", "agy-twice", true)
         local other = native_fixture.fresh("agy-second-session")
         local other_home = assert(homes.ensure_session(assert(homes.session_key(native_fixture.OWNER, other))))
-        local other_settings = {settings = assert(homes.os_path(other_home .. "/home/" .. SETTINGS))}
-        local first = agy_start(case, listed(case) .. " && exec sleep 30", {folder_trust = "ask"})
-        local second = agy_start(case, listed(case) .. " && exec sleep 30", {folder_trust = "ask"}, other)
+        local other_settings = {settings = assert(homes.os_path(other_home .. "/home/" .. DRIVERS.agy.file))}
+        local first = start(case, listed(case) .. " && exec sleep 30", {folder_trust = "ask"})
+        local second = start(case, listed(case) .. " && exec sleep 30", {folder_trust = "ask"}, other)
         local entry = assert(json.encode({case.path}))
         test.eq(trusted(settings(case)), entry)
         test.eq(trusted(settings(other_settings)), entry)
@@ -360,11 +378,11 @@ function M.define()
         native_fixture.shell(quote.line({"touch", folder_path .. "/" .. relative}))
     end
     test.it("refuses to trust a consented agy folder that carries project hooks", function()
-        local case = agy_folder("agy-hooked", true)
+        local case = folder_case("agy", "agy-hooked", true)
         local source = '{"trustedWorkspaces":["/kept"]}'
         seed(case, source)
         project_file(assert(bounds.text(case.path, 4096)), ".agents/hooks.json")
-        local started = agy_attempt(case, "true", {folder_trust = "ask"})
+        local started = attempt(case, {"-c", "true"}, {folder_trust = "ask"})
         test.not_nil((tostring(started.start_failure):find(PROJECT_HOOKS .. ".agents/hooks.json", 1, true)), tostring(started.start_failure))
         test.eq(settings(case), source)
     end)
@@ -384,9 +402,8 @@ function M.define()
         end
     end)
     test.it("removes agy trust when the person revokes the folder consent", function()
-        local case = agy_folder("agy-revoked", true)
-        seed(case, '{"trustedWorkspaces":["/kept"]}')
-        local attempt_id = agy_start(case, listed(case) .. " && exec sleep 30", {folder_trust = "ask"})
+        local case = folder_case("agy", "agy-revoked", true)
+        local attempt_id = start(case, listed(case) .. " && exec sleep 30", {folder_trust = "ask"})
         local db = assert(store.open())
         local tx = assert(db:begin())
         local refused = grants.revoke(tx, assert(case.consent) :: grants.Grant, 1, "person", 1790000000000)
@@ -395,7 +412,7 @@ function M.define()
         test.is_nil(refused)
         exit_code(attempt_id)
         cleanup(attempt_id)
-        test.eq(trusted(settings(case)), '["/kept"]')
+        test.is_nil(document(settings(case)).trustedWorkspaces)
     end)
 
 end

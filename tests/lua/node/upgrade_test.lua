@@ -40,24 +40,31 @@ local function rows_until(view: tty.Viewport, text: string): boolean
     end
 end
 
+-- commit_owner commits changes that give the owner the entry's source, and
+-- returns once the owner serves from it: a changed source upgrades the owner,
+-- whose start it announces.
+local function commit_owner(changes: registry.Changes, entry: registry.Entry)
+    local current = assert(registry.get(OWNER))
+    local upgrades = (current.data :: {[string]: unknown}).source ~= (entry.data :: {[string]: unknown}).source
+    local ready = assert(process.listen("bee.test.node.ready", {message = true}))
+    assert(process.registry.register("bee.test.node.ready"))
+    assert(changes:update(entry))
+    assert(changes:apply())
+    if upgrades then assert(channel.select({ready:case_receive()}).ok, "owner upgrade observation closed") end
+    assert(process.registry.unregister("bee.test.node.ready"))
+    process.unlisten(ready)
+end
+
 -- edit_owner applies a change to the owner's source, which makes the running
 -- owner outdated.
 local function edit_owner()
-    local ready = assert(process.listen("bee.test.owner.upgraded", {message = true}))
     local snapshot = assert(registry.snapshot())
     local entry = assert(snapshot:get(OWNER))
     local data = entry.data :: {[string]: unknown}
     local changed: {[string]: unknown} = {}
     for key, value in pairs(data) do changed[key] = value end
-    changed.source = (tostring(data.source):gsub('    logger:info%("Node ready",',
-        '    assert(process.send(' .. string.format("%q", tostring(process.pid())) ..
-        ', "bee.test.owner.upgraded", {}))\n    logger:info("Node ready",', 1))
-    local changes = snapshot:changes()
-    assert(changes:update({id = OWNER, kind = entry.kind, meta = entry.meta, data = changed}))
-    assert(changes:apply())
-    local selected = channel.select({ready:case_receive()})
-    process.unlisten(ready)
-    assert(selected.ok, "owner upgrade observation closed")
+    changed.source = tostring(data.source) .. "\n-- edited\n"
+    commit_owner(snapshot:changes(), {id = OWNER, kind = entry.kind, meta = entry.meta, data = changed})
 end
 
 local function define_tests()
@@ -103,8 +110,7 @@ local function define_tests()
             while next(waiting) do waiting[tostring(next_event(events, "closed").id)] = nil end
             local restore = assert(registry.snapshot()):changes()
             assert(restore:update(original))
-            assert(restore:update(owner))
-            assert(restore:apply())
+            commit_owner(restore, owner)
             view:close()
             process.unlisten(stopping)
             process.unlisten(events)
@@ -136,9 +142,7 @@ local function define_tests()
             test.eq(kept.request_id, asked.request_id)
             test.eq(kept.title, "Name?")
             call("close", {id = id, force = true})
-            local restore = assert(registry.snapshot()):changes()
-            assert(restore:update(owner))
-            assert(restore:apply())
+            commit_owner(assert(registry.snapshot()):changes(), owner)
         end)
 
         test.it("keeps its process, apps, viewports and watchers across a code change", function()
@@ -179,9 +183,7 @@ local function define_tests()
             test.eq(next_event(events, "closed").id, id)
             view:close()
             process.unlisten(events)
-            local restore = assert(registry.snapshot()):changes()
-            assert(restore:update(owner))
-            assert(restore:apply())
+            commit_owner(assert(registry.snapshot()):changes(), owner)
         end)
     end)
 end

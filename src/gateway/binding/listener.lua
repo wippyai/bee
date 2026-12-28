@@ -162,7 +162,7 @@ function M.check_authority(tx: sql.Transaction, rows: {Row}?, read_error: unknow
     local generation = row and bounds.count(row.credential_generation)
     local facts = row and liveness.facts(row)
     if not row or epoch == nil or generation == nil or not facts
-        or generation ~= binding.credential_generation or not live(facts) then
+        or generation ~= binding.credential_generation or facts.sealed or not live(facts) then
         return fail("DENIED", denied_message)
     end
     local listener_rows, listener_error = listener_store.state(tx)

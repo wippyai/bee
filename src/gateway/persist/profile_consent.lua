@@ -11,7 +11,7 @@ local M = {}
 -- authority.
 function M.in_use(db: sql.DB | sql.Transaction, grant_id: string, now: integer): (boolean?, string?)
     local rows, err = db:query([[SELECT 1 AS found FROM bee_gateway_bindings b JOIN bee_gateway_surfaces s ON s.binding_id = b.binding_id
-        WHERE json_extract(s.surface_json, '$.authority_grant_id') = ? AND ]] .. liveness.condition .. " LIMIT 1",
+        WHERE json_extract(s.surface_json, '$.authority_grant_id') = ? AND ]] .. liveness.intake .. " LIMIT 1",
         {grant_id, clock.stamp(now)})
     if not rows or err then return nil, "read binding consent use: " .. tostring(err) end
     return #rows > 0, nil

@@ -113,7 +113,8 @@ function M.observe(tx: sql.Transaction | sql.DB, grant: Grant): string?
     if #rows == 0 then grant.state = "revoked"; return nil end
     local facts = liveness.facts(rows[1])
     if not facts then return "grant connection is corrupt" end
-    if not liveness.held(facts) then grant.state = "revoked"; return nil end
+    -- A sealed connection opens nothing more, so what it was granted ends.
+    if facts.sealed or not liveness.held(facts) then grant.state = "revoked"; return nil end
     -- The expiry of the connection bounds the grant.
     if facts.expires_at == nil then return nil end
     local instant = clock.parse(facts.expires_at)
@@ -231,7 +232,7 @@ local function holds(tx: sql.Transaction | sql.DB, grant: Grant, holder: string,
     if grant.requester_id == holder then return true end
     if grant.domain ~= "profile_choices" then return false end
     local rows = tx:query([[SELECT 1 FROM bee_gateway_bindings b JOIN bee_gateway_surfaces s ON s.binding_id = b.binding_id
-        WHERE b.subject = ? AND json_extract(s.surface_json,'$.authority_grant_id') = ? AND ]] .. liveness.condition .. " LIMIT 1",
+        WHERE b.subject = ? AND json_extract(s.surface_json,'$.authority_grant_id') = ? AND ]] .. liveness.intake .. " LIMIT 1",
         {holder,grant.grant_id,clock.stamp(now)})
     return rows ~= nil and #rows == 1
 end

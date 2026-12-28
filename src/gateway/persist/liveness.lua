@@ -1,11 +1,14 @@
 -- MIT. Whether a gateway binding is live, decided from recorded state alone: it
--- is not revoked, not sealed and not expired, and a binding that a placement
+-- is not revoked and not expired, and a binding that a placement
 -- attempt backs has that attempt connected and never stopped. A stop that was
 -- asked for, or the exit of the agent, stays recorded on the attempt, so a
 -- binding does not come back when its stopped attempt is later uncertain. A
 -- binding that names no placement attempt lives until its expiry, so one
 -- without an expiry is not live.
--- condition and live are the two forms of this rule; liveness_test proves that
+-- A seal is not part of the rule: it ends intake and keeps the credentials.
+-- What takes something new from a binding (a hook, a call, a grant, a name)
+-- also requires that it is not sealed.
+-- condition and live are the two forms of the rule; liveness_test proves that
 -- they agree.
 local time = require("time")
 local transitions = require("transitions")
@@ -19,9 +22,11 @@ type Facts = {revoked: boolean, sealed: boolean, placement_backed: boolean, expi
 M.stopped = "(a.stop_reason IS NOT NULL OR a.exit_source IS NOT NULL)"
 -- condition is the rule on a bee_gateway_bindings row named b. Its one
 -- parameter is the present time.
-M.condition = "b.revoked_at IS NULL AND b.sealed_at IS NULL AND (b.expires_at IS NULL OR b.expires_at > ?) AND " ..
+M.condition = "b.revoked_at IS NULL AND (b.expires_at IS NULL OR b.expires_at > ?) AND " ..
     "CASE b.placement_backed WHEN 1 THEN EXISTS (SELECT 1 FROM bee_attempts a WHERE a.attempt_id = b.attempt_id " ..
     "AND a.execution_state NOT IN " .. transitions.DISCONNECTED .. " AND NOT " .. M.stopped .. ") ELSE b.expires_at IS NOT NULL END"
+-- intake is the condition on a binding that still takes something new.
+M.intake = M.condition .. " AND b.sealed_at IS NULL"
 -- facts reads what the rule needs from a binding row joined with the state of
 -- its attempt as attempt_state and attempt_stopped. A row without recorded
 -- provenance has none.
@@ -36,7 +41,6 @@ end
 -- be used before its expiry, and why not.
 function M.held(facts: Facts): (boolean, string)
     if facts.revoked then return false, "binding is revoked" end
-    if facts.sealed then return false, "binding is sealed" end
     if facts.placement_backed then
         if facts.attempt_stopped or not transitions.connects(facts.attempt_state) then return false, "the attempt of this binding ended" end
     elseif facts.expires_at == nil then

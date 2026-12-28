@@ -24,7 +24,7 @@ end
 function M.workspace_name_conflict(tx: sql.Transaction, workspace_id: string, workspace_name: string,
     action_id: string, listener_epoch: integer, now: string)
     return tx:query("SELECT b.action_id FROM bee_gateway_bindings b WHERE b.workspace_id = ? AND b.workspace_name = ? AND b.action_id <> ? AND b.epoch = ? AND " ..
-        liveness.condition .. " LIMIT 1", {workspace_id, workspace_name, action_id, listener_epoch, now})
+        liveness.intake .. " LIMIT 1", {workspace_id, workspace_name, action_id, listener_epoch, now})
 end
 
 function M.insert(tx: sql.Transaction, binding_id: string, subject: string, action_id: string, attempt_id: string,

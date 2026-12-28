@@ -110,6 +110,7 @@ local function admit_fenced(ttl_ms: integer?, workspace_name: string?): (gateway
         owner_incarnation = 1,
         carrier_epoch = 1,
         tools = profile.tools,
+        hooks = {"PostToolUse"},
         surface = profile.surface,
         workspace_id = WORKSPACE,
         workspace_name = workspace_name or identity,
@@ -294,6 +295,40 @@ local function define_tests()
                 db:release()
                 test.eq(value(gateway.check({binding_id = first.binding_id})).valid, false)
                 test.is_true(value(gateway.check({binding_id = second.binding_id})).valid == true)
+            end)
+        end)
+        test.it("keeps the credentials of a sealed binding and admits nothing new under it", function()
+            with_clean_listener(function()
+                local name = "sealed-" .. assert(uuid.v7()):sub(-12)
+                value(gateway.open({address = assert(gateway.endpoint())}))
+                local binding, token, action_id = admit_fenced(nil, name)
+                local transport = {attempt_id = binding.attempt_id, carrier_epoch = binding.carrier_epoch, binding_id = binding.binding_id}
+                local surface = assert((gateway.surface(binding)))
+                local function read_hook(tool_use_id: string): {[string]: unknown}
+                    return {hook_event_name = "PostToolUse", tool_name = "Read", tool_use_id = tool_use_id,
+                        tool_input = {file_path = "/work/a.txt"}, tool_response = {type = "text"}}
+                end
+                local queued = value(gateway.submit_hook(binding, read_hook("before-seal"), "hook"))
+                value(gateway.seal({binding_id = binding.binding_id}))
+                test.is_true(value(gateway.check({binding_id = binding.binding_id})).valid == true)
+                test.not_nil((gateway.authenticate(token, action_id, "tool")))
+                value(gateway.reissue({binding_id = binding.binding_id, expected_generation = 1}))
+                local authorized = value(gateway.authorize_materialization(transport))
+                local minted = value(gateway.materialize({attempt_id = binding.attempt_id, carrier_epoch = binding.carrier_epoch,
+                    binding_id = binding.binding_id, materialization_key = assert(bounds.id(authorized.materialization_key))}))
+                test.eq(error_code(gateway.admit_call(binding, surface, "thread_message")), "DENIED")
+                test.eq(error_code(gateway.select_surface(binding, surface.revision, {}, {})), "DENIED")
+                -- The hook client authenticates and reads what it sent; it sends
+                -- nothing new.
+                local client = assert((gateway.authenticate(assert(bounds.text(minted.hook_token, 128)), action_id, "hook")))
+                local status = value(gateway.hook_status(client, assert(bounds.id(queued.event_id))))
+                test.eq(status.event_id, queued.event_id)
+                local refused = gateway.submit_hook(client, read_hook("after-seal"), "hook")
+                test.eq(error_code(refused), "DENIED")
+                test.contains(tostring(assert(bounds.object(refused.error)).message), "intake is sealed")
+                -- A sealed binding opens nothing, so its name is free.
+                local second = admit_fenced(nil, name)
+                test.eq(second.workspace_name, name)
             end)
         end)
         test.it("frees the workspace name of a connection whose attempt ended", function()

@@ -44,6 +44,7 @@ local function define_tests()
             local db = open()
             local instant = assert(clock.parse(NOW))
             local expected: {[string]: boolean} = {}
+            local open_for_intake: {[string]: boolean} = {}
             local cases = 0
             for _, expiry in ipairs(EXPIRIES) do
                 for _, backed in ipairs({true, false}) do
@@ -56,7 +57,8 @@ local function define_tests()
                                         revoked and "revoked" or "unrevoked", sealed and "sealed" or "unsealed"}, ", ")
                                     local unexpired = expiry.name == "future" or (expiry.name == "none" and backed)
                                     local connected = CONNECTED[state] == true and stop.name == "never stopped"
-                                    expected[id] = not revoked and not sealed and unexpired and (not backed or connected)
+                                    expected[id] = not revoked and unexpired and (not backed or connected)
+                                    open_for_intake[id] = expected[id] and not sealed
                                     assert(db:execute("INSERT INTO bee_gateway_bindings VALUES (?, ?, ?, ?, ?, ?)",
                                         {id, attempt, backed and 1 or 0, expiry.at or sql.NULL, revoked and NOW or sql.NULL, sealed and NOW or sql.NULL}))
                                     cases = cases + 1
@@ -70,6 +72,10 @@ local function define_tests()
             for _, row in ipairs(assert(db:query("SELECT b.binding_id FROM bee_gateway_bindings b WHERE " .. liveness.condition, {NOW}))) do
                 selected[tostring(row.binding_id)] = true
             end
+            local intake: {[string]: boolean} = {}
+            for _, row in ipairs(assert(db:query("SELECT b.binding_id FROM bee_gateway_bindings b WHERE " .. liveness.intake, {NOW}))) do
+                intake[tostring(row.binding_id)] = true
+            end
             local rows = assert(db:query("SELECT b.*, a.execution_state AS attempt_state, (a.stop_reason IS NOT NULL OR a.exit_source IS NOT NULL) AS attempt_stopped FROM bee_gateway_bindings b LEFT JOIN bee_attempts a ON a.attempt_id = b.attempt_id"))
             test.eq(#rows, cases)
             for _, row in ipairs(rows) do
@@ -77,6 +83,8 @@ local function define_tests()
                 local facts = assert(liveness.facts(row))
                 local live, reason = liveness.live(facts, instant)
                 test.eq(selected[id] == true, expected[id], "SQL: " .. id)
+                test.eq(intake[id] == true, open_for_intake[id], "intake SQL: " .. id)
+                test.eq(live and not facts.sealed, open_for_intake[id], "intake Lua: " .. id)
                 test.eq(live, expected[id], "Lua: " .. id)
                 test.eq(reason == "", expected[id], "reason: " .. id .. ": " .. reason)
             end

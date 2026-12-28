@@ -31,7 +31,7 @@ use the selected Host address and port; localhost is accepted only for the same
 
 Every admitted attempt has one revocable binding for its subject, action,
 attempt, thread, host-assigned workspace name, owner incarnation, carrier epoch
-and exact tool set. A binding is live while it is not revoked, sealed or
+and exact tool set. A binding is live while it is not revoked or
 expired; admission records whether a placement attempt backs it, and such a
 binding is live only while that attempt is connected and was never asked to stop
 or seen to end. The binding of an external
@@ -48,7 +48,9 @@ exchange that key for the current credential generation. The gateway stores
 credential hashes and presentation metadata. Tokens are delivered only in the
 selected child environment, never in URLs, command arguments, records, evidence
 or logs. Reissue is compare-and-set and invalidates the prior generation.
-Revocation, seal, the end of the attempt, expiry, listener replacement and failed startup refuse later use.
+Revocation, the end of the attempt, expiry, listener replacement and failed startup refuse later use.
+A seal ends intake: a sealed binding takes no new hook, call or grant and keeps
+its credentials.
 
 Readiness makes a loopback request with a fresh nonce and verifies the current
 listener generation. A drain rejects new admissions and stops the listener at

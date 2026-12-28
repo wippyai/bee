@@ -318,8 +318,8 @@ function M.prepare(db: sql.DB, request: types.Spec, attempt_id: string, generati
                     end
                 end
             end
-            -- A login initializer describes a home that has a login: the one
-            -- delivered now, or the one this session's retained home holds.
+            -- A login initializer describes a home that has a login: the
+            -- delivered one, or the one this session's retained home holds.
             if trust_initializer then
                 local held = delivered.value ~= nil
                 if not held and replayed then

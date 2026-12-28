@@ -10,7 +10,6 @@ local artifact = require("artifact")
 local admission = require("admission")
 local driver_access = require("driver_access")
 local capabilities = require("capabilities")
-local private_check = require("private_check")
 local capability_model = require("capability_model")
 local store = require("store")
 
@@ -209,28 +208,9 @@ function M.provide_library_database(owner: string): (boolean, Refusal?)
     return true, nil
 end
 
--- Materialize an approved Artifact + Review into the slot's overlay.
--- private_refusal is why generated folders may not be installed. A volume
--- exposes its whole tree, so it must not hold Bee's private state either; a
--- command runs as the person and may start above it.
-function M.private_refusal(volumes: {unknown}, executors: {unknown}): string?
-    for _, raw in ipairs(volumes) do
-        local data = bounds.object((bounds.object(raw) or {}).data)
-        local directory = data and bounds.text(data.directory) or nil
-        if not directory then return "generated capability volume is invalid" end
-        local refused = private_check.reaches(directory)
-        if refused then return refused end
-    end
-    for _, raw in ipairs(executors) do
-        local data = bounds.object((bounds.object(raw) or {}).data)
-        local directory = data and bounds.text(data.default_work_dir) or nil
-        if not directory then return "generated capability executor is invalid" end
-        local refused = private_check.inside(directory)
-        if refused then return refused end
-    end
-    return nil
-end
+M.private_refusal = admission.private_refusal
 
+-- Materialize an approved Artifact + Review into the slot's overlay.
 function M.apply(art: artifact.Artifact, review: admission.Review, generation: integer, approval_id: string,
     workspace_folder: Object?): (boolean, Refusal?)
     local entries, err = admission.content(art)

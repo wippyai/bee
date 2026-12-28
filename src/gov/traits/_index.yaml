@@ -15,7 +15,7 @@ entries:
     guide: bee.gov:guide
     private_check: bee.node:private_check
   security:
-    policies: [bee.gov:service_policy]
+    policies: [bee.gov:service_policy, bee.node.security:private_state_ask]
   meta:
     type: tool
     title: Overlay authoring
@@ -45,7 +45,7 @@ entries:
     author: bee.gov:author
     guide: bee.gov:guide
   security:
-    policies: [bee.gov:service_policy, bee.security.approvals:approval_request_policy, bee.security.approvals:session_relay_policy]
+    policies: [bee.gov:service_policy, bee.node.security:private_state_ask, bee.security.approvals:approval_request_policy, bee.security.approvals:session_relay_policy]
   meta:
     type: tool
     title: Application delivery
@@ -77,7 +77,7 @@ entries:
   modules: [security, system, registry, funcs]
   imports: *del_imports
   security:
-    policies: [bee.gov:service_policy]
+    policies: [bee.gov:service_policy, bee.node.security:private_state_ask]
   meta:
     type: tool
     title: Application publication

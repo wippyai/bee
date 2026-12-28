@@ -321,6 +321,7 @@ entries:
     driver_access: bee.gov:driver_access
     cred_format: bee.drivers.credentials:format
     agent_tool: bee.drivers.values:agent_tool
+    private_check: bee.node:private_check
 - name: driver_access
   kind: library.lua
   source: file://driver_access.lua
@@ -334,7 +335,6 @@ entries:
   source: file://materialize.lua
   modules: [registry, hash]
   imports: &mat_imports
-    private_check: bee.node:private_check
     bounds: bee.drivers.values:bounds
     canonical: bee.drivers.values:canonical
     artifact: bee.gov:artifact
@@ -364,7 +364,7 @@ entries:
   imports: *migrate_imports
   meta: {type: internal}
   security:
-    policies: [bee.gov:service_policy, bee.gov:library_database_policy]
+    policies: [bee.gov:service_policy, bee.node.security:private_state_ask, bee.gov:library_database_policy]
 - name: approval
   kind: library.lua
   source: file://approval.lua
@@ -469,6 +469,7 @@ entries:
   security:
     policies:
     - bee.gov:service_policy
+    - bee.node.security:private_state_ask
     - bee.security.approvals:approval_request_policy
 - name: delivery_call
   kind: function.lua
@@ -479,6 +480,7 @@ entries:
   security:
     policies:
     - bee.gov:service_policy
+    - bee.node.security:private_state_ask
     - bee.security.approvals:approval_request_policy
     - bee.security.approvals:session_relay_policy
 - name: publish_call
@@ -488,7 +490,7 @@ entries:
   modules: [security, system, registry, funcs]
   imports: *install_imports
   security:
-    policies: [bee.gov:service_policy]
+    policies: [bee.gov:service_policy, bee.node.security:private_state_ask]
 - name: tests_call
   kind: function.lua
   source: file://install.lua
@@ -502,7 +504,7 @@ entries:
   modules: [security, system, registry, funcs]
   imports: *install_imports
   security:
-    policies: [bee.gov:service_policy]
+    policies: [bee.gov:service_policy, bee.node.security:private_state_ask]
 - name: source_load
   kind: function.lua
   source: file://install.lua
@@ -519,7 +521,7 @@ entries:
   modules: [sql, fs, funcs, security, system, json, hash, base64, registry]
   imports: *author_imports
   security:
-    policies: [bee.gov:service_policy]
+    policies: [bee.gov:service_policy, bee.node.security:private_state_ask]
 - name: contract_call
   kind: function.lua
   source: file://capabilities.lua

@@ -14,6 +14,7 @@ local guide = require("guide")
 local files = require("capabilities")
 local materialize = require("materialize")
 local test_fixtures = require("test_fixtures")
+local admission = require("admission")
 type Object = {[string]: unknown}
 
 local OVERLAY = "privategrant"
@@ -72,25 +73,51 @@ local function define_tests()
             test.contains(tostring(materialize.private_refusal({}, {executor})), "private state")
             test.is_nil(materialize.private_refusal({}, {{data = {default_work_dir = project}}}))
         end)
-        test.it("installs no application whose granted folder leads into the state folder", function()
+        test.it("admits no package that names a path reaching private state, before anyone is asked", function()
             local state = state_folder()
-            local workspace, path = harness.isolated(OVERLAY, "/tmp")
+            local above = assert(state:match("^(.*)/[^/]+$"))
+            local resident: {unknown} = {}
+            for _, entry in ipairs(assert(assert(registry.snapshot()):state()).entries) do resident[#resident + 1] = entry end
+            local function admit(kind: string, data: Object): (unknown, admission.Refusal?)
+                local package: any = {component = "acme/paths", version = "1.0.0", digest = string.rep("a", 64), dependencies = {},
+                    entries = {{id = "acme.paths:named", kind = kind, meta = {}, data = data}}}
+                return admission.libraries(resident, {package}, {["acme/paths"] = "install"}, "acme/paths")
+            end
+            for _, case in ipairs({
+                {"fs.directory", {directory = state}}, {"fs.directory", {directory = above}},
+                {"fs.directory", {directory = ".wippy", base = "project"}}, {"fs.directory", {directory = "../.."}},
+                {"fs.directory", {directory = "${env:bee:db_path}"}}, {"fs.directory", {directory_env = "bee:db_path"}},
+                {"env.storage.file", {file_path = state .. "/bee.env"}}, {"db.sql.sqlite", {file = state .. "/bee.db"}},
+            }) do
+                local broad, refused = admit(tostring(case[1]), case[2] :: Object)
+                local shown = tostring(case[1]) .. " " .. assert(json.encode(case[2]))
+                test.is_nil(broad, shown)
+                test.contains(assert(refused).message, "private state", shown)
+            end
+            test.not_nil((admit("fs.directory", {directory = "./public"})), "a folder of the package's own")
+        end)
+        test.it("asks no approval for an application whose granted folder leads into the state folder", function()
+            local state = state_folder()
+            -- A workspace folder outside every state folder, beside the suites.
+            local beside = assert(shell("pwd -P"):match("^(.-)/%.wippy/")) .. "/fixture-folders"
+            local workspace, path = harness.isolated(OVERLAY, beside)
             -- A relative link stays inside the machine root, so only the
             -- private folder rule stands between the volume and the state.
             local climb = path:gsub("/[^/]+", "../"):gsub("%.%./$", "..")
             shell("mkdir -p " .. quote.posix(path) .. " && ln -s " .. quote.line({climb .. state, path .. "/cmd"}))
             local author = harness.author(workspace, OVERLAY)
             local before = harness.running()
-            local requested = harness.value(harness.deliver(author, OVERLAY, workspace, entries(), "1"))
-            local settled, problem = pcall(harness.settle, author, OVERLAY, workspace, requested, "1")
+            local delivered = harness.deliver(author, OVERLAY, workspace, entries(), "1")
             harness.close_presented(before)
-            test.is_false(settled)
-            print("refusal: " .. tostring(problem))
-            test.contains(tostring(problem), "private state", tostring(problem))
+            local value = harness.value(delivered)
+            test.is_false(value.ready, "admission refuses before the person is asked")
+            test.is_nil(value.approval_id)
+            local diagnostic = assert(bounds.object((assert(bounds.array(value.diagnostics, 4)))[1]))
+            test.contains(tostring(diagnostic.message), "private state")
             test.is_nil((registry.get("app." .. OVERLAY .. ":cmd")), "no volume reaches the state folder")
             local volume = fs.get("app." .. OVERLAY .. ":cmd")
             test.is_nil(volume, "the database cannot be read through a granted folder")
-            shell("rm " .. quote.posix(path .. "/cmd") .. " && rmdir " .. quote.posix(path))
+            shell("rm " .. quote.posix(path .. "/cmd") .. " && rmdir " .. quote.line({path, beside}))
         end)
     end)
 end

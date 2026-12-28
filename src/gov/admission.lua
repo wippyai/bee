@@ -22,6 +22,7 @@ local entry_facts = require("entry_facts")
 local store = require("store")
 local hive_operations = require("hive_operations")
 local broad_authority = require("broad")
+local private_check = require("private_check")
 
 local namespace_of, identity_claims = entry_facts.namespace_of, entry_facts.identity_claims
 
@@ -314,6 +315,57 @@ local function namespace_admitted(ns: string, allowed_names: {string}, super_edi
 end
 
 -- THE SINGLE ADMISSION AUTHORITY: admission(artifact, profile) -> Review | Refusal.
+-- private_refusal is why generated folders may not be installed. A volume
+-- exposes its whole tree, so it must not hold Bee's private state either; a
+-- command runs as the person and may start above it.
+function M.private_refusal(volumes: {unknown}, executors: {unknown}): string?
+    for _, raw in ipairs(volumes) do
+        local data = bounds.object((bounds.object(raw) or {}).data)
+        local directory = data and bounds.text(data.directory) or nil
+        if not directory then return "generated capability volume is invalid" end
+        local refused = private_check.reaches(directory)
+        if refused then return refused end
+    end
+    for _, raw in ipairs(executors) do
+        local data = bounds.object((bounds.object(raw) or {}).data)
+        local directory = data and bounds.text(data.default_work_dir) or nil
+        if not directory then return "generated capability executor is invalid" end
+        local refused = private_check.inside(directory)
+        if refused then return refused end
+    end
+    return nil
+end
+
+-- The fields of an entry that name a path on this machine, and whether the
+-- entry exposes the whole tree below it.
+local HOST_PATHS: {[string]: {field: string, tree: boolean}} = {
+    ["fs.directory"] = {field = "directory", tree = true},
+    ["db.sql.sqlite"] = {field = "file", tree = false},
+    ["env.storage.file"] = {field = "file_path", tree = false},
+    ["exec.native"] = {field = "default_work_dir", tree = false},
+}
+
+-- named_path_refusal is why a package's own entry may not name its path. A
+-- relative folder without a project base lies inside the package and may not
+-- leave it; a path the host fills from a variable cannot be judged.
+local function named_path_refusal(entry: artifact.Entry): string?
+    local named = HOST_PATHS[entry.kind]
+    if not named then return nil end
+    local data = bounds.object(entry.data) or {}
+    if data[named.field .. "_env"] ~= nil then return "a path from a variable cannot be judged against Bee's private state" end
+    local path = bounds.text(data[named.field])
+    if not path or path == "" or path == ":memory:" then return nil end
+    if path:find("${", 1, true) then return "a path from a variable cannot be judged against Bee's private state" end
+    if named.tree and path:sub(1, 1) ~= "/" and data.base ~= "project" then
+        for part in path:gmatch("[^/]+") do
+            if part == ".." then return "a folder that leaves its package may reach Bee's private state" end
+        end
+        return nil
+    end
+    if named.tree then return private_check.reaches(path) end
+    return private_check.inside(path)
+end
+
 function M.admission(art: artifact.Artifact, profile: Profile, opts: {
     check_source: boolean?, snapshot: registry.Snapshot?, dependencies: {Dependency}?,
     workspace_folder: Object?, check_folder: ((string, string) -> boolean)?, resident: {unknown}?, entries: {artifact.Entry}?,
@@ -322,6 +374,12 @@ function M.admission(art: artifact.Artifact, profile: Profile, opts: {
     local entries, entries_err = cfg.entries, nil
     if not entries then entries, entries_err = M.content(art) end
     if not entries then return nil, entries_err end
+    for _, entry in ipairs(entries) do
+        local private = named_path_refusal(entry)
+        if private then
+            return nil, M.refusal("PRIVATE_STATE", entry.id, private, "name a folder outside Bee's state and configuration")
+        end
+    end
 
     -- Read live host registry state for protected kernel & collision checks.
     local snap = cfg.snapshot or registry.snapshot()
@@ -759,6 +817,10 @@ function M.admission(art: artifact.Artifact, profile: Profile, opts: {
         if not prop then
             return nil, M.refusal("CAPABILITY_DENIED", app_id, perr or "capability proposal is invalid",
                 "check capability parameters against docs/app_capabilities")
+        end
+        local private = M.private_refusal(prop.volumes, prop.executors)
+        if private then
+            return nil, M.refusal("CAPABILITY_DENIED", app_id, private, "request a folder outside Bee's state and configuration")
         end
         if #prop.volumes > 0 and ws_folder then
             local req_folders, rferr = capabilities.required_folders(ws_folder, prop.volumes)

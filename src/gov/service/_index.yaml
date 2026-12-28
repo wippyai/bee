@@ -45,7 +45,7 @@ entries:
     requires: [wippy.bootloader:bootloader.service]
     security:
       actor: {id: bee.gov.activation}
-      policies: [bee.gov:service_policy]
+      policies: [bee.gov:service_policy, bee.node.security:private_state_ask]
 - name: activation_worker
   kind: process.lua
   source: file://../reconcile.lua
@@ -70,6 +70,7 @@ entries:
       actor: {id: bee.gov.activation}
       policies:
       - bee.gov:service_policy
+      - bee.node.security:private_state_ask
       - bee.gov:activation_announce_policy
       - bee.gov:activation_worker_policy
       - bee.process:backlog_policy

@@ -24,7 +24,7 @@ local CHANGES = "bee:changes"
 type Reader = {from: string, topic: string}
 
 local GRANTS = {"bee_approval_grants"}
-local SESSIONS = {"bee_sessions", "bee_session_work", "bee_session_turns", "bee_session_waits", "bee_thread_records"}
+local SESSIONS = {"bee_sessions", "bee_session_work", "bee_session_turns", "bee_thread_records"}
 
 local function follow(tables: {string})
     return assert(cdc.stream(CHANGES, {tables = tables}))

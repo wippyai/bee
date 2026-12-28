@@ -4,6 +4,9 @@ local test = require("test")
 local funcs = require("funcs")
 local security = require("security")
 local cdc = require("cdc")
+local events = require("events")
+local system = require("system")
+local channel = require("channel")
 local time = require("time")
 local bounds = require("bounds")
 local harness = require("harness")
@@ -62,6 +65,32 @@ local function recorded(body: (next_change: (string) -> Object) -> ())
     local ok, problem = pcall(body, next_change)
     stream:close()
     if not ok then error(problem, 0) end
+end
+
+local DIRECTORY = "bee.threads.sessions.binding:peer_directory"
+-- steps answers how many times the peer directory was scheduled.
+local function steps(): integer
+    local found: {integer} = {}
+    for _, raw in ipairs(assert(system.hosts.list())) do
+        local id = assert(bounds.id(assert(bounds.object(raw)).id))
+        for _, record in ipairs(assert(system.hosts.processes(id))) do
+            local item = assert(bounds.object(record))
+            if item.source == DIRECTORY then found[#found + 1] = assert(bounds.count(item.steps)) end
+        end
+    end
+    test.eq(#found, 1, DIRECTORY)
+    return found[1]
+end
+
+-- settled waits until the peer directory has told the changes made before.
+local function settled(): integer
+    local before = steps()
+    while true do
+        time.sleep("500ms")
+        local after = steps()
+        if after == before then return after end
+        before = after
+    end
 end
 
 local function journal(): harness.Client return harness.session_owner(WORKSPACE) end
@@ -392,6 +421,26 @@ local function define_tests()
                 next_change("insert")
                 next_change("delete")
             end)
+        end)
+
+        test.it("wakes nothing and announces nothing when waits begin and end", function()
+            local owner = journal()
+            local session, _, work = blocked(owner)
+            local subscription = assert(events.subscribe("bee.sessions.peers"))
+            local announced = subscription:channel()
+            local before = settled()
+            while not channel.select({announced:case_receive(), default = true}).default do end
+            recorded(function(next_change)
+                for _ = 1, 5 do
+                    returned(start(session, "await", {subject = work, timeout_ms = 1}))
+                    next_change("insert")
+                    next_change("delete")
+                end
+            end)
+            time.sleep("500ms")
+            test.eq(steps(), before)
+            test.is_true(channel.select({announced:case_receive(), default = true}).default == true)
+            subscription:close()
         end)
 
         test.it("answers the wait reasons of the sessions asked about", function()

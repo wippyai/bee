@@ -835,7 +835,7 @@ entries:
     type: test
     suite: bee
     timeout: 120s
-  modules: [funcs, security, sql, cdc, time]
+  modules: [funcs, security, sql, cdc, time, events, system, channel]
   imports:
     test: wippy.test:test
     harness: bee.tests.threads:harness

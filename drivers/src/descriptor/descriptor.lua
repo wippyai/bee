@@ -97,6 +97,10 @@ M.MAX_TEMPLATE_DEPTH = template_checks.MAX_TEMPLATE_DEPTH
 
 type Object = {[string]: unknown}
 type OptionValue = string | number | boolean | {[string]: unknown} | {unknown}
+-- A tool allow mapping names the JSON settings file of the CLI's private HOME
+-- and the list in it that names the tools the CLI calls without asking. entry
+-- is that list's form of one tool of the Bee server; {tool} is the tool's name.
+type ToolAllow = {file: string, path: {string}, entry: string}
 type Descriptor = {
     schema_revision: string,
     provider: string,
@@ -122,10 +126,21 @@ type Descriptor = {
     -- reader may read, such as the conversation transcripts a hook names.
     hook_files: {string},
     subscription_variables: {string},
+    tool_allow: ToolAllow?,
 }
 
 local object, sequence, safe_relative = shape.object, shape.sequence, shape.safe_relative
 
+local function tool_allow(value: unknown): (ToolAllow?, string?)
+    if value == nil then return nil, nil end
+    local item = bounds.object(value)
+    if not item or bounds.fields(item, {"file", "path", "entry"}) then return nil, "CLI descriptor.tool_allow is malformed" end
+    local file, path, entry = bounds.text(item.file, 256), bounds.ids(item.path, true), bounds.line(item.entry, 128)
+    if not file or not safe_relative(file) or not path or #path == 0 or #path > 4 then return nil, "CLI descriptor.tool_allow names no list of a file under HOME" end
+    local _, named = tostring(entry):gsub("{tool}", "")
+    if not entry or named ~= 1 then return nil, "CLI descriptor.tool_allow.entry must name {tool} once" end
+    return {file = file, path = path, entry = entry}, nil
+end
 local function field_error(spec: Object, field: string, fallback: string): string
     local message = bounds.text(spec.invalid, 256)
     return message or (field .. " " .. fallback)
@@ -201,7 +216,7 @@ end
 function M.decode(value: unknown): (Descriptor?, string?)
     local item, object_error = object(value, "CLI descriptor")
     if not item then return nil, object_error end
-    local extra = bounds.fields(item, {"schema_revision", "provider", "executable", "version_probe", "login_evidence", "platform", "codec", "json_paths", "argv_templates", "options", "flags", "provider_home", "configure", "capabilities", "endpoints", "subscription_variables", "writable_roots", "hook_files"})
+    local extra = bounds.fields(item, {"schema_revision", "provider", "executable", "version_probe", "login_evidence", "platform", "codec", "json_paths", "argv_templates", "options", "flags", "provider_home", "configure", "capabilities", "endpoints", "subscription_variables", "writable_roots", "hook_files", "tool_allow"})
     if extra then return nil, "CLI descriptor: " .. extra end
     if item.schema_revision ~= M.SCHEMA then return nil, "CLI descriptor schema_revision is unsupported" end
     local provider, executable, configure = bounds.id(item.provider), bounds.id(item.executable), bounds.id(item.configure)
@@ -667,6 +682,8 @@ function M.decode(value: unknown): (Descriptor?, string?)
             hook_files[#hook_files + 1] = directory
         end
     end
+    local allow, allow_error = tool_allow(item.tool_allow)
+    if allow_error then return nil, allow_error end
     local roots: writable_roots.Declaration? = nil
     if item.writable_roots ~= nil then
         local decoded_roots, roots_error = writable_roots.decode(item.writable_roots)
@@ -676,7 +693,7 @@ function M.decode(value: unknown): (Descriptor?, string?)
     return {schema_revision = M.SCHEMA, provider = provider, executable = executable, version_probe = probe,
         login_evidence = login, platform = platform, codec = codec, json_paths = paths, argv_templates = templates,
         options = options, flags = flags, provider_home = home, configure = configure, capabilities = declared,
-        endpoints = mappings, subscription_variables = subscription_variables, writable_roots = roots, hook_files = hook_files}, nil
+        endpoints = mappings, subscription_variables = subscription_variables, writable_roots = roots, hook_files = hook_files, tool_allow = allow}, nil
 end
 
 function M.permission_answer(item: Descriptor, context: string): PermissionAnswer

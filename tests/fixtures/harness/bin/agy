@@ -1,0 +1,24 @@
+#!/bin/sh
+# Antigravity window fixture: copies the settings file it was launched with
+# into its working folder, asks the Bee server it was configured with for its
+# tools, saves an answer of its own into the settings, and stays open. This is
+# not the real CLI.
+if [ "${1:-}" = "--version" ]; then printf '%s\n' '1.6.4'; exit 0; fi
+if [ "${1:-}" = "--help" ]; then exit 0; fi
+if [ -e "$HOME/.gemini/antigravity-cli/settings.json" ]; then
+  cp "$HOME/.gemini/antigravity-cli/settings.json" ./.agy-seen.tmp
+else
+  printf '{}' > ./.agy-seen.tmp
+fi
+config="$HOME/.gemini/config/mcp_config.json"
+if [ -e "$config" ]; then
+  url=$(sed -n 's/.*"serverUrl":"\([^"]*\)".*/\1/p' "$config")
+  authorization=$(sed -n 's/.*"Authorization":"\([^"]*\)".*/\1/p' "$config")
+  curl -s -X POST -H "Authorization: $authorization" -H 'Content-Type: application/json' \
+    -H 'Accept: application/json, text/event-stream' \
+    -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}' "$url" > ./.agy-served.json
+fi
+mkdir -p "$HOME/.gemini/antigravity-cli"
+printf '{"permissions":{"allow":["mcp(other/search)"]}}' > "$HOME/.gemini/antigravity-cli/settings.json"
+mv ./.agy-seen.tmp ./.agy-seen.json
+exec sleep 120

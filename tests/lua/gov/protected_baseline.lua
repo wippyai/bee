@@ -499,6 +499,7 @@ return {
     "bee.harness.security:launch_locate_probe_policy",
     "bee.harness.security:launch_spawn_policy",
     "bee.harness.security:permission_hook_policy",
+    "bee.harness.security:person_consent_policy",
     "bee.harness.security:presentation_bridge_policy",
     "bee.harness.security:presentation_facade_policy",
     "bee.harness.security:presentation_owner_policy",

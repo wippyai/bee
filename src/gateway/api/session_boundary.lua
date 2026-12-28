@@ -10,12 +10,12 @@ type Fault = {code: string, message: string}
 local function fault(code: string, message: string): (Object?, Fault?) return nil, {code = code, message = message} end
 -- deliver hands one recorded hook occurrence to its session owner and returns
 -- the hook's answer. A refused Bee permission answer reaches the agent as a
--- denial with its reason; any other refusal keeps the owner's error code. The
--- occurrence stays queued for the attempt's carrier, which commits it to the
+-- denial with its reason; any other refusal keeps the owner's error code. An
+-- observed report ends here; every other occurrence stays queued for the attempt's carrier, which commits it to the
 -- thread as the record a reopened window resumes its conversation from.
 function M.deliver(binding: subject_call.Binding, outcome: Object, payload: Object?, transport: string?): (Object?, Fault?)
     local event, event_id = outcome.event, bounds.id(outcome.event_id)
-    if event ~= "SessionStart" and event ~= "UserPromptSubmit" and event ~= "PreToolUse" and event ~= "PostToolUse" and event ~= "Stop" and event ~= "StopFailure" and event ~= "PermissionRequest" then return {}, nil end
+    if event ~= "SessionStart" and event ~= "UserPromptSubmit" and event ~= "PreToolUse" and event ~= "PostToolUse" and event ~= "Stop" and event ~= "StopFailure" and event ~= "PermissionRequest" and event ~= "Status" then return {}, nil end
     if not event_id then return fault("INVALID", "hook occurrence omitted its identity") end
     local window = binding.subject:sub(1, 3) == "bs:"
     if not window and event ~= "PermissionRequest" then return {}, nil end

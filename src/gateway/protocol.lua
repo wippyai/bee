@@ -26,7 +26,7 @@ type Binding = {
     origin_view: OriginView?,
 }
 type Expected = {attempt_id: string, carrier_epoch: integer, binding_id: string?}
-type Materialization = {binding: Binding, token: string, hook_token: string?, generation: integer}
+type Materialization = {binding: Binding, token: string, hook_token: string?, generation: integer, served_tools: {string}}
 type Generation = {epoch: integer, restarts: integer}
 type CheckedBinding = {binding: Binding, valid: boolean, reason: string?, generation: Generation,
     presented_count: integer, last_presented_at: string?}
@@ -112,7 +112,7 @@ function M.materialization_reply(value: unknown, expected: Expected): (Materiali
     if reply.ok == false then return nil, "gateway refused materialization: " .. reply.error.code .. ": " .. reply.error.message end
     local result = bounds.object(reply.value)
     if not result then return nil, "materialization value must be an object" end
-    local unknown_field = bounds.fields(result, {"binding", "token", "hook_token", "generation"})
+    local unknown_field = bounds.fields(result, {"binding", "token", "hook_token", "generation", "served_tools"})
     if unknown_field then return nil, "materialization: " .. unknown_field end
     local binding, binding_error = decode_binding(result.binding, false)
     if not binding then return nil, "materialization binding: " .. tostring(binding_error) end
@@ -130,7 +130,9 @@ function M.materialization_reply(value: unknown, expected: Expected): (Materiali
     end
     if #binding.hooks == 0 and hook_token ~= nil then return nil, "materialization returned a hook token for a binding with no hooks" end
     if #binding.hooks > 0 and hook_token == nil then return nil, "materialization omitted the admitted hook token" end
-    return {binding = binding, token = token, hook_token = hook_token, generation = generation}, nil
+    local served = bounds.ids(result.served_tools, true)
+    if not served then return nil, "materialization omitted the tools the endpoint serves" end
+    return {binding = binding, token = token, hook_token = hook_token, generation = generation, served_tools = served}, nil
 end
 
 function M.checked_binding(value: unknown): (CheckedBinding?, string?)

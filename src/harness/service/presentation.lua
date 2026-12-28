@@ -73,7 +73,7 @@ function M.open(value: unknown): Object
     -- Whoever opens the session answers for its folder; the agent may
     -- start long after, when nobody watches.
     local place, place_refused = setup.work_place(plan, workspace, workdir)
-    local untrusted = place_refused or setup.consent(plan, workspace, place)
+    local untrusted = place_refused or setup.consent(plan, workspace, place, true)
     if untrusted then return untrusted end
     if plan.definition.thread_policy.kind == "caller" then return resolution.fail("INVALID", "definition expects the caller's thread") end
     local requester_session = actor:id():match("^bs:") and actor:id() or nil

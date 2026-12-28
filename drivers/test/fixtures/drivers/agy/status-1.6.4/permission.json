@@ -1,0 +1,62 @@
+{
+ "cwd": "/home/person/work",
+ "session_id": "1273418d-a703-4477-ab3a-aece324fa724",
+ "conversation_id": "1273418d-a703-4477-ab3a-aece324fa724",
+ "conversation_title": "Run example.com curl command",
+ "transcript_path": "/home/person/home/.gemini/antigravity-cli/brain/1273418d-a703-4477-ab3a-aece324fa724/.system_generated/logs/transcript.jsonl",
+ "model": {
+  "id": "gemini-helium-high",
+  "display_name": "Gemini Helium (High)",
+  "effort": "high"
+ },
+ "workspace": {
+  "current_dir": "/home/person/work",
+  "project_dir": "/home/person/work"
+ },
+ "version": "1.6.4",
+ "context_window": {
+  "total_input_tokens": 18034,
+  "total_output_tokens": 387,
+  "context_window_size": 1048576,
+  "used_percentage": 3.5222656249999997,
+  "remaining_percentage": 96.477734375,
+  "current_usage": {
+   "input_tokens": 2572,
+   "output_tokens": 69,
+   "cache_creation_input_tokens": 0,
+   "cache_read_input_tokens": 10604
+  }
+ },
+ "exceeds_200k_tokens": false,
+ "product": "antigravity",
+ "quota": {
+  "3p-5h": {
+   "remaining_fraction": 1
+  },
+  "3p-weekly": {
+   "remaining_fraction": 1
+  },
+  "gemini-5h": {
+   "remaining_fraction": 0.8722922,
+   "reset_time": "2026-12-28T20:44:03Z",
+   "reset_in_seconds": 12712
+  },
+  "gemini-weekly": {
+   "remaining_fraction": 0.78613603,
+   "reset_time": "2027-01-03T16:17:27Z",
+   "reset_in_seconds": 515116
+  }
+ },
+ "agent_state": "tool_use",
+ "vcs": {
+  "type": "git"
+ },
+ "cycle_mode": "auto",
+ "sandbox": {
+  "enabled": true
+ },
+ "plan_tier": "Google AI Ultra",
+ "email": "sentinel-email@example.invalid",
+ "tool_confirmation_pending": true,
+ "terminal_width": 150
+}

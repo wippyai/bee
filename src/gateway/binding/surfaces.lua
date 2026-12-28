@@ -129,6 +129,16 @@ function M.load_on(db: sql.DB, binding: Binding, check_external: boolean): (Load
     return {surface = bound, tools = available, context = values, is_external = is_external,
         hook_extensions = hook_extensions, loader = loader}, nil
 end
+-- The tools the endpoint lists beside every surface: trait selection and the
+-- call of a tool by name.
+M.CONTROL_TOOLS = {"session", "call_tool"}
+-- served_names is what the endpoint lists for a surface with these tools.
+function M.served_names(available: {mcp.Tool}): {string}
+    local names: {string} = {}
+    for _, item in ipairs(available) do names[#names + 1] = item.name end
+    for _, name in ipairs(M.CONTROL_TOOLS) do names[#names + 1] = name end
+    return names
+end
 function M.surface(binding: Binding): (BoundSurface?, Reply?)
     local db, open_failure = open()
     if not db then return nil, open_failure end

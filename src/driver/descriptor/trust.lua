@@ -96,4 +96,24 @@ function M.render(mapping: Object, workdir: string?, source: string?): (string?,
     if mapping.format == "json" then return canonical.encode(document) end
     return toml.encode(document)
 end
+-- allow_tools is source with the CLI's allow list naming exactly tools, each in
+-- the form the driver declares for a tool of the Bee server.
+function M.allow_tools(declaration: {file: string, path: {string}, entry: string}, tools: {string}, source: string?): (string?, string?)
+    local document = bounds.object((json.decode(source and source ~= "" and source or "{}")))
+    if not document then return nil, "Isolated tool permission configuration is invalid" end
+    local holder: Object = document
+    for index = 1, #declaration.path - 1 do
+        local key = declaration.path[index]
+        local child = holder[key] == nil and {} or bounds.object(holder[key])
+        if not child then return nil, "Isolated tool permission " .. key .. " must be an object" end
+        holder[key], holder = child, child
+    end
+    local names: {string} = {}
+    for _, tool in ipairs(tools) do names[#names + 1] = tool end
+    table.sort(names)
+    local entries: {string} = {}
+    for _, name in ipairs(names) do entries[#entries + 1] = declaration.entry:gsub("{tool}", function(): string return name end) end
+    holder[declaration.path[#declaration.path]] = entries
+    return canonical.encode(document)
+end
 return M

@@ -193,6 +193,25 @@ local function define_tests()
                 test.is_nil(configuration.decode_request({fixture = false, gateway = selected}))
             end
         end)
+        test.it("declares the Agy status line in the settings file it authors, beside the model provider", function()
+            local selected: configuration_types.GatewayInput = {endpoint = "127.0.0.1:4312", action_id = "action-a", tools = {},
+                hooks = {"Stop", "Status"}, token_environment = "MCP_TOKEN", hook_token_environment = "HOOK_TOKEN", hook_command = "/private/bee"}
+            local function files(values: {[string]: unknown}): ({[string]: string}, {[string]: unknown})
+                local delivery, err = configuration.call("bee.drivers.agy.binding:binding", "bee.drivers.agy.binding:configure",
+                    {fixture = false, gateway = selected, home_directory = "/private/agy-session", option_values = values, context = "window"})
+                if not delivery then error(tostring(err)) end
+                local found: {[string]: string} = {}
+                for _, file in ipairs(delivery.files) do found[file.path] = file.content end
+                return found, assert(json.decode(assert(found[".gemini/antigravity-cli/settings.json"]))) :: {[string]: unknown}
+            end
+            local found, settings = files({})
+            test.eq(found[".gemini/antigravity-cli/settings.json"],
+                '{"statusLine":{"command":"/private/bee hook-post 127.0.0.1:4312 action-a HOOK_TOKEN agy:Status","stack_with_default":true,"type":"command"}}\n')
+            test.is_nil(assert(found[".gemini/config/hooks.json"]):find("Status", 1, true), "Agy has no status hook")
+            local _, composed = files({model_provider = "gemini"})
+            test.eq(composed.modelProvider, "gemini")
+            test.not_nil(composed.statusLine)
+        end)
         test.it("keeps profile instructions separate from turn prompts and measures changes", function()
             local text = 'Review carefully.\nKeep "quoted" text and `literal` $(words).'
             local input = {fixture = false, instructions = text}

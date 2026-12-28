@@ -544,6 +544,7 @@ entries:
     part_values: bee.gateway.binding:values
     part_records: bee.gateway.binding:records
     part_listener: bee.gateway.binding:listener
+    part_surfaces: bee.gateway.binding:surfaces
     seam: bee.process:seam
 - name: surfaces
   kind: library.lua

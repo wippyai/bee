@@ -66,6 +66,7 @@ entries:
     - PostToolUse
     - PermissionRequest
     - Stop
+    - Status
     hook_command_ref: bee.gateway.env:hook_executable
     profile_instructions: true
     prepare_options: {}

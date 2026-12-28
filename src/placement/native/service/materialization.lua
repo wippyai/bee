@@ -176,7 +176,6 @@ function M.prepare(db: sql.DB, request: types.Spec, attempt_id: string, generati
     local provider_home = request.launch.provider_home
     local trust_mapping: {[string]: unknown}? = nil
     local trusted_path: string? = nil
-    local trust_written = false
     -- What a login initializer gives the trust file, which is composed once below.
     local trust_input: string? = nil
     local isolated = provider_home and provider_home.private
@@ -347,6 +346,9 @@ function M.prepare(db: sql.DB, request: types.Spec, attempt_id: string, generati
     -- holds under the attached carrier epoch. Bytes fill only the admitted
     -- environment and declared private configuration fields. The stored template
     -- and evidence retain no bytes.
+    -- The tools Bee serves this attempt, which its CLI may be told to call
+    -- without asking.
+    local served_tools: {string} = {}
     if request.gateway then
         local gateway = request.gateway
         if generation < 1 then
@@ -370,6 +372,7 @@ function M.prepare(db: sql.DB, request: types.Spec, attempt_id: string, generati
         environment[gateway.destination] = materialized.token
         if gateway.hook_destination and materialized.hook_token then environment[gateway.hook_destination] = materialized.hook_token end
         gateway_binding = materialized.binding.binding_id
+        served_tools = materialized.served_tools
         evidence(db, attempt_id, "gateway.materialized", "binding " .. materialized.binding.binding_id .. " credential generation " .. tostring(materialized.generation) .. " under carrier epoch " .. tostring(generation) .. " into " .. gateway.destination .. "; driver configuration frozen at admission")
     end
     local initial_work_dir, initial_work_dir_error = launch_environment.resolve_work_dir(request, home_os)
@@ -423,12 +426,32 @@ function M.prepare(db: sql.DB, request: types.Spec, attempt_id: string, generati
             local lifetime_error = trust_lifetime.bind(db, attempt_id, consent, selected_home_path, mapping, nil)
             if lifetime_error then return refused(lifetime_error) end
             arguments[#arguments + 1] = flag
-            trust_written = true
         end
     end
-    -- compose_trust publishes the trust file once: what Bee gives it, then the
-    -- trust the consent admits.
-    local function compose_trust(mapping: {[string]: unknown}, path: string, input: string?): (string?, string?, boolean?)
+    -- The CLI's own settings files Bee authors at every launch: what Bee gives
+    -- them, then the Bee tools its driver declares allowed, then the trust the
+    -- consent admits. Each is published once.
+    local tool_allow = isolated and request.gateway and #request.gateway.tools > 0 and descriptor and descriptor.tool_allow or nil
+    local authored: {string} = {}
+    if trust_mapping and trust_mapping.file then
+        local path = bounds.subpath(trust_mapping.file)
+        if not path then return refused("Trust configuration path unavailable") end
+        authored[1] = path
+    end
+    if tool_allow and authored[1] ~= tool_allow.file then authored[#authored + 1] = tool_allow.file end
+    local composed_settings: {[string]: boolean} = {}
+    local function compose_settings(path: string, input: string?): (string?, string?, boolean?)
+        composed_settings[path] = true
+        if tool_allow and tool_allow.file == path then
+            local allowed, allow_error = trust.allow_tools(tool_allow, served_tools, input)
+            if not allowed then return nil, allow_error or "Tool permission configuration refused", false end
+            input = allowed
+        end
+        local mapping = trust_mapping
+        if not mapping or mapping.file ~= path then
+            if not owns_attempt() then return nil, "attempt no longer owns configuration materialization", false end
+            return homes.publish_configuration(selected_home_path, path, input or "{}", created_parents, true)
+        end
         local content, render_error = trust.render(mapping, trusted_path, input)
         if not content then return nil, render_error or "Trust configuration refused", false end
         if not owns_attempt() then return nil, "attempt no longer owns configuration materialization", false end
@@ -521,9 +544,8 @@ function M.prepare(db: sql.DB, request: types.Spec, attempt_id: string, generati
         local written: string? = nil
         local write_error: string? = nil
         local published_uncertain: boolean? = nil
-        if trust_mapping and trust_mapping.file == file.path then
-            written, write_error, published_uncertain = compose_trust(trust_mapping, file.path, content)
-            trust_written = true
+        if bounds.member(file.path, authored) then
+            written, write_error, published_uncertain = compose_settings(file.path, content)
         else
             if not owns_attempt() then
                 return refused("attempt no longer owns configuration materialization")
@@ -540,13 +562,15 @@ function M.prepare(db: sql.DB, request: types.Spec, attempt_id: string, generati
         end
         evidence(db, attempt_id, "configuration.materialized", file.revision .. " " .. file.path .. " digest " .. file.digest .. (retained_home and " published" or " created"))
     end
-    if trust_mapping and trust_mapping.file and not trust_written then
-        local path = bounds.subpath(trust_mapping.file)
-        if not path then return refused("Trust configuration path unavailable") end
-        local written, write_error, published_uncertain = compose_trust(trust_mapping, path, trust_input)
-        if not written then
-            evidence(db, attempt_id, published_uncertain and "configuration.uncertain" or "configuration.refused", tostring(write_error))
-            return refused(write_error or "Trust configuration publication refused")
+    for _, path in ipairs(authored) do
+        if not composed_settings[path] then
+            local input: string? = nil
+            if trust_mapping and trust_mapping.file == path then input = trust_input end
+            local written, write_error, published_uncertain = compose_settings(path, input)
+            if not written then
+                evidence(db, attempt_id, published_uncertain and "configuration.uncertain" or "configuration.refused", tostring(write_error))
+                return refused(write_error or "Settings publication refused")
+            end
         end
     end
     if trusted_path and consent then

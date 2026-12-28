@@ -1,0 +1,41 @@
+version: '1.0'
+namespace: bee.diagnostics
+entries:
+- name: store
+  kind: library.lua
+  source: file://store.lua
+  modules: [sql, time]
+  imports:
+    utf8_text: bee.values:text
+    transaction: bee.persist:transaction
+    bounds: bee.drivers.values:bounds
+- name: record
+  kind: function.lua
+  meta:
+    comment: Keeps the raw cause of a failure for the person at the node
+  source: file://methods.lua
+  method: record
+  modules: [security]
+  imports:
+    store: bee.diagnostics:store
+    bounds: bee.drivers.values:bounds
+  security:
+    policies: [bee.diagnostics.security:ring]
+- name: read
+  kind: function.lua
+  meta:
+    comment: Answers the newest raw cause of one subject to a caller allowed bee.diagnostics.read
+  source: file://methods.lua
+  method: read
+  modules: [security]
+  imports:
+    store: bee.diagnostics:store
+    bounds: bee.drivers.values:bounds
+  security:
+    policies: [bee.diagnostics.security:ring]
+- name: kernel
+  kind: registry.entry
+  meta:
+    type: bee.kernel
+  data:
+    scope: tree

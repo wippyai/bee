@@ -32,7 +32,7 @@ entries:
     type: bootloader
     order: 5
     description: Refuse unsupported state schema before migrations
-    requires: [bee:db, bee:terminal]
+    requires: [bee:db, bee:diagnostics_db, bee:terminal]
 - name: state_refusal
   kind: process.lua
   source: file://state_refusal.lua

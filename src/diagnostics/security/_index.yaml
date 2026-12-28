@@ -1,0 +1,11 @@
+version: '1.0'
+namespace: bee.diagnostics.security
+entries:
+- name: ring
+  kind: security.policy
+  meta:
+    comment: The record and read functions open the store of raw failure causes; no other policy opens it
+  policy:
+    actions: [db.get]
+    resources: [bee:diagnostics_db]
+    effect: allow

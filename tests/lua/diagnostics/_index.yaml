@@ -1,0 +1,48 @@
+version: '1.0'
+namespace: bee.tests.diagnostics
+entries:
+- name: ring_test_policy
+  kind: security.policy.expr
+  meta:
+    type: test_support
+  policy:
+    expression: (action == "funcs.call" && resource in ["bee.diagnostics:record", "bee.diagnostics:read"]) || (action == "db.get"
+      && resource == "bee:diagnostics_db") || (action == "funcs.security" && resource == "security") || action in ["security.policy.get",
+      "security.scope.create"]
+    actions: [funcs.call, db.get, funcs.security, security.policy.get, security.scope.create]
+    resources: '*'
+    effect: allow
+- name: reader_policy
+  kind: security.policy.expr
+  meta:
+    type: test_support
+  policy:
+    expression: (action == "funcs.call" && resource == "bee.diagnostics:read") || action == "bee.diagnostics.read"
+    actions: [funcs.call, bee.diagnostics.read]
+    resources: '*'
+    effect: allow
+- name: caller_policy
+  kind: security.policy
+  meta:
+    type: test_support
+    comment: A caller that may call every function and holds no right to read causes
+  policy:
+    actions: [funcs.call]
+    resources: '*'
+    effect: allow
+- name: ring_test
+  kind: function.lua
+  meta:
+    type: test
+    suite: bee
+  source: file://ring_test.lua
+  method: run
+  method: run
+  modules: [sql, funcs, security]
+  security:
+    policies:
+    - bee.tests.diagnostics:ring_test_policy
+  imports:
+    test: wippy.test:test
+    authority: bee.tests.support:authority
+    bounds: bee.drivers.values:bounds

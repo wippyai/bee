@@ -71,7 +71,24 @@ local function define_tests()
                 test.eq((define(STORE, "sessions")), "DENIED")
                 test.eq(#assert(folders.names(db, workspace)), 0)
                 test.is_nil((define(MACHINE, (state:gsub("^/", ""):gsub("/[^/]+$", "")))), "a folder that holds the state is a folder to work in")
-                test.is_nil((define(STORE, "")))
+                test.eq((define(STORE, "")), "DENIED", "the store is named session and nothing else")
+                local function session(subpath: string): (string?, string?)
+                    return folders.define(db, {workspace_id = workspace, name = "session", root_ref = STORE, subpath = subpath, access = "write"})
+                end
+                test.eq((session("sessions")), "DENIED")
+                test.is_nil((session("")))
+                test.eq(assert((folders.find(db, workspace, "session", "write", nil))).root_ref, STORE)
+                local _, code = folders.find(db, workspace, "session", "write", "sessions")
+                test.eq(code, "DENIED", "the store is found whole")
+                -- A row another writer left names the store otherwise.
+                assert(db:execute("INSERT INTO bee_node_folders (workspace_id, name, root_ref, subpath, access) VALUES (?, ?, ?, ?, ?)",
+                    {workspace, "alias", STORE, "", "write"}))
+                for _, subpath in ipairs({"", "sessions"}) do
+                    local found, refused_code, refused = folders.find(db, workspace, "alias", "read", subpath)
+                    test.is_nil(found)
+                    test.eq(refused_code, "DENIED")
+                    test.contains(tostring(refused), "private state")
+                end
                 db:release()
             end)
         end)

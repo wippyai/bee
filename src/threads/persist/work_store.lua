@@ -55,15 +55,6 @@ function M.queue(tx: sql.Transaction, who: Principal, session_ref: string, input
     if session.state == "closing" or session.state == "closed" then return nil, failure("CONFLICT", "session is not accepting work") end
     local refused = admit and admit(session, route)
     if refused then return nil, refused end
-    local ceiling = route.budgets and records.object(route.budgets.session)
-    if ceiling then
-        local used, usage_failure = session_store.consumption(tx, session_ref)
-        if not used then return nil, usage_failure end
-        for field, amount in pairs(used) do
-            local limit = bounds.count(ceiling[field])
-            if limit and amount >= limit then return nil, failure("BUDGET_EXCEEDED", "session " .. field .. " intake ceiling reached") end
-        end
-    end
     local work_ref = records.qualified("bw", op.node, workspace, records.allocate_id())
     local sender_id = origin and origin.session or who.id
     local sender = {kind = sender_id:match("^bs:") and "session" or "principal", id = sender_id}

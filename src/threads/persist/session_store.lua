@@ -30,11 +30,23 @@ local storage = transaction.statement_failure
 M.MAX_SCAN = 64
 local QUIET_PERIOD_MS = 60000
 
+-- UNCARRIED names the route fields a session refuses, with what each refusal says.
+local UNCARRIED: {[string]: string} = {budgets = "sessions carry no budgets; remove route.budgets"}
+
+local function uncarried(route: Row): Result?
+    for name, says in pairs(UNCARRIED) do
+        if route[name] ~= nil then return failure("INVALID_ARGUMENT", says) end
+    end
+    return nil
+end
+
 -- create binds a session to an open thread of its workspace in which the
 -- principal takes part. A hook-delivered session answers its CLI's hooks in
 -- the shape that CLI's driver declares, so it names that driver.
 function M.create(tx: sql.Transaction, who: Principal, input: Creation): Result
     local workspace = who.workspace
+    local refused_route = uncarried(input.route)
+    if refused_route then return refused_route end
     if input.route.delivery == "hook" and not records.text(input.route.provider, 256) then
         return failure("INVALID_ARGUMENT", "a hook-delivered session names its driver in route.provider")
     end
@@ -80,6 +92,8 @@ local ATTACH_RESERVED: {[string]: boolean} = {session_ref = true, thread_id = tr
 -- replaces the route's admitted facts; the session's own identity and delivery
 -- stay as created. An attempt keeps the admission of its first attachment.
 function M.attach(tx: sql.Transaction, who: Principal, session_ref: string, attempt: string, admitted: Row, key: string): Result
+    local refused_route = uncarried(admitted)
+    if refused_route then return refused_route end
     for name in pairs(admitted) do
         if ATTACH_RESERVED[name] then return failure("INVALID_ARGUMENT", "admission cannot replace route." .. tostring(name)) end
     end

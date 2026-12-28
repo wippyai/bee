@@ -19,7 +19,7 @@ type Route = {session_ref: string, thread_id: string, owner_id: string, workspac
     provider: string?, definition: string?, driver_binding_ref: string?, profile_id: string?, plan_digest: string?, native_attempt_id: string?,
     origin_request_id: string?, operation_key: string?, placement_methods: PlacementMethods?, authority: unknown, effective_profile: unknown,
     profile_digest: string?, saved_profile_id: string?, saved_profile_revision: integer?, trait_ceiling: unknown, overrides: unknown,
-    budgets: Row?, supervision: {quiet_period_ms: integer?}?}
+    supervision: {quiet_period_ms: integer?}?}
 
 local function integer(value: unknown): integer?
     if type(value) ~= "number" or value ~= math.floor(value) or value < 0 or value > bounds.MAX_SAFE_INTEGER then return nil end
@@ -205,7 +205,7 @@ function M.insert_work(tx: sql.Transaction, work_ref: string, session_ref: strin
     sequence: integer, input_json: string, input_digest: string, output_schema: string, sender_kind: string,
     caller: string, op_ref: string, now: string): string?
     return execute(tx, "INSERT INTO bee_session_work (work_ref, session_ref, workspace_id, sequence, revision, phase, input_json, input_digest, " ..
-        "output_schema, sender_kind, sender_id, result_json, operation_ref, created_at, budget_json) VALUES (?, ?, ?, ?, 1, 'queued', ?, ?, ?, ?, ?, NULL, ?, ?, '{}')", {work_ref, session_ref, workspace, sequence, input_json, input_digest, output_schema, sender_kind, caller, op_ref, now}, "enqueue work")
+        "output_schema, sender_kind, sender_id, result_json, operation_ref, created_at) VALUES (?, ?, ?, ?, 1, 'queued', ?, ?, ?, ?, ?, NULL, ?, ?)", {work_ref, session_ref, workspace, sequence, input_json, input_digest, output_schema, sender_kind, caller, op_ref, now}, "enqueue work")
 end
 
 function M.work_execution(tx: sql.Transaction, work_ref: string): (Row?, string?)

@@ -294,7 +294,6 @@ local STATEMENTS: {string} = {
   sender_kind TEXT NOT NULL DEFAULT 'principal' CHECK(sender_kind IN ('session','principal')),
   sender_id TEXT NOT NULL DEFAULT '',
   uncertainty_json TEXT,
-  budget_json TEXT NOT NULL DEFAULT '{}',
   UNIQUE(session_ref, sequence),
   UNIQUE(work_ref, session_ref),
   FOREIGN KEY(session_ref, workspace_id) REFERENCES bee_sessions(session_ref, workspace_id),

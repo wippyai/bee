@@ -93,7 +93,7 @@ local function define_tests()
             test.eq(assert(db:query("PRAGMA foreign_key_check"))[1], nil)
             db:release()
         end)
-        test.it("gives sessions and inbox items exactly their columns", function()
+        test.it("gives sessions, their work and inbox items exactly their columns", function()
             local db = reset()
             db:release()
             local reply, err = run_baseline()
@@ -109,6 +109,8 @@ local function define_tests()
             end
             test.eq(columns("bee_sessions"), "session_ref thread_id workspace_id owner_actor title state revision created_at updated_at "
                 .. "route_json budget_started_at_ms provider_steps tool_calls tokens name")
+            test.eq(columns("bee_session_work"), "work_ref session_ref workspace_id sequence revision phase input_json input_digest "
+                .. "output_schema result_json operation_ref created_at sender_kind sender_id uncertainty_json")
             test.eq(columns("bee_thread_inbox_items"), "thread_id action_id inbox_sequence record_id payload_digest sender_actor "
                 .. "sender_action_id sender_node_id sender_thread_id message_id state reply_thread_id reply_record_id")
             local created = assert(db:query("SELECT sql FROM sqlite_master WHERE name = 'bee_thread_inbox_items'"))

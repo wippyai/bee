@@ -68,7 +68,7 @@ function M.derived(prefix: string, seed: string): string
 end
 
 local CODES: {[string]: string} = {NOT_FOUND = "NOT_FOUND", DENIED = "DENIED", CONFLICT = "CONFLICT", STALE = "STALE",
-    BUDGET_EXCEEDED = "BUDGET_EXCEEDED", INVALID_ARGUMENT = "INVALID", INTERNAL = "INTERNAL"}
+    INVALID_ARGUMENT = "INVALID", INTERNAL = "INTERNAL"}
 -- answer is the reply of a stored result. A refusal of the store and stored
 -- data it cannot read keep their meaning; anything else may succeed later.
 function M.answer(result: Result, operation_key: string?): Reply
@@ -105,8 +105,8 @@ end
 -- snapshot is a session as every caller sees it.
 function M.snapshot(session: Description): protocol.SessionSnapshot
     local route = session.route
+    -- An empty table with a hash part encodes as a JSON object.
     local limits: Object = table.create(0, 1)
-    for name, limit in pairs(route.budgets or {}) do limits[name] = limit end
     local saved: protocol.ProfileRef? = nil
     if route.saved_profile_id and route.saved_profile_revision then saved = {id = route.saved_profile_id, revision = route.saved_profile_revision} end
     local actions: {protocol.Action} = {}

@@ -464,9 +464,9 @@ local function define_tests()
             test.eq(harness.code(sessions:call("turn_observation", {turn = reservation.turn, claim = reservation.claim,
                 operation_key = harness.key(), observation = event})), "CONFLICT")
         end)
-        test.it("persists session usage across turns, receipt replay and owner restart and seals exhausted intake", function()
+        test.it("persists session usage across turns, receipt replay and owner restart", function()
             local sessions = harness.session_owner(WORKSPACE)
-            local opened = harness.value(sessions:call("session_create", {operation_key = harness.key(), route = {budgets = {session = {tokens = 10}}}}))
+            local opened = harness.value(sessions:call("session_create", {operation_key = harness.key()}))
             local first_send = {session = opened.session, operation_key = harness.key(), input = "first"}
             harness.value(sessions:call("work_send", first_send))
             local reserved = harness.value(sessions:call("turn_reserve", {session = opened.session, operation_key = harness.key()}))
@@ -491,14 +491,27 @@ local function define_tests()
             db:release()
             test.is_nil(restart_error)
             test.eq(harness.value(sessions:call("session_describe", {session = opened.session})).budget_consumption.tokens, 10)
-            test.eq(harness.code(sessions:call("work_send", {session = opened.session, operation_key = harness.key(), input = "third"})), "BUDGET_EXCEEDED")
             test.is_true(sessions:call("work_send", first_send).replayed)
             test.eq(second.session, opened.session)
         end)
+        test.it("refuses a route that names budgets", function()
+            local sessions = harness.session_owner(WORKSPACE)
+            local opened = harness.value(sessions:call("session_create", {operation_key = harness.key(), route = {delivery = "hook", provider = "claude"}}))
+            for _, case in ipairs({
+                {route = {budgets = {session = {tokens = 10}}}, says = "sessions carry no budgets; remove route.budgets"},
+            }) do
+                local created = sessions:call("session_create", {operation_key = harness.key(), route = case.route})
+                test.eq(harness.code(created), "INVALID_ARGUMENT")
+                test.eq(created.error and created.error.message, case.says)
+                local attached = sessions:call("session_attach", {session = opened.session, attempt_id = "fixture", admission = case.route, operation_key = harness.key()})
+                test.eq(harness.code(attached), "INVALID_ARGUMENT")
+                test.eq(attached.error and attached.error.message, case.says)
+            end
+        end)
+
         test.it("marks a live quiet turn stalled with its latest progress evidence", function()
             local sessions = harness.session_owner(WORKSPACE)
-            local opened = harness.value(sessions:call("session_create", {operation_key = harness.key(),
-                route = {supervision = {quiet_period_ms = 1, on_stall = "report"}}}))
+            local opened = harness.value(sessions:call("session_create", {operation_key = harness.key()}))
             local work = harness.value(sessions:call("work_send", {session = opened.session,
                 operation_key = harness.key(), input = "quiet turn"}))
             local reserved = harness.value(sessions:call("turn_reserve", {session = opened.session,
@@ -513,8 +526,8 @@ local function define_tests()
             test.eq(snapshot.activity, "stalled")
             test.eq(snapshot.activity_evidence.kind, "quiet")
             test.eq(snapshot.activity_evidence.turn, reserved.turn)
-            test.eq(snapshot.activity_evidence.quiet_period_ms, 1)
-            test.is_true(snapshot.activity_evidence.quiet_for_ms >= 1)
+            test.eq(snapshot.activity_evidence.quiet_period_ms, 60000)
+            test.is_true(snapshot.activity_evidence.quiet_for_ms >= 60000)
             test.eq(work.session, opened.session)
         end)
 

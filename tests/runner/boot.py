@@ -86,7 +86,7 @@ DAMAGE = {"corrupt": "a corrupt diagnostics file", "read-only": "a read-only dia
 
 
 def damage(directory, damaged):
-    """Leave the node a diagnostics folder it cannot use."""
+    """Leave the node a diagnostics folder it cannot use, or a damaged state folder."""
     if damaged == "file":
         directory.write_text("not a folder")
         return
@@ -168,7 +168,7 @@ def run(toolchain, fault, damaged=None):
         if entry["meta"]["type"] == "boot_test":
             entry["meta"]["type"] = "test"
     (gateway_source / "_index.yaml").write_text(yaml.safe_dump(gateway, sort_keys=False))
-    if damaged:
+    if damaged and damaged != "file":
         add_unavailable_suite(source, damaged)
     shutil.copy2(REPO / "tests/wippy.lock", workspace / "wippy.lock")
     (workspace / ".wippy.yaml").write_text(yaml.safe_dump(
@@ -191,12 +191,12 @@ def run(toolchain, fault, damaged=None):
     environment = {"HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config"),
                    "XDG_DATA_HOME": str(home / ".local/share"), "XDG_CACHE_HOME": str(home / ".cache"),
                    "TMPDIR": str(temporary), "PATH": "/usr/bin:/bin", "LANG": "C.UTF-8",
-                   "BEE_DB": str(root / "bee.db"), "BEE_DIAGNOSTICS_ROOT": str(root), "BEE_ENV": str(root / "bee.env"),
+                   "BEE_DB": str(root / "bee.db"), "BEE_DIAGNOSTICS_ROOT": str(root / "diagnostics"), "BEE_ENV": str(root / "bee.env"),
                    "WIPPY_CACHE_DIR": str(REPO / ".wippy/cache/boot"), "GOMAXPROCS": "2", "GOMEMLIMIT": "1GiB"}
     if damaged:
         damage(root / "diagnostics", damaged)
     suites = ["bee.tests.node:boot_residency_test"] + (
-        ["bee.tests.diagnostics:unavailable_test"] if damaged
+        ["bee.tests.diagnostics:unavailable_test"] if damaged and damaged != "file"
         else ["bee.tests.node:idle_services_test", "bee.tests.gateway:effects_scope_test"])
     result = subprocess.run([str(toolchain), "-c", "test", "--host", "bee:terminal",
                              "--set", "security.strict_mode=true",
@@ -211,6 +211,12 @@ def run(toolchain, fault, damaged=None):
         assert "bee.gateway.service:external_service" in log and "injected Gateway boot backlog failure" in log
     if damaged == "read-only":
         (root / "diagnostics").chmod(0o700)
+    if damaged == "file":
+        assert result.returncode != 0, "the node booted over a file at the diagnostics folder path:\n" + log
+        assert "bee:diagnostics_files" in log and "not a directory" in log, log
+        assert (root / "diagnostics").read_text() == "not a folder"
+        print("PASS: a node with " + DAMAGE[damaged] + " refuses to boot and leaves the file as it is")
+        return 0
     if result.returncode:
         print(result.stdout + result.stderr)
     elif damaged:

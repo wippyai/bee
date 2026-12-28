@@ -19,7 +19,7 @@
     "data": {
       "BEE_APP_DATABASE_ROOT": "app-db",
       "BEE_DB": "bee.db",
-      "BEE_DIAGNOSTICS_ROOT": ".",
+      "BEE_DIAGNOSTICS_ROOT": "diagnostics",
       "BEE_ENV": "bee.env"
     },
     "packs": [

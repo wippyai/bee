@@ -14,8 +14,7 @@ local utf8_text = require("utf8_text")
 local bounds = require("bounds")
 local M = {}
 M.RESOURCE = "bee:diagnostics_files"
-M.FOLDER = "diagnostics"
-M.FILE = "diagnostics/ring.json"
+M.FILE = "ring.json"
 M.MAX_ENTRIES = 256
 M.MAX_CAUSE_BYTES = 4096
 M.MAX_LINE_BYTES = 160
@@ -69,12 +68,8 @@ local function volume(): (fs.FS?, string?)
 end
 
 -- load reads the ring. A file that is missing is an empty ring. One that
--- cannot be read or decoded, or a folder path holding something else, is a
--- problem.
+-- cannot be read or decoded is a problem.
 local function load(files: fs.FS): (Ring?, string?)
-    local folder = files:stat(M.FOLDER)
-    if not folder then return empty(), nil end
-    if not folder.is_dir then return nil, "the diagnostics folder is not a folder" end
     if not files:exists(M.FILE) then return empty(), nil end
     local content = files:readfile(M.FILE)
     if not content then return nil, "the diagnostics file cannot be read" end
@@ -83,13 +78,9 @@ local function load(files: fs.FS): (Ring?, string?)
     return ring, nil
 end
 
--- save replaces the file. The folder and the file are made through the
--- owner-only volume, so only their owner reads them.
+-- save replaces the file. It is made through the owner-only volume, so only
+-- its owner reads it.
 local function save(files: fs.FS, ring: Ring): (boolean, string?)
-    if not files:stat(M.FOLDER) then
-        local made, make_error = files:mkdir(M.FOLDER)
-        if not made then return false, "diagnostics folder: " .. tostring(make_error) end
-    end
     local encoded = json.encode(ring)
     if not encoded then return false, "the ring cannot be encoded" end
     local written, write_error = files:writefile(M.FILE, encoded, {atomic = true})

@@ -2,8 +2,7 @@
 -- The ring's file as a suite finds, breaks and restores it.
 local fs = require("fs")
 local M = {}
-M.FOLDER = "diagnostics"
-M.FILE = "diagnostics/ring.json"
+M.FILE = "ring.json"
 
 function M.files(): fs.FS
     return assert(fs.get("bee:diagnostics_files"))
@@ -18,7 +17,6 @@ end
 -- put leaves the file holding content, or absent.
 function M.put(content: string?)
     local files = M.files()
-    if not files:stat(M.FOLDER) then assert(files:mkdir(M.FOLDER)) end
     if content then assert(files:writefile(M.FILE, content))
     elseif files:exists(M.FILE) then assert(files:remove(M.FILE)) end
 end
@@ -35,15 +33,4 @@ function M.obstruct(): () -> ()
     end
 end
 
--- occupy puts a file where the folder is; the returned function restores both.
-function M.occupy(): () -> ()
-    local files, held = M.files(), M.content()
-    M.put(nil)
-    assert(files:remove(M.FOLDER))
-    assert(files:writefile(M.FOLDER, "not a folder"))
-    return function()
-        assert(files:remove(M.FOLDER))
-        M.put(held)
-    end
-end
 return M

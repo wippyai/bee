@@ -11,7 +11,6 @@ type Expected = {read: string, keep: string, again: string}
 local CASES: {[string]: Expected} = {
     corrupt = {read = "STORAGE", keep = "ok", again = "ok"},
     read_only = {read = "ok", keep = "STORAGE", again = "ok"},
-    file = {read = "STORAGE", keep = "STORAGE", again = "STORAGE"},
 }
 
 local function define_tests(damage: string)
@@ -36,7 +35,6 @@ end
 local function suite(damage: string): (unknown) -> unknown
     return test.run_cases(function() define_tests(damage) end)
 end
-local corrupt, read_only, file = suite("corrupt"), suite("read_only"), suite("file")
+local corrupt, read_only = suite("corrupt"), suite("read_only")
 return {run_corrupt = function(options: unknown) return corrupt(options) end,
-    run_read_only = function(options: unknown) return read_only(options) end,
-    run_file = function(options: unknown) return file(options) end}
+    run_read_only = function(options: unknown) return read_only(options) end}

@@ -9,9 +9,12 @@ path. Registry history is kept apart by the runtime.
 
 The raw text of an unexpected failure can quote a credential, an environment
 value, a command argument or a path. Records carry a fixed reason, and the text
-goes to one file of its own: `diagnostics/ring.json` in the state directory of
-the built binary, in `.wippy` or in the folder `BEE_DIAGNOSTICS_ROOT` names
-otherwise. The folder and the file are readable by their owner alone. The file
+goes to one file of its own, `ring.json` in the folder `BEE_DIAGNOSTICS_ROOT`
+names: `diagnostics` in the state directory of the built binary,
+`.wippy/diagnostics` otherwise. The volume the store opens,
+`bee:diagnostics_files`, is rooted at that folder and reaches nothing else of the
+node's state. Boot creates a missing folder; the folder and the file are
+readable by their owner alone. The file
 holds the newest 256 causes, each cut at 4 KiB on a character boundary, keyed by
 the attempt or service that failed, and the mark of what the person has been
 shown. It has no change capture, sync export or workspace mount.
@@ -20,8 +23,9 @@ shown. It has no change capture, sync export or workspace mount.
 never interleave; each write replaces the file in one rename. The file is never
 part of boot: a missing file is an empty ring; a file that cannot be read or
 decoded makes Recent failures say diagnostics are unavailable until the next
-cause replaces it; a folder that cannot be written, or a file where the folder
-belongs, answers a storage problem and the node runs on.
+cause replaces it; a folder that cannot be written answers a storage problem and
+the node runs on. A file at the folder's own path is a damaged state folder,
+like one at the state path: the runtime refuses the boot and names it.
 
 `bee.diagnostics.service:listener` follows the supervisor and keeps the error of
 a service it reports failed, or exited with an error, from the update it

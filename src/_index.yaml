@@ -56,14 +56,13 @@ entries:
   kind: env.variable
   storage: bee:os
   variable: BEE_DIAGNOSTICS_ROOT
-  default: .wippy
+  default: .wippy/diagnostics
   readonly: true
 - name: diagnostics_files
   kind: fs.directory
   meta:
-    comment: The state folder as the diagnostics store uses it, for the ring of raw failure causes in its diagnostics
-      folder; a folder or file made through it is its owner's alone. It is rooted at the state folder, so that nothing at
-      the diagnostics path can fail the boot
+    comment: The diagnostics folder of the node's state, which holds the ring of raw failure causes and nothing else;
+      the folder and every file made through it are their owner's alone
   directory: ${env:bee:diagnostics_root}
   base: project
   auto_init: true

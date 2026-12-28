@@ -139,6 +139,7 @@ entries:
     runner_fixture: bee.tests.placement.native.service:materialization_runner
     bounds: bee.drivers.values:bounds
     native_fixture: bee.tests.placement.native:native_fixture
+    sweeper_hold: bee.tests.placement.native:sweeper_hold
 - name: configuration_setup_test
   kind: function.lua
   source: file://configuration_setup_test.lua

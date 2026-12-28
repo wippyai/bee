@@ -291,6 +291,9 @@ local function define_tests()
         end
         for _, kind in ipairs({"native", "docker"}) do
             test.it("leaves a raise after a child was asked for to the placement's own rules: " .. kind, function()
+                -- The sweeper reconciles a dead runner on its own; this case
+                -- settles the attempt itself.
+                local sweeper = sweeper_hold.hold()
                 local id, runner = claimed()
                 local db = assert(store.open())
                 assert(db:execute("UPDATE bee_attempts SET placement_kind = ?, spawn = 'intended' WHERE attempt_id = ?", {kind, id}))
@@ -308,6 +311,7 @@ local function define_tests()
                 service.runner_ended(id, runner, "raised")
                 test.eq(read(id).execution_state, "uncertain")
                 test.eq(detail(id, "child.unproven"), "the runner ended: raised; a child may exist")
+                sweeper_hold.release(sweeper)
             end)
         end
         test.it("settles and releases a killed runner together, or neither", function()

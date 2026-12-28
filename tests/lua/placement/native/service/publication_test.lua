@@ -12,6 +12,7 @@ local service = require("service")
 local runner_fixture = require("runner_fixture")
 local hash = require("hash")
 local native_fixture = require("native_fixture")
+local sweeper_hold = require("sweeper_hold")
 local RUNNER = "bee.tests.placement.native.service:materialization_runner_process"
 local counter = 0
 local function fresh(): string
@@ -122,6 +123,9 @@ local function define_tests()
                     local db, open_error = store.open()
                 if not db then error(open_error or "store") end
                 local value = launch(fresh())
+                -- The sweeper records on the attempts it serves at its own
+                -- time; the evidence counted here is the runner's alone.
+                local sweeper = sweeper_hold.hold()
                 local runner = claim(db, value, foreign and "foreign-runner" or nil)
                 local id = runner.attempt_id
                 if not foreign then
@@ -137,6 +141,7 @@ local function define_tests()
                 test.eq(outcome.observed.creations, 0)
                 test.eq(own_evidence(db, id), before)
                 db:release()
+                sweeper_hold.release(sweeper)
             end
         end)
     end)

@@ -497,9 +497,15 @@ local function define_tests()
         test.it("refuses a route that names budgets or stall supervision", function()
             local sessions = harness.session_owner(WORKSPACE)
             local opened = harness.value(sessions:call("session_create", {operation_key = harness.key(), route = {delivery = "hook", provider = "claude"}}))
+            local budgets = "sessions carry no budgets; remove route.budgets"
+            local supervision = "sessions carry no stall supervision; remove route.supervision"
             for _, case in ipairs({
-                {route = {budgets = {session = {tokens = 10}}}, says = "sessions carry no budgets; remove route.budgets"},
-                {route = {supervision = {quiet_period_ms = 1}}, says = "sessions carry no stall supervision; remove route.supervision"},
+                {route = {budgets = {session = {tokens = 10}}}, says = budgets},
+                {route = {budgets = false}, says = budgets},
+                {route = {budgets = {}}, says = budgets},
+                {route = {supervision = {quiet_period_ms = 1}}, says = supervision},
+                {route = {supervision = false}, says = supervision},
+                {route = {supervision = {}}, says = supervision},
             }) do
                 local created = sessions:call("session_create", {operation_key = harness.key(), route = case.route})
                 test.eq(harness.code(created), "INVALID_ARGUMENT")
@@ -530,6 +536,24 @@ local function define_tests()
             test.eq(snapshot.activity_evidence.quiet_period_ms, 60000)
             test.is_true(snapshot.activity_evidence.quiet_for_ms >= 60000)
             test.eq(work.session, opened.session)
+        end)
+
+        test.it("keeps a turn quiet for less than the quiet period working", function()
+            local sessions = harness.session_owner(WORKSPACE)
+            local opened = harness.value(sessions:call("session_create", {operation_key = harness.key()}))
+            harness.value(sessions:call("work_send", {session = opened.session,
+                operation_key = harness.key(), input = "briefly quiet turn"}))
+            local reserved = harness.value(sessions:call("turn_reserve", {session = opened.session,
+                operation_key = harness.key()}))
+            local pulled = harness.value(sessions:call("turn_pull", {turn = reserved.turn, claim = reserved.claim}))
+            harness.value(sessions:call("turn_accept", {turn = reserved.turn, claim = reserved.claim,
+                input_digest = pulled.input_digest, checkpoint = {}, operation_key = harness.key()}))
+            local db = harness.open()
+            harness.execute(db, "UPDATE bee_session_turns SET last_progress_at_ms = last_progress_at_ms - 50000 WHERE turn_ref = ?", {reserved.turn})
+            db:release()
+            local snapshot = harness.value(sessions:call("session_describe", {session = opened.session}))
+            test.eq(snapshot.activity, "working")
+            test.is_nil(snapshot.activity_evidence)
         end)
 
         test.it("cancels queued work immediately and records active cancellation for the scheduler", function()

@@ -459,6 +459,8 @@ entries:
             format: json-path-list
             key: trustedWorkspaces
             repository_root: true
+            project_config:
+            - .agents/hooks.json
       rules: []
     flags: {}
     argv_templates:

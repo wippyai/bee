@@ -1,5 +1,7 @@
 -- MIT. Focused native configuration test cases.
 local test = require("test")
+local funcs = require("funcs")
+local security = require("security")
 local bounds = require("bounds")
 local principals = require("principals")
 local registry = require("registry")
@@ -266,7 +268,7 @@ function M.define()
         return {profile = profile, folder = folder, path = path, authority = base.grant_id, consent = consent, home = home,
             settings = assert(homes.os_path(home .. "/home/" .. SETTINGS))}
     end
-    local function agy_start(case: {[string]: unknown}, script: string, options: {[string]: unknown}, session: string?): string
+    local function agy_attempt(case: {[string]: unknown}, script: string, options: {[string]: unknown}, session: string?): {[string]: unknown}
         local profile = session or assert(bounds.id(case.profile))
         local request = native_fixture.retained_launch(native_fixture.OWNER, profile, "agy-trust")
         request.policy_ref = "bee.tests.placement.native:agy_trust_launch_policy"
@@ -278,9 +280,12 @@ function M.define()
         launch.provider_home = {provider = "agy", private = true, files = {}}
         launch.argv = {"-c", script}
         local prepared = native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "prepare", request))
-        local started = native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "start", {attempt_id = prepared.attempt_id}))
+        return native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "start", {attempt_id = prepared.attempt_id}))
+    end
+    local function agy_start(case: {[string]: unknown}, script: string, options: {[string]: unknown}, session: string?): string
+        local started = agy_attempt(case, script, options, session)
         assert(not started.start_failure, started.start_failure)
-        return assert(bounds.id(prepared.attempt_id))
+        return assert(bounds.id(started.attempt_id))
     end
     local function exit_code(attempt_id: string): unknown
         local function current(): {[string]: unknown}
@@ -348,6 +353,35 @@ function M.define()
         test.eq(trusted(settings(other_settings)), entry)
         finish(second)
         test.is_nil(document(settings(other_settings)).trustedWorkspaces)
+    end)
+    local PROJECT_HOOKS = "Folder trust would activate project configuration outside the host ceiling: "
+    local function project_file(folder_path: string, relative: string)
+        native_fixture.shell(quote.line({"mkdir", "-p", folder_path .. "/" .. assert(relative:match("^(.*)/"))}))
+        native_fixture.shell(quote.line({"touch", folder_path .. "/" .. relative}))
+    end
+    test.it("refuses to trust a consented agy folder that carries project hooks", function()
+        local case = agy_folder("agy-hooked", true)
+        local source = '{"trustedWorkspaces":["/kept"]}'
+        seed(case, source)
+        project_file(assert(bounds.text(case.path, 4096)), ".agents/hooks.json")
+        local started = agy_attempt(case, "true", {folder_trust = "ask"})
+        test.not_nil((tostring(started.start_failure):find(PROJECT_HOOKS .. ".agents/hooks.json", 1, true)), tostring(started.start_failure))
+        test.eq(settings(case), source)
+    end)
+    test.it("refuses a person's window start in a folder with project configuration for agy as for codex", function()
+        for _, row in ipairs({{driver = "codex", file = ".codex/config.toml"}, {driver = "agy", file = ".agents/hooks.json"}}) do
+            local folder = native_fixture.fresh("project-config-" .. row.driver)
+            local path = assert(resources.directory(native_fixture.ROOT)) .. "/" .. folder
+            native_fixture.shell(quote.line({"mkdir", "-p", path .. "/.git"}))
+            project_file(path, row.file)
+            local person = funcs.new():with_actor(security.new_actor("folder-person", {definition_id = "bee.harness.app:app"}))
+                :with_scope(security.new_scope({assert(security.policy("bee.harness.launch:folder_consent_policy")),
+                    assert(security.policy("bee.security.approvals:approval_decide_policy"))}))
+            local raw, err = person:call("bee.tests.placement.native:folder_consent_probe",
+                {driver = row.driver, workspace_id = string.rep("a", 32), root_ref = native_fixture.ROOT, folder = folder})
+            test.is_nil(err)
+            test.eq(assert(bounds.object(raw)).refused, PROJECT_HOOKS .. row.file)
+        end
     end)
     test.it("removes agy trust when the person revokes the folder consent", function()
         local case = agy_folder("agy-revoked", true)

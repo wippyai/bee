@@ -5,6 +5,7 @@ local system = require("system")
 local bounds = require("bounds")
 local transitions = require("transitions")
 local person = require("person")
+local node_scan = require("node_scan")
 
 local SENTINEL = "sk-bee-sentinel-service-9d2e"
 local FAILING = "bee.tests.diagnostics:failing"
@@ -83,6 +84,7 @@ local function define_tests()
             test.eq(held.reason, "the supervisor reports it " .. held.stage)
             test.is_nil((held.label:find(SENTINEL, 1, true)))
             test.eq(person.entry("service", FINISHING), nil)
+            test.eq(node_scan.holding(SENTINEL), nil)
         end)
     end)
 end

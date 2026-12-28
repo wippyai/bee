@@ -860,12 +860,14 @@ entries:
   - json
   security:
     policies:
+    - bee.tests.diagnostics:node_scan_policy
     - bee.tests.diagnostics:person_policy
     - bee.placement.native.security:placement_exec_policy
     - bee.tests.harness:apply_test_policy
     - bee.tests.harness:carrier_spawn_policy
     - bee.tests.placement.native:log_watch_policy
   imports:
+    node_scan: bee.tests.diagnostics:node_scan
     person: bee.tests.diagnostics:person
     sentinels: bee.tests.placement.native:sentinels
     agents: bee.harness.app:agents
@@ -913,12 +915,14 @@ entries:
   - json
   security:
     policies:
+    - bee.tests.diagnostics:node_scan_policy
     - bee.tests.harness:apply_test_policy
     - bee.tests.harness:carrier_spawn_policy
     - bee.placement.native.security:placement_store_policy
     - bee.placement.native.security:placement_preparer_lock_policy
     - bee.placement.native.security:placement_exec_policy
   imports:
+    node_scan: bee.tests.diagnostics:node_scan
     person: bee.tests.diagnostics:person
     sentinels: bee.tests.placement.native:sentinels
     agents: bee.harness.app:agents
@@ -957,10 +961,12 @@ entries:
   - json
   security:
     policies:
+    - bee.tests.diagnostics:node_scan_policy
     - bee.placement.native.security:placement_exec_policy
     - bee.tests.harness:apply_test_policy
     - bee.tests.harness:carrier_spawn_policy
   imports:
+    node_scan: bee.tests.diagnostics:node_scan
     person: bee.tests.diagnostics:person
     sentinels: bee.tests.placement.native:sentinels
     agents: bee.harness.app:agents

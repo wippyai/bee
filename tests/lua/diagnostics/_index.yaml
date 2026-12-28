@@ -50,6 +50,21 @@ entries:
     actions: [db.get]
     resources: [bee:diagnostics_db]
     effect: allow
+- name: node_scan_policy
+  kind: security.policy
+  meta:
+    type: test_support
+    comment: A suite that searches the node database for a cause
+  policy:
+    actions: [db.get]
+    resources: [bee:db]
+    effect: allow
+- name: node_scan
+  kind: library.lua
+  source: file://node_scan.lua
+  meta:
+    type: test_support
+  modules: [sql]
 - name: person
   kind: library.lua
   source: file://person.lua
@@ -129,9 +144,11 @@ entries:
   modules: [events, system]
   security:
     policies:
+    - bee.tests.diagnostics:node_scan_policy
     - bee.tests.diagnostics:services_test_policy
     - bee.tests.diagnostics:person_policy
   imports:
+    node_scan: bee.tests.diagnostics:node_scan
     test: wippy.test:test
     bounds: bee.drivers.values:bounds
     person: bee.tests.diagnostics:person

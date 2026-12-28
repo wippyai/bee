@@ -49,15 +49,19 @@ local function run()
                 return raw
             end
             local mask = {Type = "bind", Source = "/srv/attempt/mask", Destination = "/workspace/.bee", RW = false}
-            test.not_nil(spec.inspect(planned({mask}), value, HOME, IMAGE_ID))
-            test.is_nil(spec.inspect(planned({}), value, HOME, IMAGE_ID), "a dropped mask")
-            for _, change in ipairs({{RW = true}, {Type = "volume"}, {Source = "/srv/project/.bee"}, {Destination = "/workspace/other"}}) do
+            local EMPTY = "/srv/attempt/mask"
+            local function inspected(mounts: {{[string]: unknown}}): unknown return (spec.inspect(planned(mounts), value, HOME, IMAGE_ID, EMPTY)) end
+            test.not_nil(inspected({mask}))
+            test.is_nil((spec.inspect(planned({mask}), value, HOME, IMAGE_ID)), "a mask with no folder to compare")
+            test.is_nil(inspected({}), "a dropped mask")
+            for _, change in ipairs({{RW = true}, {Type = "volume"}, {Source = "/srv/project/.bee"}, {Source = "/srv/other/mask"},
+                {Destination = "/workspace/other"}}) do
                 local altered: {[string]: unknown} = {}
                 for key, item in pairs(mask) do altered[key] = item end
                 for key, item in pairs(change) do altered[key] = item end
-                test.is_nil(spec.inspect(planned({altered}), value, HOME, IMAGE_ID))
+                test.is_nil(inspected({altered}))
             end
-            test.is_nil(spec.inspect(planned({mask, mask}), value, HOME, IMAGE_ID))
+            test.is_nil(inspected({mask, mask}))
         end)
         test.it("keys homes by saved identity, independent of launch and profile revisions", function()
             local name = profile_home.name("node", "workspace", "profile")

@@ -118,7 +118,9 @@ function M.masked(value: unknown): ({string}?, string?)
     end
     return listed or {}, nil
 end
-function M.inspect(value: unknown, spec: Spec, home_source: string, image_id: string): (Observation?, string?)
+-- inspect judges a container against its admitted specification. mask_source
+-- is the launch's empty folder, which every mask it lists is bound to.
+function M.inspect(value: unknown, spec: Spec, home_source: string, image_id: string, mask_source: string?): (Observation?, string?)
     local raw = bounds.object(value)
     local config = raw and bounds.object(raw.Config) or nil
     local state = raw and bounds.object(raw.State) or nil
@@ -152,8 +154,7 @@ function M.inspect(value: unknown, spec: Spec, home_source: string, image_id: st
         for _, value in ipairs(mounts) do
             local mount = bounds.object(value)
             if mount and mount.Destination == target then
-                local source = bounds.text(mount.Source)
-                if mount.Type ~= "bind" or mount.RW ~= false or not source or not source:match("/mask$") then
+                if not mask_source or mount.Type ~= "bind" or mount.RW ~= false or mount.Source ~= mask_source then
                     return nil, "container does not mask " .. target
                 end
                 covered = covered + 1

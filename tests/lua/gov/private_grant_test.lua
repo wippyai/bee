@@ -84,6 +84,18 @@ local function define_tests()
             test.contains(tostring(materialize.private_refusal({}, {executor})), "private state")
             test.is_nil(materialize.private_refusal({}, {{data = {default_work_dir = project}}}))
         end)
+        test.it("adds no workspace whose path leads into private state before it is normalised", function()
+            local state = state_folder()
+            local beside = assert(shell("pwd -P"):match("^(.-)/%.wippy/")) .. "/fixture-folders"
+            local folder = beside .. "/physical-" .. tostring(process.pid()):gsub("[^%w]", "")
+            shell("mkdir -p " .. quote.posix(folder) .. " && ln -sfn " .. quote.line({state .. "/placement", folder .. "/inner"}))
+            -- On this machine the path names the state folder; read lexically
+            -- it names the folder that holds the link.
+            local added, refused = client.call(assert(system.node.id()), "workspace_add", {path = folder .. "/inner/..", label = "physical"})
+            remove(folder, beside)
+            test.is_nil(added)
+            test.contains(tostring(refused), "private state")
+        end)
         test.it("admits no package that names a path reaching private state, before anyone is asked", function()
             local state = state_folder()
             local above = assert(state:match("^(.*)/[^/]+$"))

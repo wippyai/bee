@@ -79,6 +79,32 @@ local function define_tests()
             test.eq((environment.record_folders(extra)), "DENIED")
             test.is_nil((environment.record_folders(request(project))), "the working folder may hold it: the agent runs as the person")
         end)
+        test.it("narrows every session grant of an attempt to its own home", function()
+            local session = "private-session-" .. assert(uuid.v7())
+            local made = window(session, "", "session")
+            made.resources[2] = {name = "again", root_ref = ROOT, subpath = "", access = "write", purpose = "session"}
+            test.is_nil((environment.record_folders(made)))
+            local own = "sessions/" .. assert(homes.session_key(made.owner_id, session))
+            test.eq(made.resources[1].subpath, own)
+            test.eq(made.resources[2].subpath, own)
+        end)
+        test.it("refuses at admission a container mount that no mask can cover", function()
+            local state = assert(env.get("bee.env:state_dir"))
+            local project = assert(state:match("^(.*)/[^/]+$"))
+            local function container(mounted: string): types.Spec
+                local made = request(mounted)
+                made.placement_binding = {binding_id = "bee.placement.docker.binding:binding", placement_kind = "docker",
+                    method = made.placement_binding.method, entry_digest = made.placement_binding.entry_digest}
+                made.placement_profile = {ref = "bee.tests:profile", digest = string.rep("a", 64), profile = {
+                    placement_binding = "bee.placement.docker.binding:binding", mounts = {{resource = "project", target = "/workspace", access = "write"}},
+                }} :: any
+                return made
+            end
+            test.is_nil((environment.record_folders(container(project))), "the state folder lies directly below the mount")
+            local code, reason = environment.record_folders(container(assert(project:match("^(.*)/[^/]+$"))))
+            test.eq(code, "DENIED")
+            test.contains(tostring(reason), "cannot be hidden")
+        end)
         test.it("gives a window its own session home and nothing else of the placement root", function()
             local session = "private-session-" .. assert(uuid.v7())
             local spec = window(session, "", "session")

@@ -149,6 +149,7 @@ return {
     "bee.docs:protocol",
     "bee.diagnostics.migrations:diagnostics",
     "bee.diagnostics.migrations:schema",
+    "bee.diagnostics.security:capture",
     "bee.diagnostics.security:listener",
     "bee.diagnostics.security:ring",
     "bee.diagnostics.service:listener",

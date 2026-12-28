@@ -49,6 +49,28 @@ local function allowing(action: string, resource: string): {string}
     return found
 end
 
+-- running is what an application's process holds: the scope its admission
+-- gives, with the policies its own process entry declares.
+local function running(id: string): (security.Scope, security.Actor)
+    local definition = assert(application.definition(id))
+    local held = assert(application.scope(definition, string.rep("a", 32)))
+    local data = assert(bounds.object(assert(registry.get(id)).data))
+    local declared_security = bounds.object(data.security)
+    for _, name in ipairs(declared_security and bounds.array(declared_security.policies, 128) or {}) do
+        held = held:with(assert(security.policy(tostring(name))))
+    end
+    return held, assert(application.actor(string.rep("a", 32), "scan", definition, 1))
+end
+
+local function applications(): {string}
+    local found: {string} = {}
+    for _, entry in ipairs(assert(registry.find({[".kind"] = "process.lua", ["meta.type"] = "bee.application"}))) do
+        if entry.id:sub(1, 4) == "bee." and entry.id:sub(1, 10) ~= "bee.tests." then found[#found + 1] = entry.id end
+    end
+    table.sort(found)
+    return found
+end
+
 local function define_tests()
     test.describe("who reads a raw cause", function()
         test.it("is the node's own shell, after it is kept", function()
@@ -73,6 +95,34 @@ local function define_tests()
                 end
             end
             test.eq(table.concat(holders, ","), "bee.shell:main")
+        end)
+    end)
+
+    test.describe("who keeps a raw cause", function()
+        local function record_as(held: security.Scope, id: string): {[string]: unknown}
+            local reply, problem = funcs.new():with_actor(security.new_actor("bee.test.writer")):with_scope(held)
+                :call("bee.diagnostics:record", {kind = "attempt", id = id, stage = "raise", cause = "forged"})
+            assert(not problem, tostring(problem))
+            return assert(bounds.object(reply))
+        end
+        test.it("is not a caller that may call every function", function()
+            local reply = record_as(scope({"bee.tests.diagnostics:caller_policy"}), "forged-caller")
+            test.eq(reply.code, "DENIED")
+            test.is_nil(read_by("bee.shell:main", "forged-caller"))
+        end)
+        test.it("is not an installed application", function()
+            local held = running("bee.apps.processes.app:app")
+            held = held:with(assert(security.policy("bee.tests.diagnostics:caller_policy")))
+            test.eq(record_as(held, "forged-app").code, "DENIED")
+        end)
+        test.it("is granted by one policy, which among applications only Agents holds for its windows", function()
+            test.eq(table.concat(allowing("bee.diagnostics.record", "bee:diagnostics_db"), ","), "bee.diagnostics.security:capture")
+            local holders: {string} = {}
+            for _, id in ipairs(applications()) do
+                local held, identity = running(id)
+                if held:evaluate(identity, "bee.diagnostics.record", "bee:diagnostics_db") == "allow" then holders[#holders + 1] = id end
+            end
+            test.eq(table.concat(holders, ","), "bee.harness.app:app")
         end)
     end)
 
@@ -101,18 +151,13 @@ local function define_tests()
             }, ","))
         end)
         test.it("opens the ring from no application's scope", function()
-            local applications = 0
-            for _, entry in ipairs(assert(registry.find({[".kind"] = "process.lua", ["meta.type"] = "bee.application"}))) do
-                if entry.id:sub(1, 4) == "bee." and entry.id:sub(1, 10) ~= "bee.tests." then
-                    applications = applications + 1
-                    local definition = assert(application.definition(entry.id))
-                    local held = assert(application.scope(definition, string.rep("a", 32)))
-                    local identity = assert(application.actor(string.rep("a", 32), "scan", definition, 1))
-                    test.is_false(held:evaluate(identity, "db.get", "bee:diagnostics_db") == "allow", entry.id .. " opens the ring")
-                    test.is_false(held:evaluate(identity, "bee.diagnostics.read", "bee:diagnostics_db") == "allow", entry.id .. " reads causes")
-                end
+            local listed = applications()
+            test.is_true(#listed >= 5)
+            for _, id in ipairs(listed) do
+                local held, identity = running(id)
+                test.is_false(held:evaluate(identity, "db.get", "bee:diagnostics_db") == "allow", id .. " opens the ring")
+                test.is_false(held:evaluate(identity, "bee.diagnostics.read", "bee:diagnostics_db") == "allow", id .. " reads causes")
             end
-            test.is_true(applications >= 5)
         end)
     end)
 end

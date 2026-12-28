@@ -27,5 +27,6 @@ entries:
         id: bee.diagnostics.services
       policies:
       - bee.diagnostics.security:listener
+      - bee.diagnostics.security:capture
     restart:
       max_attempts: 10

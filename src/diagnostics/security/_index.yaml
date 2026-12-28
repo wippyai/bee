@@ -9,13 +9,23 @@ entries:
     actions: [db.get]
     resources: [bee:diagnostics_db]
     effect: allow
+- name: capture
+  kind: security.policy.expr
+  meta:
+    comment: A trusted producer keeps a failure's raw cause; the placement processes and functions, the Agents app that
+      hosts its windows and the service listener hold it
+  policy:
+    expression: (action == "funcs.call" && resource == "bee.diagnostics:record") || action == "bee.diagnostics.record"
+    actions: [funcs.call, bee.diagnostics.record]
+    resources: '*'
+    effect: allow
 - name: listener
   kind: security.policy.expr
   meta:
     comment: The service listener follows the supervisor, keeps a failed service's error and announces the failure
   policy:
     expression: (action == "events.subscribe" && resource == "supervisor") || (action == "system.read" && resource == "supervisor")
-      || (action == "funcs.call" && resource == "bee.diagnostics:record") || (action == "events.send" && resource == "bee.attention")
-    actions: [events.subscribe, system.read, funcs.call, events.send]
+      || (action == "events.send" && resource == "bee.attention")
+    actions: [events.subscribe, system.read, events.send]
     resources: '*'
     effect: allow

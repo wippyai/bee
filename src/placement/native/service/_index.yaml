@@ -216,6 +216,7 @@ entries:
   security:
     policies:
     - bee.placement.native.security:placement_store_policy
+    - bee.diagnostics.security:capture
     - bee.placement.native.security:placement_preparer_lock_policy
     - bee.placement.native.security:placement_exec_policy
     - bee.placement.native.security:placement_runner_policy
@@ -265,6 +266,7 @@ entries:
         id: bee.placement.sweeper
       policies:
       - bee.placement.native.security:placement_store_policy
+      - bee.diagnostics.security:capture
       - bee.placement.native.security:placement_preparer_lock_policy
       - bee.placement.native.security:placement_exec_policy
       - bee.placement.native.security:placement_service_policy
@@ -304,6 +306,7 @@ entries:
       policies:
       - bee.placement.native.security:runner_service_policy
       - bee.placement.native.security:placement_store_policy
+      - bee.diagnostics.security:capture
       - bee.process:client_policy
     restart:
       max_attempts: 10

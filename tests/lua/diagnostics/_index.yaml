@@ -69,6 +69,7 @@ entries:
   modules: [sql, funcs, security]
   security:
     policies:
+    - bee.diagnostics.security:capture
     - bee.tests.diagnostics:ring_test_policy
   imports:
     test: wippy.test:test
@@ -154,6 +155,7 @@ entries:
   modules: [funcs, registry, security]
   security:
     policies:
+    - bee.diagnostics.security:capture
     - bee.tests.diagnostics:authority_test_policy
     - bee.node.security:application_catalog_reader
     - bee.node.security:application_catalog_node

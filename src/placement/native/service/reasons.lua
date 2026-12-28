@@ -30,6 +30,9 @@ function M.recorded(attempt_id: string, source: Source, cause: unknown, cancelle
         if raw == nil then return cancelled and CANCELLED or RETURNED end
         text = ERRORED
     end
+    -- A runner contained ends with the recorded reason as its error, which
+    -- holds no cause of its own.
+    if tostring(raw) == RAISED then return text end
     local reply, call_error = funcs.call("bee.diagnostics:record", {kind = "attempt", id = attempt_id, stage = source, cause = tostring(raw)})
     local kept = bounds.object(reply)
     if call_error or not kept or kept.ok ~= true then

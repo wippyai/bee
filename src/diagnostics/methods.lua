@@ -5,8 +5,10 @@ local bounds = require("bounds")
 local M = {}
 type Reply = {ok: boolean, code: string?, entry: unknown?}
 local READ = "bee.diagnostics.read"
+local RECORD = "bee.diagnostics.record"
 
 function M.record(value: unknown): Reply
+    if not security.can(RECORD, store.RESOURCE) then return {ok = false, code = "DENIED"} end
     local request = bounds.object(value)
     local subject = request and store.subject(request.kind, request.id)
     local stage = request and bounds.line(request.stage, 64)

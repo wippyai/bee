@@ -216,8 +216,10 @@ stdin as the Bee payload for a hook command whose event is qualified with the
 driver id (`bee hook-post ... <driver>:<Event>`), `input` (`command` or `additive`)
 restricts changed tool input, `input_bytes` and `output_bytes` bound changes,
 `unsupported` explains the points not listed, and `mcp_meta` names the request
-metadata fields a CLI sets on MCP hook-engine and model calls. The shipped
-drivers' declarations are in `reference_drivers/opencode` and the
+metadata fields a CLI sets on MCP hook-engine and model calls.
+`prompt_sources` names the session start sources after which the agent waits at
+its prompt; a window whose driver names none takes its first waiting message
+only after a turn ends there. The shipped drivers' declarations are in `reference_drivers/opencode` and the
 `bee.driver.<name>.descriptor` entries.
 
 ## When it does not appear

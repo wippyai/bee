@@ -318,7 +318,7 @@ function M.plan(tx: sql.Transaction, who: Principal, session: Session, route: Ro
     if not attempt then return {kind = "resume"}, nil end
     local input, input_error = journal.terminal_input(tx, session.session_ref, attempt)
     if not input then return nil, storage(input_error or "read attempt turns") end
-    if input == "unproven" then return {kind = "resume", await_turn = true}, nil end
+    if input == "unproven" and route.prompt_attempt_id ~= attempt then return {kind = "resume", await_turn = true}, nil end
     if input == "held" then
         local queued, queue_error = journal.queued_work(tx, session.session_ref, nil)
         if queue_error then return nil, storage(queue_error) end

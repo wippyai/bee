@@ -93,7 +93,8 @@ function M.create(tx: sql.Transaction, who: Principal, input: Creation): Result
 end
 
 local ATTACH_RESERVED: {[string]: boolean} = {session_ref = true, thread_id = true, owner_id = true, workspace_id = true,
-    action_id = true, delivery = true, native_attempt_id = true, origin_request_id = true, operation_key = true}
+    action_id = true, delivery = true, native_attempt_id = true, origin_request_id = true, operation_key = true,
+    prompt_attempt_id = true}
 -- attach gives a session its next native attempt. The attempt's admission
 -- replaces the route's admitted facts; the session's own identity and delivery
 -- stay as created. An attempt keeps the admission of its first attachment.
@@ -122,6 +123,20 @@ function M.attach(tx: sql.Transaction, who: Principal, session_ref: string, atte
         or journal.delete_waits(tx, session_ref)
     if update_error then return storage(update_error) end
     return records.finish(tx, op, session_ref, {session = session_ref, operation = op.ref, attempt_id = attempt})
+end
+
+-- prompt_reached records that the agent of the session's current attempt waits
+-- at its prompt.
+function M.prompt_reached(tx: sql.Transaction, session: Session, attempt: string): Result
+    local route = records.object(records.decode_json(session.route_json))
+    if not route then return failure("INTERNAL", "session route is corrupt") end
+    if route.native_attempt_id ~= attempt then return failure("STALE", "session start of an earlier native attachment") end
+    route.prompt_attempt_id = attempt
+    local route_json, encode_error = records.encode(route)
+    if not route_json then return failure("INTERNAL", encode_error or "encode session route") end
+    local update_error = journal.prompt_reached(tx, route_json, session.session_ref)
+    if update_error then return storage(update_error) end
+    return transaction.success(nil, false)
 end
 
 function M.consumption(tx: sql.Transaction, session: string): (Consumption?, Result?)
@@ -215,7 +230,8 @@ function M.describe(tx: sql.Transaction, workspace: string?, session_ref: string
         terminal_input = proven
     end
     local activity: "idle" | "working" | "blocked" | "stalled" = "idle"
-    if counts.queued > 0 or counts.reserved + counts.accepted > 0 then activity = "working" end
+    -- A queued message is no work of the agent until a turn takes it.
+    if counts.reserved + counts.accepted > 0 then activity = "working" end
     if uncertain > 0 or recovery_blocked > 0 or (terminal_input == "held" and session.state == "active" and not turn) then activity = "blocked" end
     local checkpoint, checkpoint_error = journal.checkpoint(turn and turn.checkpoint_json)
     if checkpoint_error then return nil, failure("INTERNAL", checkpoint_error) end

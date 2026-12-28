@@ -43,6 +43,17 @@ entries:
     protocol: bee.threads.sessions.types:protocol
     fixture: bee.tests.threads.sessions:interactive_fixture
     approval_effect: bee.tests.support:approval_effect
+- name: idle_delivery_test
+  kind: function.lua
+  source: file://idle_delivery_test.lua
+  method: run
+  meta: {type: test, suite: bee}
+  modules: [funcs, process]
+  imports:
+    test: wippy.test:test
+    harness: bee.tests.threads:harness
+    bounds: bee.drivers.values:bounds
+    fixture: bee.tests.threads.sessions:interactive_fixture
 - name: stored_session_test
   kind: function.lua
   source: file://stored_session_test.lua

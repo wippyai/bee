@@ -17,6 +17,7 @@ type PlacementMethods = {reconcile: string?, stop: string?, activity: string?}
 -- Route is what admission decided for the session and its current attempt.
 type Route = {session_ref: string, thread_id: string, owner_id: string, workspace_id: string, action_id: string, delivery: string?,
     provider: string?, definition: string?, driver_binding_ref: string?, profile_id: string?, plan_digest: string?, native_attempt_id: string?,
+    prompt_attempt_id: string?,
     origin_request_id: string?, operation_key: string?, placement_methods: PlacementMethods?, authority: unknown, effective_profile: unknown,
     profile_digest: string?, saved_profile_id: string?, saved_profile_revision: integer?, trait_ceiling: unknown, overrides: unknown}
 
@@ -122,6 +123,12 @@ function M.attach_session(tx: sql.Transaction, route_json: string, now: string, 
     return execute(tx, "UPDATE bee_sessions SET route_json = ?, state = 'active', revision = revision + 1, updated_at = ? WHERE session_ref = ?", {route_json, now, session_ref}, "attach session window")
 end
 
+-- prompt_reached stores the route of a session whose agent reported that it
+-- waits at its prompt.
+function M.prompt_reached(tx: sql.Transaction, route_json: string, session_ref: string): string?
+    return execute(tx, "UPDATE bee_sessions SET route_json = ? WHERE session_ref = ?", {route_json, session_ref}, "record the agent's prompt")
+end
+
 function M.consumption(tx: sql.Transaction, session: string): (Row?, string?)
     return query_one(tx, "SELECT budget_started_at_ms, provider_steps, tool_calls, tokens FROM bee_sessions WHERE session_ref = ?", {session}, "session budget consumption")
 end
@@ -152,7 +159,8 @@ end
 type TerminalInput = "ready" | "held" | "unproven"
 -- terminal_input reports what a native attempt's last ended turn proves about
 -- its terminal: ready to take a typed message; held after a turn that failed,
--- whose screen may ask the person something; or unproven before any turn ends.
+-- whose screen may ask the person something; or unproven before any turn ends,
+-- when only the agent's own session start can prove its prompt.
 function M.terminal_input(tx: sql.Transaction, session_ref: string, attempt_id: string): (TerminalInput?, string?)
     local rows, err = transaction.query(tx, "SELECT COALESCE(json_extract(w.result_json, '$.error.code'), '') AS code " ..
         "FROM bee_session_turns t JOIN bee_session_work w ON w.work_ref = t.work_ref JOIN bee_thread_records r ON r.record_id = t.settle_record_id " ..

@@ -20,6 +20,7 @@ entries:
   data:
     response: bee.driver.descriptor:hook_specific_output
     transport: http
+    prompt_sources: [startup, resume, clear]
     points:
       session.start:
         results: [pass, add_context]

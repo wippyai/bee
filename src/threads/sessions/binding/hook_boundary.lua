@@ -52,6 +52,28 @@ local function turn_ended(stored: session_store.Description, attempt: string, re
     return problem and unavailable(problem, event_key) or succeed({})
 end
 
+-- prompt_reached types the waiting message into a terminal whose agent reports
+-- that it waits at its prompt. A turn already in flight and a held queue plan
+-- nothing to type.
+local function prompt_reached(session: string, attempt: string, event_key: string): Reply
+    local plan: Plan = {kind = "none"}
+    local reached = replies.write(function(tx: sql.Transaction, who: Principal): Result
+        local row, _, missing = delivery.session_row(tx, who, session)
+        if not row then return assert(missing) end
+        local recorded = session_store.prompt_reached(tx, row, attempt)
+        if not recorded.ok then return recorded end
+        local current, route, unread = delivery.session_row(tx, who, session)
+        if not current or not route then return assert(unread) end
+        local planned, refused = work_store.plan(tx, who, current, route)
+        if not planned then return assert(refused) end
+        plan = planned
+        return transaction.success(nil, false)
+    end)
+    if not reached.ok then return replies.answer(reached, event_key) end
+    local problem = plan.kind == "type" and delivery.execute(session, plan) or nil
+    return problem and unavailable(problem, event_key) or succeed({})
+end
+
 -- prompt_taken records a prompt the agent submits: the message Bee typed for
 -- the reserved turn, which accepts that turn, or the person's own prompt,
 -- which becomes the session's work when no turn is in flight.
@@ -145,6 +167,7 @@ function M.hook_boundary(raw_request: unknown): Reply
     end
     local tool_input: unknown, tool_output: unknown = payload.tool_input, payload.tool_response
     if type(tool_input) == "string" then tool_input = json.decode(tool_input) end
+    if event == "SessionStart" and payload.source ~= nil then tool_input = {source = payload.source} end
     local extension, extension_error = delivery.outcome("bee.threads.hooks:dispatch", {session_ref = session, thread_id = stored.thread_ref,
         workspace_id = stored.workspace, point = POINTS[event], occurrence_id = event_key, turn_ref = active and active.turn,
         tool_name = payload.tool_name, tool_call_id = payload.tool_use_id, input = tool_input, output = tool_output, text = input})
@@ -153,6 +176,10 @@ function M.hook_boundary(raw_request: unknown): Reply
         local taken = extension.denied == true and prompt_denied(session, attempt, tostring(extension.reason), event_key)
             or extension.denied ~= true and prompt_taken(session, attempt, input, event_key) or nil
         if taken and not taken.ok then return replies.answer(taken, event_key) end
+    end
+    if extension.at_prompt == true then
+        local reached = prompt_reached(session, attempt, event_key)
+        if reached.ok ~= true then return reached end
     end
     return succeed({extension_response = extension, hook_driver = route.provider})
 end

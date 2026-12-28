@@ -17,6 +17,8 @@ type McpMeta = {hook: {string}, model: {string}}
 -- host: the host answers the driver's hook points in process, over no transport.
 -- reader: the function that reads the driver's hook stdin as the Bee payload
 -- for a hook command whose event the driver qualifies with its id.
+-- prompt_sources: the session start sources after which the agent waits at its
+-- prompt; a driver whose session start does not prove that names none.
 type Declaration = {
     response: string?,
     host: boolean,
@@ -27,6 +29,7 @@ type Declaration = {
     input_bytes: integer?,
     output_bytes: integer?,
     mcp_meta: McpMeta?,
+    prompt_sources: {string}?,
 }
 
 local function names(raw: unknown, label: string): ({string}?, string?)
@@ -47,7 +50,7 @@ function M.decode(raw: unknown): (Declaration?, string?)
     local data = bounds.object(raw)
     if not data then return nil, "hook declaration data must be an object" end
     local extra = bounds.fields(data, {"response", "transport", "unsupported", "points", "host", "reader", "input",
-        "input_bytes", "output_bytes", "mcp_meta"})
+        "input_bytes", "output_bytes", "mcp_meta", "prompt_sources"})
     if extra then return nil, "hook declaration: " .. extra end
     local response: string? = nil
     if data.response ~= nil then
@@ -108,7 +111,13 @@ function M.decode(raw: unknown): (Declaration?, string?)
         if not model then return nil, model_error end
         mcp_meta = {hook = hook, model = model}
     end
-    return {response = response, unsupported = unsupported, points = points, host = data.host == true, reader = reader,
+    local prompt_sources: {string}? = nil
+    if data.prompt_sources ~= nil then
+        local listed, listed_error = names(data.prompt_sources, "prompt_sources")
+        if not listed then return nil, listed_error end
+        prompt_sources = listed
+    end
+    return {prompt_sources = prompt_sources, response = response, unsupported = unsupported, points = points, host = data.host == true, reader = reader,
         input = input, input_bytes = input_bytes, output_bytes = output_bytes, mcp_meta = mcp_meta}, nil
 end
 

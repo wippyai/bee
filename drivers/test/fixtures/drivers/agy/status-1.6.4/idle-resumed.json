@@ -1,13 +1,13 @@
 {
- "cwd": "/home/person/work",
+ "cwd": "/workspace",
  "session_id": "1273418d-a703-4477-ab3a-aece324fa724",
  "conversation_id": "1273418d-a703-4477-ab3a-aece324fa724",
  "conversation_title": "Run example.com curl command",
- "transcript_path": "/home/person/home/.gemini/antigravity-cli/brain/1273418d-a703-4477-ab3a-aece324fa724/.system_generated/logs/transcript.jsonl",
+ "transcript_path": "/session-home/.gemini/antigravity-cli/brain/1273418d-a703-4477-ab3a-aece324fa724/.system_generated/logs/transcript.jsonl",
  "model": null,
  "workspace": {
-  "current_dir": "/home/person/work",
-  "project_dir": "/home/person/work"
+  "current_dir": "/workspace",
+  "project_dir": "/workspace"
  },
  "version": "1.6.4",
  "context_window": {

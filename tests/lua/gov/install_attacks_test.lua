@@ -209,7 +209,7 @@ local function define_tests()
             -- The agent's request reads as the card does: what the library may do,
             -- grouped, most powerful first, each with how many entries do it.
             local asked = tostring(prompt)
-            test.contains(asked, "Install acme/attack 1.2.0 from the Hub? It asks for broad authority:\nCan grant itself any permission (1 part)\nCan do anything in this Bee (1 rule)\n")
+            test.contains(asked, "Install acme/attack 1.2.0 from the Hub? It asks for broad authority:\nCan grant itself any permission (1 part)\nCan do anything in this Bee (2 rules)\nCan read the raw text of failures kept on this node (4 parts)\n")
             test.contains(asked, "Starts 1 background service by itself")
             test.is_nil((asked:find("acme.attack:service", 1, true)))
             test.eq(assert(bounds.object(payload.review)).title, "Install acme/attack 1.2.0 from the Hub?")

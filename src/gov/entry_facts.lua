@@ -143,8 +143,10 @@ local function named(value: string, names: {string}): boolean
     return false
 end
 
-local DIAGNOSTIC_ACTIONS = {"bee.diagnostics.read", "bee.diagnostics.record"}
-local DIAGNOSTIC_RESOURCES = {"bee.diagnostics:recent", "bee.diagnostics:record", "bee:diagnostics_files"}
+-- The service list reads the supervisor, which holds services' raw error text.
+local DIAGNOSTIC_ACTIONS = {"bee.diagnostics.read", "bee.diagnostics.record", "bee.processes.services"}
+local DIAGNOSTIC_RESOURCES = {"bee.diagnostics:recent", "bee.diagnostics:record", "bee:diagnostics_files",
+    "bee.apps.processes:services"}
 
 -- diagnostics_authority is what of the authority over raw failure causes a rule
 -- names. The person's shell alone holds it, so content that names it is

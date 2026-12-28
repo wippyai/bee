@@ -243,7 +243,8 @@ function M.broad(): ({Object}, {string})
         ns .. ":secret keeps a setting in bee:os",
         ns .. ":service acts under the identity system:acme", ns .. ":service starts by itself",
         ns .. ":all can read the raw text of failures kept on this node", ns .. ":files can read the raw text of failures kept on this node",
-        ns .. ":main can read the raw text of failures kept on this node"}
+        ns .. ":main can read the raw text of failures kept on this node",
+        ns .. ":by_expression can do anything in this Bee", ns .. ":by_expression can read the raw text of failures kept on this node"}
     table.sort(statements)
     return {
         rule("one", {"funcs.call"}, {"bee.hub.service:worker"}), rule("own_action", {"bee.hub.execute"}, {ns .. ":main"}),
@@ -261,6 +262,10 @@ function M.broad(): ({Object}, {string})
             lifecycle = {auto_start = true, security = {actor = {id = "system:acme"}}}}},
         lua(ns .. ":main", "process.lua", {modules = {"registry", "security", "system"}}),
         rule("all", "*", "*"), rule("files", {"fs.get"}, {ns .. ":db"}),
+        -- An expression reaches the causes without naming them, so the person
+        -- is asked for everything the rule's lists allow.
+        {id = ns .. ":by_expression", kind = "security.policy.expr", meta = {}, data = {policy = {actions = "*", resources = "*",
+            effect = "allow", expression = "action == \"bee.diagnostics.read\""}}},
         requirement(ns .. ":reach", ns .. ":files", ".policy.resources", "*"),
         {id = ns .. ":env", kind = "env.storage.os", meta = {}, data = {}},
         {id = ns .. ":folder", kind = "fs.directory", meta = {}, data = {directory = "/srv"}},
@@ -349,6 +354,8 @@ function M.libraries(): {Case}
         ["Bee actions by a pattern"] = {actions = {"bee.*"}, resources = {ns .. ":main"}},
         ["a call of the causes function"] = {actions = {"funcs.call"}, resources = {"bee.diagnostics:recent"}},
         ["a call of the record function"] = {actions = {"funcs.call"}, resources = {"bee.diagnostics:record"}},
+        ["a call of the service list"] = {actions = {"funcs.call"}, resources = {"bee.apps.processes:services"}},
+        ["the service list action"] = {actions = {"bee.processes.services"}, resources = {ns .. ":main"}},
         ["a call of Bee functions by a pattern"] = {actions = {"funcs.call"}, resources = {"bee.*"}},
         ["the causes folder for anything"] = {actions = "*", resources = {"bee:diagnostics_files"}}}) do
         for _, kind in ipairs({"security.policy", "security.policy.expr"}) do

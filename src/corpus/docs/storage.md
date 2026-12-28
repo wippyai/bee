@@ -56,8 +56,11 @@ attempt or service id beside the label.
 owner, the Agents app, the retained presentation executor and the service
 listener. `bee.diagnostics:recent` answers it to a caller holding
 `bee.diagnostics.read`, which of the shell's commands only `bee.shell:main`
-holds; `bee client` does not. A package that names either authority is refused at
-admission. Bee puts the text in no tool, gateway or MCP reply, sync or hive
+holds; `bee client` does not. A package that names either authority, the
+Processes service list `bee.apps.processes:services` or its action
+`bee.processes.services` is refused at admission. A rule that reaches them
+without naming them, by an expression or a wildcard over everything, is broad
+authority the person may approve, with the warning below. Bee puts the text in no tool, gateway or MCP reply, sync or hive
 message, thread record or session snapshot.
 
 Two limits hold:

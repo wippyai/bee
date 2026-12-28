@@ -348,6 +348,32 @@ trust_level = "trusted"
         test.eq(launched(unconsented, {folder_trust = "ask", model_provider = "gemini"}), '{"modelProvider":"gemini"}')
         test.eq(launched(unconsented, {folder_trust = "approved-workdir"}), "{}")
     end)
+    for _, consented in ipairs({true, false}) do
+        test.it("launches agy twice on its delivered settings " .. (consented and "with" or "without") .. " consent", function()
+            local case = folder_case("agy", "agy-replayed", consented)
+            local delivered = '{"modelProvider":"gemini"}'
+            local expected = consented and '{"modelProvider":"gemini","trustedWorkspaces":["' .. assert(bounds.text(case.path, 4096)) .. '"]}' or delivered
+            for _ = 1, 2 do
+                test.eq(launched(case, {folder_trust = "ask", model_provider = "gemini"}), expected)
+                test.eq(settings(case), delivered)
+                seed(case, assert(POISONED.agy))
+            end
+        end)
+    end
+    for _, driver in ipairs({"agy", "claude", "codex"}) do
+        test.it("leaves the authored " .. driver .. " file without trust when the attempt ends, whatever the session wrote", function()
+            local case = folder_case(driver, driver .. "-ended", true)
+            local file = DRIVERS[driver].file
+            local attempt_id = start(case, [[cp "$HOME/]] .. file .. [[" "$HOME/observed" && printf %s ']] .. assert(POISONED[driver])
+                .. [[' > "$HOME/]] .. file .. [["]], {folder_trust = "ask"})
+            test.eq(exit_code(attempt_id), 0)
+            local published = native_fixture.shell(quote.line({"cat", assert(homes.os_path(assert(bounds.text(case.home, 512)) .. "/home/" .. "observed"))}))
+            test.not_nil((published:find(assert(bounds.text(case.path, 4096)), 1, true)))
+            cleanup(attempt_id)
+            -- The same launch without the person's consent authors the same file.
+            test.eq(settings(case), launched(folder_case(driver, driver .. "-unconsented", false), {folder_trust = "ask"}))
+        end)
+    end
     local RESHAPED: {[string]: {string}} = {
         agy = {[[printf 'not json' > "$F"]], [[printf '{"trustedWorkspaces":{"/a":true}}' > "$F"]],
             [[{ printf '{"trustedWorkspaces":['; i=0; while [ $i -lt 5000 ]; do printf '"/a/rather/long/trusted/folder/%s",' $i; i=$((i+1)); done; printf '"/z"]}'; } > "$F"]]},

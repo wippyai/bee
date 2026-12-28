@@ -1017,6 +1017,35 @@ entries:
     native_trust_cases: bee.tests.placement.native:native_trust_cases
     native_retained_configuration_cases: bee.tests.placement.native:native_retained_configuration_cases
     native_login_cases: bee.tests.placement.native:native_login_cases
+- name: claude_login_replay_test
+  kind: function.lua
+  source: file://claude_login_replay_test.lua
+  method: run
+  meta: {type: test, suite: bee, timeout: 120s}
+  modules: [registry]
+  security:
+    policies:
+    - bee.security.approvals:approval_decide_policy
+    - bee.tests.placement.native:apply_test_policy
+    - bee.placement.native.security:placement_store_policy
+    - bee.placement.native.security:placement_preparer_lock_policy
+    - bee.placement.native.security:placement_exec_policy
+    - bee.placement.native.security:placement_service_policy
+    - bee.node.security:folder_read_policy
+    - bee.credentials.security:credential_store_policy
+    - bee.credentials.security:credential_materialize_policy
+  imports:
+    test: wippy.test:test
+    bounds: bee.drivers.values:bounds
+    principals: bee.tests.support.principals:bound
+    claude_launch: bee.tests.support.driver:claude_launch
+    store: bee.placement.native.persist:store
+    grants: bee.approvals.grants:store
+    authority: bee.harness.profiles.persist:grants
+    resources: bee.placement.native.env:resources
+    quote: bee.drivers.binding:quote
+    homes: bee.placement.native.service:homes
+    native_fixture: bee.tests.placement.native:native_fixture
 - name: native_output_test
   kind: function.lua
   source: file://native_output_test.lua

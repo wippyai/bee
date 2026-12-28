@@ -170,7 +170,13 @@ session home use separate attempt homes.
 its admitted setup initializers into a newly created attempt home. Claude's
 format also initializes `.claude/.claude.json` with only `hasCompletedOnboarding: true`
 when login bytes are present; this lets Claude Code recognize the imported
-subscription without importing unrelated home state. Setup configuration is
+subscription without importing unrelated home state.
+
+A file the driver's folder trust names has one writer per launch.
+Materialization composes it from the login initializer or the delivery that
+targets it, applies the trust the person's consent admits, and publishes it
+once; nothing a CLI wrote there is read. It has no retained digest: the attempt
+records the document without the trust, and ending the trust writes that back. Setup configuration is
 copied as admitted, or created empty only when its host declaration marks it as
 a composition base. Bee's generated provider configuration is then composed by
 the selected driver.

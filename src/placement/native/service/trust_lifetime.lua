@@ -8,23 +8,26 @@ local homes = require("homes")
 local trust = require("trust")
 local grants = require("grants")
 local profile_grants = require("profile_grants")
+local types = require("types")
 local store = require("store")
 local transaction = require("transaction")
 local M = {}
 type Object = {[string]: unknown}
-type Trust = {home: string, mapping: Object, grant_id: string}
+type Trust = {home: string, mapping: Object, grant_id: string, document: string?}
 local function recorded(row: store.Row): (Trust?, string?)
     if row.trust_json == nil then return nil, nil end
     local value = bounds.object((json.decode(tostring(row.trust_json))))
     local mapping, home, grant_id = value and bounds.object(value.mapping), value and bounds.text(value.home, 512), value and bounds.id(value.grant_id)
     if not mapping or not home or not grant_id then return nil, "Invalid recorded folder trust destination" end
-    return {mapping = mapping, home = home, grant_id = grant_id}, nil
+    return {mapping = mapping, home = home, grant_id = grant_id, document = value and bounds.text(value.document, types.MAX_COMPOSED_CONFIGURATION_BYTES)}, nil
 end
 -- bind records what the attempt trusts while the consent stands: a revoke
--- before it refuses the trust, one after it finds it on the attempt.
-function M.bind(db: sql.DB, attempt: string, consent: grants.Grant, home: string, mapping: Object): string?
+-- before it refuses the trust, one after it finds it on the attempt. document
+-- is the trust file as authored without the trust, which ending the trust
+-- writes back.
+function M.bind(db: sql.DB, attempt: string, consent: grants.Grant, home: string, mapping: Object, document: string?): string?
     local parameters = bounds.object(consent.scope.parameters)
-    local encoded = json.encode({grant_id = consent.grant_id, parent_grant_id = parameters and bounds.id(parameters.parent_grant_id), home = home, mapping = mapping})
+    local encoded = json.encode({grant_id = consent.grant_id, parent_grant_id = parameters and bounds.id(parameters.parent_grant_id), home = home, mapping = mapping, document = document})
     local bound = transaction.write(db, "folder trust", function(tx: sql.Transaction): transaction.Result
         local current = grants.read(tx, consent.grant_id)
         if not current or profile_grants.live(tx, current) then return transaction.failure("DENIED", "Folder trust requires active person consent") end
@@ -65,11 +68,9 @@ function M.clear(db: sql.DB, attempt: string): string?
         if not file then return "Invalid recorded folder trust file" end
         local source, read_error = homes.read_isolated_configuration(trusted.home, file)
         if source or read_error then
-            -- The file is the CLI's to write. One Bee cannot read or decode
-            -- is replaced by the authored document without trust and without
-            -- delivery.
-            local content: string? = nil
-            if source then content = trust.render(trusted.mapping, nil, source) end
+            -- The file is the CLI's to write, so none of it is kept. An attempt
+            -- recorded without its authored document gets the empty one.
+            local content = trusted.document
             if not content then
                 local authored, render_error = trust.render(trusted.mapping, nil, nil)
                 if not authored then return render_error end

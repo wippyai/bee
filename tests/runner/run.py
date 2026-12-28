@@ -238,7 +238,8 @@ def copy_workspace(root, address, identities=(), costs=None):
     suite_limits = budgets.suites([yaml.safe_load(index.read_text()) for index in indices], set(identities), costs)
     for index in indices:
         value = index.read_text()
-        rewritten = value.replace(original, str(root / "fixtures"))
+        rewritten = value.replace(original, str(root / "fixtures")).replace(
+            "state_dir: " + str(TESTS / ".wippy"), "state_dir: " + str(root / ".wippy"))
         document = yaml.safe_load(rewritten)
         changed = declare_deadlines(document, costs, suite_limits)
         if index.is_relative_to(root / "lua"):
@@ -263,8 +264,9 @@ def copy_workspace(root, address, identities=(), costs=None):
     policy["policy"]["expression"] = ('(action == "http_client.private_ip" && resource == "127.0.0.1") || '
                                         f'(action == "http_client.request" && resource == "http://{address}/ready")')
     index.write_text(yaml.safe_dump(document, sort_keys=False))
-    # A suite's HOME and TMPDIR lie outside the node's state folder.
-    fixture = root / "scratch"
+    # A suite's HOME and TMPDIR lie beside the shard's workspace, so the
+    # folders its node serves hold no private folder of the node's but its own.
+    fixture = root.with_name(root.name + "-scratch")
     for directory in ("home/.claude", "tmp", "bin"):
         (fixture / directory).mkdir(parents=True)
     (fixture / "home/.claude/.credentials.json").touch()

@@ -186,11 +186,23 @@ entries:
 - name: private_state_policy
   kind: security.policy.expr
   meta:
-    comment: Locate the node's private folders and resolve directories against them through the node's path executor
+    comment: Locate the node's private folders from the named entries and resolve directories against them through the node's path executor
   policy:
-    expression: action == "registry.get" || action == "env.get" || (action == "system.read" && resource == "cwd") || (action == "exec.get" && resource == "bee.node:path_executor") || (action == "exec.run" && meta.executor == "bee.node:path_executor" && len(meta.env_names) == 0)
+    expression: (action == "registry.get" && resource in ["bee.placement.native.env:root_ref", "bee.placement.native.env:root", "bee.capability:app_databases", "bee.placement.native.env:account_homes"])
+      || (action == "env.get" && resource in ["bee.env:state_dir", "bee:db_path", "bee:env_path", "bee.env:machine_home", "bee.env:machine_config_home",
+      "bee.env:accounts_root", "bee.placement.native.env:root_path", "bee.capability:app_database_root"])
+      || (action == "system.read" && resource == "cwd") || (action == "exec.get" && resource == "bee.node:path_executor")
+      || (action == "exec.run" && meta.executor == "bee.node:path_executor" && len(meta.env_names) == 0)
     actions: [registry.get, env.get, system.read, exec.get, exec.run]
     resources: '*'
+    effect: allow
+- name: private_state_ask
+  kind: security.policy
+  meta:
+    comment: Ask whether a folder may be used beside Bee's private state. Bee's own components that make a folder reachable hold it
+  policy:
+    actions: [funcs.call, bee.node.private_state.ask]
+    resources: [bee.node:private_state]
     effect: allow
 - name: workspace_folder_read_policy
   kind: security.policy.expr

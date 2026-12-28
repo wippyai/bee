@@ -24,6 +24,7 @@ entries:
     - bee.harness.security:profile_store_policy
     - bee.placement.docker.security:home_policy
     - bee.placement.native.security:placement_exec_policy
+    - bee.node.security:private_state_ask
     - bee.placement.native.security:placement_store_policy
     - bee.placement.native.security:placement_preparer_lock_policy
 - name: capabilities

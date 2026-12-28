@@ -731,6 +731,8 @@ entries:
   method: run
   modules: [exec, env, uuid]
   meta: {type: test, suite: bee}
+  security:
+    policies: [bee.node.security:private_state_ask]
   imports:
     test: wippy.test:test
     quote: bee.drivers.binding:quote

@@ -12,22 +12,38 @@ local quote = require("quote")
 local M = {}
 
 M.EXECUTOR = "bee.node:path_executor"
--- The node's state folder is the folder its database and environment file lie
--- in; the built application and a source run both bind them there.
+-- The state directory the host runs this node in.
+M.STATE_DIR = "bee.env:state_dir"
+-- The database and the environment file are Bee's own wherever they are
+-- placed, with the database's journal files.
 M.STATE_FILES = {"bee:db_path", "bee:env_path"}
--- Folders of Bee's own that a host may place outside the state folder.
+M.DATABASE_SUFFIXES = {"-wal", "-shm", "-journal"}
+-- Folders of Bee's own that a host may place outside the state directory.
 M.STATE_FOLDERS = {"bee.capability:app_databases", "bee.placement.native.env:account_homes"}
 M.PLACEMENT_ROOT_REF = "bee.placement.native.env:root_ref"
 M.HOME = "bee.env:machine_home"
 M.CONFIG_HOME = "bee.env:machine_config_home"
+-- The names of Bee's own state folders: a source run's and the application's.
+M.OWNED = {".bee", ".wippy"}
 
-type Relation = {inside: string?, contains: {string}}
+M.INSIDE = "the folder is Bee's private state"
+M.REACHES = "the folder reaches Bee's private state"
+M.UNMASKABLE = "the folder holds Bee's private state where it cannot be hidden"
+
+type Relation = {inside: string?, contains: {string}, present: {[string]: boolean}}
 M.Relation = Relation
+-- Mode is what a caller does with a folder: work in it, expose its whole tree,
+-- or expose its tree with Bee's folders masked.
+type Mode = "inside" | "tree" | "mask"
+M.Mode = Mode
+-- masks name folders directly below the asked one.
+type Answer = {allowed: boolean, reason: string?, masks: {string}?}
+M.Answer = Answer
 
 local function value_of(id: string): (string?, string?)
     local value, err = env.get(id)
-    if err then return nil, "private state variable " .. id .. " is unavailable: " .. tostring(err) end
-    if type(value) ~= "string" then return nil, nil end
+    if err and not errors.is(err, errors.NOT_FOUND) then return nil, "Bee cannot read " .. id .. ": " .. tostring(err) end
+    if type(value) ~= "string" or value == "" then return nil, nil end
     return value, nil
 end
 
@@ -39,21 +55,42 @@ function M.absolute(path: string, cwd: string): string
     return cwd .. "/" .. relative
 end
 
-local function parent(path: string): string
-    local found = path:match("^(.*)/[^/]*$")
-    if not found or found == "" then return "/" end
-    return found
+-- machine_config is the folders the machine's Bee configuration may lie in:
+-- the hive's keys and the accounts.
+function M.machine_config(home: string?, config: string?): ({string}?, string?)
+    if not home or home:sub(1, 1) ~= "/" then
+        return nil, "Bee cannot locate its private configuration: HOME names no absolute folder; set HOME and start Bee again"
+    end
+    local found: {string} = {}
+    if config and config ~= "" then
+        if config:sub(1, 1) ~= "/" then
+            return nil, "Bee cannot locate its private configuration: XDG_CONFIG_HOME is not an absolute folder; unset it or make it absolute and start Bee again"
+        end
+        found[#found + 1] = config .. "/bee"
+    end
+    found[#found + 1] = home .. "/.config/bee"
+    found[#found + 1] = home .. "/Library/Application Support/bee"
+    return found, nil
 end
 
--- node answers this node's private folders as absolute paths.
+-- node answers this node's private folders as absolute paths, or why one of
+-- them cannot be located.
 function M.node(): ({string}?, string?)
     local cwd, cwd_error = system.process.cwd()
     if cwd_error or type(cwd) ~= "string" or cwd == "" then return nil, "the node's working folder is unavailable" end
-    local found: {string} = {}
+    local state, state_error = value_of(M.STATE_DIR)
+    if not state or state:sub(1, 1) ~= "/" then
+        return nil, state_error or "Bee cannot locate its state directory: this Bee executable names none; build it again from this source"
+    end
+    local found: {string} = {state}
     for _, id in ipairs(M.STATE_FILES) do
         local file, file_error = value_of(id)
-        if not file or file == "" then return nil, file_error or ("private state variable " .. id .. " is unset") end
-        found[#found + 1] = parent(M.absolute(file, cwd))
+        if not file then return nil, file_error or ("Bee cannot locate its private state: " .. id .. " is unset") end
+        local placed = M.absolute(file, cwd)
+        found[#found + 1] = placed
+        if id == "bee:db_path" then
+            for _, suffix in ipairs(M.DATABASE_SUFFIXES) do found[#found + 1] = placed .. suffix end
+        end
     end
     local roots: {string} = {}
     for _, id in ipairs(M.STATE_FOLDERS) do roots[#roots + 1] = id end
@@ -67,16 +104,13 @@ function M.node(): ({string}?, string?)
         if not directory then return nil, directory_error end
         found[#found + 1] = directory
     end
-    -- The machine's Bee configuration holds the hive's keys and accounts.
     local home, home_error = value_of(M.HOME)
     if home_error then return nil, home_error end
     local config, config_error = value_of(M.CONFIG_HOME)
     if config_error then return nil, config_error end
-    if config and config:sub(1, 1) == "/" then found[#found + 1] = config .. "/bee" end
-    if home and home:sub(1, 1) == "/" then
-        if not config or config:sub(1, 1) ~= "/" then found[#found + 1] = home .. "/.config/bee" end
-        found[#found + 1] = home .. "/Library/Application Support/bee"
-    end
+    local machine, machine_error = M.machine_config(home, config)
+    if not machine then return nil, machine_error end
+    for _, folder in ipairs(machine) do found[#found + 1] = folder end
     return found, nil
 end
 
@@ -112,7 +146,11 @@ for entry in "$@"; do
     while [ "$at" != / ]; do
         below=$(basename "$at")${below:+/$below}
         at=$(dirname "$at")
-        if same "$at" "$candidate"; then printf 'contains\t%s\n' "$below"; break; fi
+        if same "$at" "$candidate"; then
+            printf 'contains\t%s\n' "$below"
+            if [ -d "${candidate%/}/${below%%/*}" ]; then printf 'present\t%s\n' "${below%%/*}"; fi
+            break
+        fi
     done
 done
 echo end
@@ -149,40 +187,18 @@ local function run(script: string, arguments: {string}, executor_ref: string): (
     return output, nil
 end
 
--- A mask needs a folder to lie on, so a private folder that is about to be
--- masked exists first, owned by Bee. One whose parent is absent holds nothing
--- and is left out.
-local HOLD = [[
-set -eu
-for folder in "$@"; do
-    [ -d "$folder" ] || { [ -d "$(dirname "$folder")" ] && mkdir -m 700 "$folder"; } || continue
-    printf 'held\t%s\n' "$folder"
-done
-echo end
-]]
-
--- hold answers which of the folders, named relative to path, exist to be
--- masked, creating those of them that can be.
-function M.hold(path: string, below: {string}, executor_ref: string): ({string}?, string?)
-    local folders_below: {string} = {}
-    local prefix = path == "/" and "/" or path .. "/"
-    for _, item in ipairs(below) do folders_below[#folders_below + 1] = prefix .. item end
-    local output, err = run(HOLD, folders_below, executor_ref)
-    if not output then return nil, err end
-    local held: {string} = {}
-    for value in output:gmatch("held\t([^\n]*)\n") do held[#held + 1] = value:sub(#prefix + 1) end
-    return held, nil
-end
-
 -- relation is where path stands to the private folders: inside names the one
--- it is or lies in, contains lists those below it, relative to it.
+-- it is or lies in, contains lists those below it, relative to it, and present
+-- marks which of their first folders below path exist.
 function M.relation(path: string, private: {string}, executor_ref: string): (Relation?, string?)
     local output, err = run(SCRIPT, {path, table.unpack(private)}, executor_ref)
     if not output then return nil, tostring(err) .. ": " .. path end
-    local found: Relation = {inside = nil, contains = {}}
+    local found: Relation = {inside = nil, contains = {}, present = {}}
     local below: {string} = {}
     for kind, value in output:gmatch("(%a+)\t([^\n]*)\n") do
-        if kind == "inside" then found.inside = value else below[#below + 1] = value end
+        if kind == "inside" then found.inside = value
+        elseif kind == "present" then found.present[value] = true
+        else below[#below + 1] = value end
     end
     -- A private folder below another one is covered by it.
     table.sort(below)
@@ -194,6 +210,36 @@ function M.relation(path: string, private: {string}, executor_ref: string): (Rel
         if not covered then found.contains[#found.contains + 1] = item end
     end
     return found, nil
+end
+
+-- masks are the folders directly below path that hide every private folder in
+-- it. A mask holds only where a container cannot move it: on a folder that is
+-- private itself or one of Bee's own, directly below the mount.
+local function masks(relation: Relation): {string}?
+    local private: {[string]: boolean} = {}
+    for _, item in ipairs(relation.contains) do private[item] = true end
+    local found: {string} = {}
+    local seen: {[string]: boolean} = {}
+    for _, item in ipairs(relation.contains) do
+        local first = item:match("^[^/]+") or item
+        local owned = private[first] == true
+        for _, name in ipairs(M.OWNED) do owned = owned or first == name end
+        if not owned or not relation.present[first] then return nil end
+        if not seen[first] then seen[first] = true; found[#found + 1] = first end
+    end
+    return found
+end
+
+-- answer is whether a caller may use path as mode says.
+function M.answer(path: string, private: {string}, mode: Mode, executor_ref: string): (Answer?, string?)
+    local relation, err = M.relation(path, private, executor_ref)
+    if not relation then return nil, err end
+    if relation.inside then return {allowed = false, reason = M.INSIDE}, nil end
+    if mode == "inside" or #relation.contains == 0 then return {allowed = true}, nil end
+    if mode == "tree" then return {allowed = false, reason = M.REACHES}, nil end
+    local hidden = masks(relation)
+    if not hidden then return {allowed = false, reason = M.UNMASKABLE}, nil end
+    return {allowed = true, masks = hidden}, nil
 end
 
 return M

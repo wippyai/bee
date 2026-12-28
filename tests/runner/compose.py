@@ -12,6 +12,9 @@ TESTS = ROOT / "tests"
 COMPOSITION = TESTS / ".wippy/composition"
 # bee/drivers, composed beside Bee from the repository's drivers module.
 DRIVERS_COMPOSITION = TESTS / ".wippy/composition-drivers"
+# The state directory the unit host names: the tests workspace's own. A shard
+# rewrites it to its copy of the workspace.
+STATE = TESTS / ".wippy"
 
 
 def host_environment():
@@ -20,6 +23,7 @@ def host_environment():
     environment = next(entry for entry in document["entries"] if entry["name"] == "environment")
     environment["data"]["values"]["claude"] = str(TESTS / "fixtures/harness/bin/claude")
     environment["data"]["values"]["opencode"] = str(TESTS / "fixtures/harness/bin/opencode")
+    environment["data"]["values"]["state_dir"] = str(STATE)
     target = COMPOSITION / "src/harness/host/_index.yaml"
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(yaml.safe_dump(document, sort_keys=False))

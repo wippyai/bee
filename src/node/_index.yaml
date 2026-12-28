@@ -39,7 +39,7 @@ entries:
   kind: function.lua
   source: file://private_state.lua
   method: handle
-  modules: [system]
+  modules: [security, system]
   imports:
     bounds: bee.drivers.values:bounds
     private_paths: bee.node:private_paths

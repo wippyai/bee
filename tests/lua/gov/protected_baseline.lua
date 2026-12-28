@@ -161,6 +161,7 @@ return {
     "bee.diagnostics:recent",
     "bee.diagnostics:record",
     "bee.diagnostics:store",
+    "bee.diagnostics:text",
     "bee.drivers.binding:composition",
     "bee.drivers.binding:configuration",
     "bee.drivers.binding:configure",

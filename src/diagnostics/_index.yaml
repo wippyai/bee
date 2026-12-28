@@ -1,13 +1,19 @@
 version: '1.0'
 namespace: bee.diagnostics
 entries:
+- name: text
+  kind: library.lua
+  source: file://text.lua
+  modules: [tty]
+  imports:
+    utf8_text: bee.values:text
 - name: store
   kind: library.lua
   source: file://store.lua
-  modules: [fs, json, time]
+  modules: [fs, json, time, logger]
   imports:
     utf8_text: bee.values:text
-    transaction: bee.persist:transaction
+    diagnostic_text: bee.diagnostics:text
     bounds: bee.drivers.values:bounds
 - name: keep
   kind: library.lua

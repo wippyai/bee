@@ -127,6 +127,17 @@ local function define_tests()
             for held in assert(ring_file.files():readdir(".")) do names[#names + 1] = held.name end
             test.eq(table.concat(names, ","), ring_file.FILE)
         end)
+        test.it("stores text without control sequences, control bytes, invisible characters or bytes that are no text", function()
+            local raw = "refused \255\254\0x\t\226\128\174after\194\155\226\130\r\n\27[31mred\27[0m next"
+            local lost = "\239\191\189"
+            local reply = assert(funcs.call("bee.diagnostics:record", {kind = "attempt", id = "ring-normal", stage = "raise",
+                label = "A\226\128\174b\255\194\155c", reason = "it\255 failed", cause = raw}))
+            test.eq(assert(bounds.object(reply)).ok, true)
+            local held = assert(entry("attempt", "ring-normal"))
+            test.eq(held.cause, "refused " .. lost .. lost .. " x after " .. lost .. lost .. " \nred next")
+            test.eq(held.label, "Ab" .. lost .. " c")
+            test.eq(held.reason, "it" .. lost .. " failed")
+        end)
         test.it("keeps a cause holding bytes that are not text, and the ring stays readable", function()
             local raw = "refused \255\254 \0 \27[31m after \226\130"
             test.eq(record("attempt", "ring-bytes", "raise", raw).ok, true)

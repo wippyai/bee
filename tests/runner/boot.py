@@ -249,6 +249,9 @@ def run(toolchain, fault, damaged=None):
             assert (root / "diagnostics" / "ring.json").is_symlink()
             assert target.read_text() == EMPTY_RING, "a write followed the link"
         assert "answers keeping and reading with what the damage leaves" in log, log
+        if damaged == "corrupt":
+            assert log.count("The diagnostics file could not be used and was replaced") == 1, log
+            assert "not a ring" not in log, log
         print("PASS: a node boots with " + DAMAGE[damaged] + " and answers for its diagnostics")
     else:
         ring = root / "diagnostics" / "ring.json"

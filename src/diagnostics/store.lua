@@ -10,6 +10,8 @@
 local fs = require("fs")
 local json = require("json")
 local time = require("time")
+local logger = require("logger")
+local diagnostic_text = require("diagnostic_text")
 local utf8_text = require("utf8_text")
 local bounds = require("bounds")
 local M = {}
@@ -118,20 +120,35 @@ local function save(files: fs.FS, ring: Ring): (boolean, string?)
     return true, nil
 end
 
--- append adds one cause and drops the oldest beyond the ring's size. An
--- unreadable ring is replaced. A failure it answers carries no text of the
--- cause.
+-- lines keeps the line structure of a cause.
+local function lines(value: string): string
+    local kept: {string} = {}
+    for line in (value .. "\n"):gmatch("(.-)\n") do kept[#kept + 1] = diagnostic_text.line(line) end
+    return table.concat(kept, "\n")
+end
+
+local function bounded_line(value: string): string
+    return utf8_text.cut(diagnostic_text.line(value), M.MAX_LINE_BYTES)
+end
+
+-- append adds one cause and drops the oldest beyond the ring's size. A ring
+-- that cannot be used is replaced, which the log says without any of its
+-- content. A failure it answers carries no text of the cause.
 function M.append(subject: Subject, failure: Failure): (boolean, string?)
     local files, volume_error = volume()
     if not files then return false, volume_error end
-    local ring = load(files) or empty()
+    local held, problem = load(files)
+    local ring = held or empty()
     ring.last = ring.last + 1
-    local kept = utf8_text.cut(failure.cause, M.MAX_CAUSE_BYTES)
+    local cause = lines(failure.cause)
+    local kept = utf8_text.cut(cause, M.MAX_CAUSE_BYTES)
     ring.entries[#ring.entries + 1] = {seq = ring.last, kind = subject.kind, id = subject.id, stage = failure.stage,
-        label = utf8_text.visible(failure.label), reason = utf8_text.visible(failure.reason),
-        recorded_at = math.floor(time.now():unix_nano() / 1000000), cause = kept, truncated = #kept < #failure.cause}
+        label = bounded_line(failure.label), reason = bounded_line(failure.reason),
+        recorded_at = math.floor(time.now():unix_nano() / 1000000), cause = kept, truncated = #kept < #cause}
     while #ring.entries > M.MAX_ENTRIES do table.remove(ring.entries, 1) end
-    return save(files, ring)
+    local saved, save_error = save(files, ring)
+    if saved and problem then logger:warn("The diagnostics file could not be used and was replaced") end
+    return saved, save_error
 end
 
 -- open_to notes that the person has been shown everything up to seq.

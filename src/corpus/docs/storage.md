@@ -45,11 +45,15 @@ other cause it keeps, such as a failed agent start. The node's own shell shows o
 notice for them all until the person opens Recent failures, also when it starts
 after the failure.
 
+Text is stored without control sequences, control bytes, invisible formatting
+characters or bytes that are no text (each becomes U+FFFD); a cause keeps its
+lines. A file a new cause replaces because it cannot be used is logged once, by
+a fixed message.
+
 Each entry carries lines Bee writes: a label (the agent driver's title and its
-profile and role title, or the service's title) and the fixed reason. Both are
-stored without bidirectional controls and other invisible formatting characters,
-and the panel strips them again from everything it draws. Every entry shows its
-attempt or service id beside the label.
+profile and role title, or the service's title) and the fixed reason. The panel
+strips what storage strips from everything it draws, and shows every entry's
+attempt or service id beside its label.
 
 `bee.diagnostics:record` writes a cause for a caller holding
 `bee.diagnostics.record`: the placement processes and functions, the Docker

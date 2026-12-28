@@ -243,7 +243,7 @@ entries:
 - name: recovery_command_policy
   kind: security.policy.expr
   policy:
-    expression: (action != "system.read" || resource in ["node", "cluster", "cwd"]) && (action != "db.get" || resource == "bee:db" || resource startsWith "bee.gov.grants:database.") && (action != "fs.get" || resource != "bee:diagnostics_files")
+    expression: (action != "system.read" || resource in ["node", "cluster", "cwd"]) && (action != "db.get" || resource == "bee:db" || resource startsWith "bee.gov.grants:database.")
     actions: [db.get, registry.get, registry.snapshot, registry.apply, system.read, funcs.call, funcs.security, security.actor.create, security.scope.create, security.policy.get, registry.overlay.get, registry.overlay.apply, registry.overlay.create.*, registry.overlay.update.*, registry.overlay.delete.*]
     resources: '*'
     effect: allow

@@ -84,6 +84,7 @@ entries:
     frame: bee.ui:frame
     wrap: bee.harness.app:wrap
     utf8_text: bee.values:text
+    diagnostic_text: bee.diagnostics:text
 - name: membership
   kind: library.lua
   source: file://membership.lua

@@ -10,6 +10,8 @@ local time = require("time")
 local frame = require("frame")
 local wrap = require("wrap")
 local utf8_text = require("utf8_text")
+local diagnostic_text = require("diagnostic_text")
+local clean = diagnostic_text.line
 local M = {}
 M.UNAVAILABLE = "Diagnostics are unavailable: the node cannot use its failure store"
 type Entry = {kind: string, id: string, label: string, reason: string, cause: string, truncated: boolean, recorded_at: integer}
@@ -40,12 +42,6 @@ function M.loaded(panel: Panel, entries: {Entry}, problem: string?)
     if not kept then panel.scroll = 0 end
 end
 
-local function clean(value: string): string
-    local plain = value
-    if plain:find("\27", 1, true) then plain = tty.text.plain(plain) end
-    return utf8_text.visible((plain:gsub("\194[\128-\159]", " "):gsub("%c", " ")))
-end
-
 local function layout(width: integer, height: integer): Layout
     local tall = math.floor(math.max(0, height - 1))
     local listed = math.floor(math.max(1, (tall - 4) // 3))
@@ -68,7 +64,7 @@ end
 -- subjects apart.
 local function short(id: string): string
     if #id <= 24 then return clean(id) end
-    return clean(utf8_text.cut(id, 12) .. "…" .. id:sub(-8))
+    return clean(utf8_text.cut(id, 12) .. "…" .. utf8_text.tail(id, 8))
 end
 
 local function when(entry: Entry): string

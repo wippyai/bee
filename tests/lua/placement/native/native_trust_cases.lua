@@ -386,6 +386,41 @@ trust_level = "trusted"
         test.not_nil((tostring(started.start_failure):find(PROJECT_HOOKS .. ".agents/hooks.json", 1, true)), tostring(started.start_failure))
         test.eq(settings(case), source)
     end)
+    -- with_extra_root hands every launch of body one more writable root, as a
+    -- workdir preparer does.
+    local function with_extra_root(root: string, body: () -> ())
+        local host = assert(registry.get("bee.placement.native.env:workdir_preparers"))
+        local config = assert(registry.get("bee.tests.placement.native:preparer_fixture_config"))
+        local original_host, original_config = host.data, config.data
+        host.data = {preparers = {"bee.tests.placement.native:preparer_fixture_binding"}}
+        config.data = {extra_writable_roots = {root}}
+        local changes = assert(registry.snapshot()):changes()
+        changes:update(host); changes:update(config)
+        assert(changes:apply())
+        local ok, failure = pcall(body)
+        host.data, config.data = original_host, original_config
+        local restore = assert(registry.snapshot()):changes()
+        restore:update(host); restore:update(config)
+        assert(restore:apply())
+        if not ok then error(tostring(failure)) end
+    end
+    for _, row in ipairs({{driver = "agy", sandbox = "--sandbox", file = ".agents/hooks.json"},
+        {driver = "codex", sandbox = "--sandbox=workspace-write", file = ".codex/config.toml"}}) do
+        test.it("refuses to trust a " .. row.driver .. " launch whose extra writable root carries project configuration", function()
+            local case = folder_case(row.driver, row.driver .. "-extra", true)
+            local root = assert(resources.directory(native_fixture.ROOT)) .. "/" .. native_fixture.fresh("extra-root")
+            native_fixture.shell(quote.line({"mkdir", "-p", root}))
+            with_extra_root(root, function()
+                local clean = attempt(case, {"-c", "true", row.sandbox}, {folder_trust = "ask"})
+                test.is_nil(clean.start_failure)
+                exit_code(assert(bounds.id(clean.attempt_id)))
+                cleanup(assert(bounds.id(clean.attempt_id)))
+                project_file(root, row.file)
+                local refused = attempt(case, {"-c", "true", row.sandbox}, {folder_trust = "ask"})
+                test.not_nil((tostring(refused.start_failure):find(PROJECT_HOOKS .. root .. "/" .. row.file, 1, true)), tostring(refused.start_failure))
+            end)
+        end)
+    end
     test.it("refuses a person's window start in a folder with project configuration for agy as for codex", function()
         for _, row in ipairs({{driver = "codex", file = ".codex/config.toml"}, {driver = "agy", file = ".agents/hooks.json"}}) do
             local folder = native_fixture.fresh("project-config-" .. row.driver)

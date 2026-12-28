@@ -108,7 +108,9 @@ end
 function M.write_roots(request: types.Spec, executor: string): ({string}?, string?)
     return admitted_roots(request, executor, true)
 end
-local function prepare_workdir_and_arguments(db: sql.DB, request: types.Spec, attempt_id: string, initial_work_dir: string): (string?, {string}?, string?)
+-- prepare_workdir_and_arguments answers the working folder, the arguments that
+-- name further writable roots and the roots they name.
+local function prepare_workdir_and_arguments(db: sql.DB, request: types.Spec, attempt_id: string, initial_work_dir: string): (string?, {string}?, string?, {string}?)
     local executor, executor_error = resources.executor()
     if not executor then return nil, nil, executor_error or "placement executor unavailable" end
     local write_roots, roots_error = M.write_roots(request, executor)
@@ -120,20 +122,20 @@ local function prepare_workdir_and_arguments(db: sql.DB, request: types.Spec, at
     local delivery = request.delivery
     local declared = delivery and delivery.git_writable_roots or nil
     if not declared or #extra_roots == 0 then
-        return work_dir, {}, nil
+        return work_dir, {}, nil, {}
     end
     local writable_workdir = false
     for _, grant in ipairs(request.resources) do
         if grant.name == request.launch.working_directory_ref and grant.access == "write" then writable_workdir = true end
     end
     if not writable_workdir or not writable_roots.enabled(declared, request.launch.argv) then
-        return work_dir, {}, nil
+        return work_dir, {}, nil, {}
     end
     local sandbox_args, args_error = writable_roots.arguments(declared, extra_roots)
     if not sandbox_args then
         return nil, nil, args_error or "render writable roots arguments"
     end
-    return work_dir, sandbox_args, nil
+    return work_dir, sandbox_args, nil, extra_roots
 end
 M.resolve_environment = resolve_environment
 M.resolve_work_dir = resolve_work_dir

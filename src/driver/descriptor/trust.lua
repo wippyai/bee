@@ -7,7 +7,29 @@ local exec = require("exec")
 local quote = require("quote")
 local M = {}
 type Object = {[string]: unknown}
-function M.admit(workdir: string, roots: {string}, executor_ref: string, repository_root: boolean, project_config: {string}?): (string?, string?)
+local PROJECT_CONFIG = "Folder trust would activate project configuration outside the host ceiling: "
+-- project_file answers the first configuration path root holds, or "".
+local function project_file(executor_ref: string, root: string, project_config: {string}): (string?, string?)
+    local executor, executor_error = exec.get(executor_ref)
+    if not executor then return nil, tostring(executor_error) end
+    local argv = {"sh", "-c", 'root="$1"; shift; for path do if [ -e "$root/$path" ]; then printf "%s" "$path"; exit 0; fi; done', "bee-trust-config", root}
+    for _, path in ipairs(project_config) do argv[#argv + 1] = path end
+    local proc, command_error = executor:exec(quote.line(argv))
+    if not proc then executor:release(); return nil, tostring(command_error) end
+    local output = proc:stdout_stream()
+    local started, start_error = proc:start()
+    if not started then executor:release(); return nil, tostring(start_error) end
+    local found, read_error = output:read(8194)
+    output:close()
+    local code, wait_error = proc:wait()
+    executor:release()
+    if read_error and tostring(read_error) ~= "EOF" then return nil, "Cannot inspect project configuration trust" end
+    if found == nil then found = "" end
+    if code ~= 0 or wait_error or type(found) ~= "string" then return nil, "Cannot inspect project configuration trust" end
+    return found, nil
+end
+-- extra_roots are the further writable roots the launch hands to the driver.
+function M.admit(workdir: string, roots: {string}, executor_ref: string, repository_root: boolean, project_config: {string}?, extra_roots: {string}?): (string?, string?)
     local physical, err = paths.admit(workdir, roots, executor_ref)
     if not physical then return nil, err end
     if repository_root then
@@ -27,23 +49,14 @@ function M.admit(workdir: string, roots: {string}, executor_ref: string, reposit
         if root ~= "" and root ~= physical then return nil, "CLI folder trust would widen to repository root outside approved workdir: " .. root end
     end
     if project_config and #project_config > 0 then
-        local executor, executor_error = exec.get(executor_ref)
-        if not executor then return nil, tostring(executor_error) end
-        local argv = {"sh", "-c", 'root="$1"; shift; for path do if [ -e "$root/$path" ]; then printf "%s" "$path"; exit 0; fi; done', "bee-trust-config", physical}
-        for _, path in ipairs(project_config) do argv[#argv + 1] = path end
-        local proc, command_error = executor:exec(quote.line(argv))
-        if not proc then executor:release(); return nil, tostring(command_error) end
-        local output = proc:stdout_stream()
-        local started, start_error = proc:start()
-        if not started then executor:release(); return nil, tostring(start_error) end
-        local found, read_error = output:read(8194)
-        output:close()
-        local code, wait_error = proc:wait()
-        executor:release()
-        if read_error and tostring(read_error) ~= "EOF" then return nil, "Cannot inspect project configuration trust" end
-        if found == nil then found = "" end
-        if code ~= 0 or wait_error or type(found) ~= "string" then return nil, "Cannot inspect project configuration trust" end
-        if found ~= "" then return nil, "Folder trust would activate project configuration outside the host ceiling: " .. found end
+        local found, inspect_error = project_file(executor_ref, physical, project_config)
+        if not found then return nil, inspect_error end
+        if found ~= "" then return nil, PROJECT_CONFIG .. found end
+        for _, root in ipairs(extra_roots or {}) do
+            found, inspect_error = project_file(executor_ref, root, project_config)
+            if not found then return nil, inspect_error end
+            if found ~= "" then return nil, PROJECT_CONFIG .. root .. "/" .. found end
+        end
     end
     return physical, nil
 end

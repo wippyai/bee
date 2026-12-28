@@ -342,7 +342,7 @@ function M.prepare(db: sql.DB, request: types.Spec, attempt_id: string, generati
         evidence(db, attempt_id, "workdir.failed", initial_work_dir_error or "working directory")
         return refused(initial_work_dir_error or "working directory")
     end
-    local work_dir, sandbox_arguments, prepare_error = launch_environment.prepare_workdir_and_arguments(db, request, attempt_id, initial_work_dir)
+    local work_dir, sandbox_arguments, prepare_error, extra_roots = launch_environment.prepare_workdir_and_arguments(db, request, attempt_id, initial_work_dir)
     if not work_dir or not sandbox_arguments then
         evidence(db, attempt_id, "workdir.failed", prepare_error or "workdir preparation failed")
         return refused(prepare_error or "workdir preparation failed")
@@ -390,7 +390,7 @@ function M.prepare(db: sql.DB, request: types.Spec, attempt_id: string, generati
         if not executor then return refused(executor_error or "Folder trust executor unavailable") end
         local roots, roots_error = launch_environment.admitted_roots(request, executor, false)
         if not roots then return refused(roots_error or "Folder trust roots unavailable") end
-        local physical, trust_error = trust.admit(work_dir, roots, executor, mapping.repository_root == true, bounds.ids(mapping.project_config, true))
+        local physical, trust_error = trust.admit(work_dir, roots, executor, mapping.repository_root == true, bounds.ids(mapping.project_config, true), extra_roots)
         if not physical then return refused(trust_error or "Folder trust scope refused") end
         trust_mapping, trusted_path, work_dir = mapping, physical, physical
         local lifetime_error = trust_lifetime.bind(db, attempt_id, consent, selected_home_path, mapping)

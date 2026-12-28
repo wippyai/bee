@@ -6,10 +6,9 @@ entries:
   meta:
     type: test_support
   policy:
-    expression: (action == "funcs.call" && resource in ["bee.diagnostics:record", "bee.diagnostics:recent"]) || (action == "db.get"
-      && resource == "bee:diagnostics_db") || (action == "funcs.security" && resource == "security") || action in ["security.policy.get",
-      "security.scope.create"]
-    actions: [funcs.call, db.get, funcs.security, security.policy.get, security.scope.create]
+    expression: (action == "funcs.call" && resource in ["bee.diagnostics:record", "bee.diagnostics:recent"]) || (action == "funcs.security"
+      && resource == "security") || action in ["security.policy.get", "security.scope.create"]
+    actions: [funcs.call, funcs.security, security.policy.get, security.scope.create]
     resources: '*'
     effect: allow
 - name: reader_policy
@@ -41,15 +40,21 @@ entries:
     actions: [funcs.call, funcs.security, security.policy.get, security.scope.create]
     resources: '*'
     effect: allow
-- name: ring_db_policy
+- name: ring_files_policy
   kind: security.policy
   meta:
     type: test_support
-    comment: A suite that inspects or refuses writes to the ring
+    comment: A suite that inspects, breaks or restores the ring's file
   policy:
-    actions: [db.get]
-    resources: [bee:diagnostics_db]
+    actions: [fs.get]
+    resources: [bee:diagnostics_files]
     effect: allow
+- name: ring_file
+  kind: library.lua
+  source: file://ring_file.lua
+  meta:
+    type: test_support
+  modules: [fs]
 - name: node_scan_policy
   kind: security.policy
   meta:
@@ -81,7 +86,7 @@ entries:
     suite: bee
   source: file://ring_test.lua
   method: run
-  modules: [sql, fs, funcs, security]
+  modules: [funcs, security, channel]
   security:
     policies:
     - bee.tests.diagnostics:ring_files_policy
@@ -92,6 +97,7 @@ entries:
     test: wippy.test:test
     authority: bee.tests.support:authority
     bounds: bee.drivers.values:bounds
+    ring_file: bee.tests.diagnostics:ring_file
     person: bee.tests.diagnostics:person
 - name: services_test_policy
   kind: security.policy.expr
@@ -161,9 +167,11 @@ entries:
     - bee.tests.diagnostics:services_list_policy
     - bee.tests.diagnostics:node_scan_policy
     - bee.tests.diagnostics:services_test_policy
+    - bee.tests.diagnostics:scope_policy
     - bee.tests.diagnostics:person_policy
   imports:
     node_scan: bee.tests.diagnostics:node_scan
+    authority: bee.tests.support:authority
     test: wippy.test:test
     bounds: bee.drivers.values:bounds
     person: bee.tests.diagnostics:person
@@ -221,20 +229,20 @@ entries:
   imports:
     test: wippy.test:test
     bounds: bee.drivers.values:bounds
-- name: ring_files_policy
-  kind: security.policy
-  meta:
-    type: test_support
-    comment: A suite that reads the mode of the ring's file
-  policy:
-    actions: [fs.get]
-    resources: [bee:diagnostics_files]
-    effect: allow
 - name: services_list_policy
   kind: security.policy
   meta:
     type: test_support
   policy:
-    actions: [funcs.call]
+    actions: [funcs.call, bee.processes.services]
     resources: [bee.apps.processes:services]
+    effect: allow
+- name: scope_policy
+  kind: security.policy
+  meta:
+    type: test_support
+    comment: A suite that calls under a composed scope
+  policy:
+    actions: [funcs.security, security.policy.get, security.scope.create]
+    resources: '*'
     effect: allow

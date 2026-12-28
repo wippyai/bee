@@ -52,18 +52,19 @@ entries:
   foreign_keys: true
   lifecycle:
     auto_start: true
-- name: diagnostics_dir
+- name: diagnostics_root
   kind: env.variable
   storage: bee:os
-  variable: BEE_DIAGNOSTICS_DIR
-  default: .wippy/diagnostics
+  variable: BEE_DIAGNOSTICS_ROOT
+  default: .wippy
   readonly: true
 - name: diagnostics_files
   kind: fs.directory
   meta:
-    comment: Holds the raw failure causes kept for the person at the node; a file made through it is read by its owner alone,
-      and no change capture, sync export or workspace mount names it
-  directory: ${env:bee:diagnostics_dir}
+    comment: The state folder as the diagnostics store uses it, for the ring of raw failure causes in its diagnostics
+      folder; a folder or file made through it is its owner's alone. It is rooted at the state folder, so that nothing at
+      the diagnostics path can fail the boot
+  directory: ${env:bee:diagnostics_root}
   base: project
   auto_init: true
   mode: '0700'

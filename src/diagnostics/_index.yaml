@@ -4,25 +4,11 @@ entries:
 - name: store
   kind: library.lua
   source: file://store.lua
-  modules: [sql, time]
+  modules: [fs, json, time]
   imports:
     utf8_text: bee.values:text
     transaction: bee.persist:transaction
     bounds: bee.drivers.values:bounds
-- name: attach
-  kind: function.lua
-  meta:
-    type: bootloader
-    order: 6
-    description: Add the store of failure causes where its file can be used
-    requires: [bee:diagnostics_files]
-  source: file://attach.lua
-  method: run
-  modules: [sql, fs, env, registry, logger]
-  imports:
-    store: bee.diagnostics:store
-  security:
-    policies: [bee.diagnostics.security:attach]
 - name: keep
   kind: library.lua
   source: file://keep.lua
@@ -33,10 +19,15 @@ entries:
 - name: record
   kind: function.lua
   meta:
-    comment: Keeps the raw cause of a failure for the person at the node
+    comment: The one writer of the ring of raw failure causes. It keeps a cause for a caller allowed
+      bee.diagnostics.record, and marks the list as opened for one allowed bee.diagnostics.read
   source: file://methods.lua
   method: record
-  modules: [security, events, logger]
+  modules: [security, funcs, events, logger]
+  pool:
+    type: static
+    workers: 1
+    size: 1
   imports:
     store: bee.diagnostics:store
     bounds: bee.drivers.values:bounds
@@ -45,15 +36,16 @@ entries:
 - name: recent
   kind: function.lua
   meta:
-    comment: Answers the kept failures and their raw causes, newest first, or whether any is new to the person, to a caller allowed bee.diagnostics.read
+    comment: Answers the kept failures and their raw causes, newest first, or whether any is new to the person, to a
+      caller allowed bee.diagnostics.read
   source: file://methods.lua
   method: recent
-  modules: [security, events, logger]
+  modules: [security, funcs, events, logger]
   imports:
     store: bee.diagnostics:store
     bounds: bee.drivers.values:bounds
   security:
-    policies: [bee.diagnostics.security:ring]
+    policies: [bee.diagnostics.security:ring, bee.diagnostics.security:ring_writer]
 - name: kernel
   kind: registry.entry
   meta:

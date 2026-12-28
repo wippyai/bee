@@ -9,15 +9,19 @@ path. Registry history is kept apart by the runtime.
 
 The raw text of an unexpected failure can quote a credential, an environment
 value, a command argument or a path. Records carry a fixed reason, and the text
-goes to `bee:diagnostics_db`, its own file: `diagnostics/diagnostics.db` in the
-state directory of the built binary, `.wippy/diagnostics/diagnostics.db` or the
-file in the folder `BEE_DIAGNOSTICS_DIR` names otherwise, readable by its owner
-alone. The `bee.diagnostics:attach` bootloader adds the database to the registry,
-so a missing, corrupt or unwritable file never stops the node: keeping and reading
-then answer a storage problem and Recent failures says diagnostics are
-unavailable. The file holds the newest 256 causes, each cut at 4 KiB on a
-character boundary, keyed by the attempt or service that failed. It has no change
-capture, sync export or workspace mount.
+goes to one file of its own: `diagnostics/ring.json` in the state directory of
+the built binary, in `.wippy` or in the folder `BEE_DIAGNOSTICS_ROOT` names
+otherwise. The folder and the file are readable by their owner alone. The file
+holds the newest 256 causes, each cut at 4 KiB on a character boundary, keyed by
+the attempt or service that failed, and the mark of what the person has been
+shown. It has no change capture, sync export or workspace mount.
+
+`bee.diagnostics:record` is its one writer and runs on a single worker, so writes
+never interleave; each write replaces the file in one rename. The file is never
+part of boot: a missing file is an empty ring; a file that cannot be read or
+decoded makes Recent failures say diagnostics are unavailable until the next
+cause replaces it; a folder that cannot be written, or a file where the folder
+belongs, answers a storage problem and the node runs on.
 
 `bee.diagnostics.service:listener` follows the supervisor and keeps the error of
 a service it reports failed, or exited with an error, from the update it
@@ -38,14 +42,20 @@ attempt or service id beside the label.
 
 `bee.diagnostics:record` writes a cause for a caller holding
 `bee.diagnostics.record`: the placement processes and functions, the Docker
-owner, the Agents app, whose process also runs its picker and agent windows, the
-retained presentation executor and the service listener.
-`bee.diagnostics:recent` answers it to a caller holding `bee.diagnostics.read`,
-which of the shell's commands only `bee.shell:main` holds; `bee client` does not.
-A package that names either authority is refused at admission. A rule over every
-action on every resource, such as the group `wippy.security:process` that the
-person can approve for a library, includes both. Bee puts the text in no tool,
-gateway or MCP reply, sync or hive message, thread record or session snapshot.
+owner, the Agents app, the retained presentation executor and the service
+listener. `bee.diagnostics:recent` answers it to a caller holding
+`bee.diagnostics.read`, which of the shell's commands only `bee.shell:main`
+holds; `bee client` does not. A package that names either authority is refused at
+admission. Bee puts the text in no tool, gateway or MCP reply, sync or hive
+message, thread record or session snapshot.
+
+Two limits hold:
+
+- A policy that grants every action on every resource reads and records
+  diagnostics. A library the person approves with that authority, for one through
+  the group `wippy.security:process`, is such a policy.
+- The Agents app, its picker and its execution entry run as one process, so on
+  this runtime recording authority cannot be narrower than that process.
 
 The person reads it in Recent failures, a panel of the shell of the node's own
 terminal, offered in its Start menu and by its notice. A `bee client` display, on

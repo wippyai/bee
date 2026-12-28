@@ -123,14 +123,14 @@ local function define_tests()
             for _, id in ipairs(applications()) do
                 local held, identity = running(id)
                 test.is_false(held:evaluate(identity, "funcs.call", "bee.diagnostics:recent") == "allow"
-                    and held:evaluate(identity, "bee.diagnostics.read", "bee:diagnostics_db") == "allow", id .. " reads causes")
+                    and held:evaluate(identity, "bee.diagnostics.read", "bee:diagnostics_files") == "allow", id .. " reads causes")
                 if held:evaluate(identity, "funcs.call", "bee.diagnostics:record") == "allow"
-                    and held:evaluate(identity, "bee.diagnostics.record", "bee:diagnostics_db") == "allow" then writers[#writers + 1] = id end
+                    and held:evaluate(identity, "bee.diagnostics.record", "bee:diagnostics_files") == "allow" then writers[#writers + 1] = id end
             end
             test.eq(table.concat(writers, ","), "bee.harness.app:app")
         end)
         test.it("is granted by one policy, held by bee.shell:main alone", function()
-            test.eq(table.concat(allowing("bee.diagnostics.read", "bee:diagnostics_db"), ","), "bee.shell:diagnostics," .. EVERYTHING)
+            test.eq(table.concat(allowing("bee.diagnostics.read", "bee:diagnostics_files"), ","), "bee.shell:diagnostics," .. EVERYTHING)
             local holders: {string} = {}
             for _, entry in ipairs(assert(registry.find({[".kind"] = "process.lua"}))) do
                 local command = bounds.object(entry.meta.command)
@@ -162,16 +162,16 @@ local function define_tests()
             test.eq(record_as(held, "forged-app").code, "DENIED")
         end)
         test.it("is granted by one policy, which among applications only Agents holds for its windows", function()
-            test.eq(table.concat(allowing("bee.diagnostics.record", "bee:diagnostics_db"), ","), "bee.diagnostics.security:capture," .. EVERYTHING)
+            test.eq(table.concat(allowing("bee.diagnostics.record", "bee:diagnostics_files"), ","), "bee.diagnostics.security:capture," .. EVERYTHING)
             local holders: {string} = {}
             for _, id in ipairs(applications()) do
                 local held, identity = running(id)
-                if held:evaluate(identity, "bee.diagnostics.record", "bee:diagnostics_db") == "allow" then holders[#holders + 1] = id end
+                if held:evaluate(identity, "bee.diagnostics.record", "bee:diagnostics_files") == "allow" then holders[#holders + 1] = id end
             end
             test.eq(table.concat(holders, ","), "bee.harness.app:app")
         end)
         test.it("opens the store of raw causes from no other shipped policy", function()
-            test.eq(table.concat(allowing("db.get", "bee:diagnostics_db"), ","), "bee.diagnostics.security:attach,bee.diagnostics.security:ring," .. EVERYTHING)
+            test.eq(table.concat(allowing("fs.get", "bee:diagnostics_files"), ","), "bee.diagnostics.security:ring," .. EVERYTHING)
             for _, id in ipairs(applications()) do
                 local held, identity = running(id)
                 test.is_false(held:evaluate(identity, "fs.get", "bee:diagnostics_files") == "allow", id .. " opens the folder")
@@ -186,7 +186,7 @@ local function define_tests()
         end
         test.it("lets no hook or peer directory policy open every database or follow every event", function()
             for _, name in ipairs({"bee.threads.hooks:execution_policy", "bee.threads.sessions.security:peer_directory_policy"}) do
-                test.is_false(allows(name, "db.get", "bee:diagnostics_db"), name .. " opens the ring")
+                test.is_false(allows(name, "fs.get", "bee:diagnostics_files"), name .. " opens the ring")
                 test.is_false(allows(name, "events.subscribe", "logs"), name .. " follows the log")
                 test.is_false(allows(name, "events.send", "supervisor"), name .. " asks the supervisor")
                 test.is_false(allows(name, "system.read", "supervisor"), name .. " reads the supervisor")
@@ -219,8 +219,8 @@ local function define_tests()
             test.is_true(#listed >= 5)
             for _, id in ipairs(listed) do
                 local held, identity = running(id)
-                test.is_false(held:evaluate(identity, "db.get", "bee:diagnostics_db") == "allow", id .. " opens the ring")
-                test.is_false(held:evaluate(identity, "bee.diagnostics.read", "bee:diagnostics_db") == "allow", id .. " reads causes")
+                test.is_false(held:evaluate(identity, "fs.get", "bee:diagnostics_files") == "allow", id .. " opens the ring")
+                test.is_false(held:evaluate(identity, "bee.diagnostics.read", "bee:diagnostics_files") == "allow", id .. " reads causes")
             end
         end)
     end)

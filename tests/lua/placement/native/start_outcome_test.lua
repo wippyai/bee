@@ -29,6 +29,7 @@ local logger = require("logger")
 local sql = require("sql")
 local reasons = require("reasons")
 local person = require("person")
+local ring_file = require("ring_file")
 local OWNER = "bee.test.start-outcome"
 local RUNNERS = "bee.placement.runners"
 local SWEEPER = "bee.placement.sweeper"
@@ -699,12 +700,9 @@ local function define_tests()
             logs:close()
             test.eq(tostring(ended.error), RAISED_ERROR)
             test.eq(quoted, 0)
-            local db = assert(sql.get("bee:diagnostics_db"))
-            local rows = assert(db:query("SELECT cause FROM bee_diagnostics WHERE subject_id = ?", {id}))
-            db:release()
             local quoting = 0
-            for _, row in ipairs(rows) do
-                if tostring(row.cause):find(sentinels.CREDENTIAL, 1, true) then quoting = quoting + 1 end
+            for _, held in ipairs(person.recent()) do
+                if held.id == id and held.cause:find(sentinels.CREDENTIAL, 1, true) then quoting = quoting + 1 end
             end
             test.eq(quoting, 1)
             sweeper_hold.release(sweeper)
@@ -714,14 +712,12 @@ local function define_tests()
             -- The suite may record, so the refusal below is the store's.
             test.eq(reasons.recorded(id .. "-kept", "raise", sentinels.cause()), RAISED_ERROR)
             test.not_nil(person.attempt(id .. "-kept"))
-            local db = assert(sql.get("bee:diagnostics_db"))
-            assert(db:execute("CREATE TRIGGER unkept_refusal BEFORE INSERT ON bee_diagnostics WHEN NEW.subject_id = '" .. id .. "' BEGIN SELECT RAISE(ABORT, 'refused'); END"))
+            local restore = ring_file.obstruct()
             local logs = assert(events.subscribe("logs", "logs.entry"))
             local recorded = reasons.recorded(id, "raise", sentinels.cause())
             local data = assert(logged(logs, UNKEPT_LOG, id), "the unkept cause is not reported")
             logs:close()
-            assert(db:execute("DROP TRIGGER unkept_refusal"))
-            db:release()
+            restore()
             test.eq(recorded, RAISED_ERROR)
             test.is_nil(sentinels.leaked(assert(json.encode(data))))
             test.eq(person.attempt(id), nil)

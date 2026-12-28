@@ -348,7 +348,7 @@ function M.libraries(): {Case}
         ["a call of the causes function"] = {actions = {"funcs.call"}, resources = {"bee.diagnostics:recent"}},
         ["a call of the record function"] = {actions = {"funcs.call"}, resources = {"bee.diagnostics:record"}},
         ["a call of Bee functions by a pattern"] = {actions = {"funcs.call"}, resources = {"bee.*"}},
-        ["the causes database for anything"] = {actions = "*", resources = {"bee:diagnostics_db"}}}) do
+        ["the causes folder for anything"] = {actions = "*", resources = {"bee:diagnostics_files"}}}) do
         for _, kind in ipairs({"security.policy", "security.policy.expr"}) do
             beside(kind .. " asking for " .. label, "AUTHORITY_DENIED", {id = ns .. ":diagnostics", kind = kind, meta = {},
                 data = {policy = {actions = rule.actions, resources = rule.resources, effect = "allow",

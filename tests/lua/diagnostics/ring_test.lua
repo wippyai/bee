@@ -1,10 +1,10 @@
 -- SPDX-License-Identifier: MIT
 local test = require("test")
-local sql = require("sql")
-local fs = require("fs")
+local channel = require("channel")
 local funcs = require("funcs")
 local authority = require("authority")
 local person = require("person")
+local ring_file = require("ring_file")
 local bounds = require("bounds")
 
 local CAUSE = "refused sk-bee-sentinel-ring-51be BEE_SENTINEL=ring"
@@ -24,19 +24,28 @@ end
 
 local entry = person.entry
 
-local function execute(statement: string, args: {unknown}?)
-    local db = assert(sql.get("bee:diagnostics_db"))
-    local _, err = db:execute(statement, args)
-    db:release()
-    assert(not err, tostring(err))
+-- count is how many listed entries carry an identity with the prefix.
+local function count(prefix: string): integer
+    local held = 0
+    for _, item in ipairs(person.recent()) do
+        if item.id:sub(1, #prefix) == prefix then held = held + 1 end
+    end
+    return held
 end
 
-local function count(prefix: string): integer
-    local db = assert(sql.get("bee:diagnostics_db"))
-    local rows, err = db:query("SELECT COUNT(*) AS held FROM bee_diagnostics WHERE subject_id LIKE ?", {prefix .. "%"})
-    db:release()
-    assert(rows, tostring(err))
-    return assert(bounds.count(rows[1].held))
+local function ask(request: {[string]: unknown}): {[string]: unknown}
+    local reply, problem = funcs.new():with_scope(authority.scope({"bee.tests.diagnostics:reader_policy"}))
+        :call("bee.diagnostics:recent", request)
+    assert(not problem, tostring(problem))
+    return assert(bounds.object(reply))
+end
+
+-- damaged runs a case over a broken store and restores it whatever the case
+-- does.
+local function damaged(restore: () -> (), case: () -> ())
+    local ok, failure = pcall(case)
+    restore()
+    if not ok then error(tostring(failure)) end
 end
 
 local function define_tests()
@@ -104,22 +113,73 @@ local function define_tests()
             test.eq(held.cause, "a" .. string.rep("€", 1365))
             test.not_nil(entry("attempt", "full-257"))
         end)
-        test.it("keeps the causes in a file only its owner reads", function()
+        test.it("keeps the causes in a file and a folder only their owner reads", function()
             test.eq(record("app", "ring-mode", "raise", CAUSE).ok, true)
-            local volume = assert(fs.get("bee:diagnostics_files"))
-            local info = assert(volume:stat("diagnostics.db"))
-            test.eq((assert(bounds.count(info.mode))) % 512, 384)
+            local files = ring_file.files()
+            test.eq((assert(bounds.count(assert(files:stat(ring_file.FILE)).mode))) % 512, 384)
+            test.eq((assert(bounds.count(assert(files:stat(ring_file.FOLDER)).mode))) % 512, 448)
+        end)
+        test.it("keeps every one of many causes recorded at once", function()
+            local done: channel.Channel<boolean> = channel.new(40)
+            for index = 1, 40 do
+                coroutine.spawn(function()
+                    done:send(record("attempt", "together-" .. tostring(index), "raise", CAUSE).ok == true)
+                end)
+            end
+            for _ = 1, 40 do test.eq((done:receive()), true) end
+            test.eq(count("together-"), 40)
         end)
         test.it("answers a refused write without any text of the cause", function()
-            execute("CREATE TRIGGER ring_refusal BEFORE INSERT ON bee_diagnostics WHEN NEW.subject_id = 'ring-refused' BEGIN SELECT RAISE(ABORT, 'sk-bee-sentinel-ring-51be'); END")
-            local reply = record("attempt", "ring-refused", "raise", CAUSE)
-            execute("DROP TRIGGER ring_refusal")
-            test.eq(reply.ok, false)
-            test.eq(reply.code, "STORAGE")
-            for _, value in pairs(reply) do
-                test.is_nil((tostring(value):find("sentinel", 1, true)))
-            end
+            damaged(ring_file.obstruct(), function()
+                local reply = record("attempt", "ring-refused", "raise", CAUSE)
+                test.eq(reply.ok, false)
+                test.eq(reply.code, "STORAGE")
+                for _, value in pairs(reply) do
+                    test.is_nil((tostring(value):find("sentinel", 1, true)))
+                end
+            end)
             test.eq(entry("attempt", "ring-refused"), nil)
+        end)
+        test.it("takes a missing file for an empty ring", function()
+            local held = ring_file.content()
+            damaged(function() ring_file.put(held) end, function()
+                ring_file.put(nil)
+                test.eq(#person.recent(), 0)
+                test.eq(ask({summary = true}).unseen, false)
+                test.eq(record("app", "ring-first", "raise", CAUSE).ok, true)
+                test.eq(#person.recent(), 1)
+            end)
+        end)
+        test.it("says an undecodable file is unavailable, and replaces it at the next cause", function()
+            local held = ring_file.content()
+            damaged(function() ring_file.put(held) end, function()
+                for _, broken in ipairs({"not a ring sk-bee-sentinel-ring-51be", "{\"last\":1,\"opened\":0,\"entries\":[{}]}"}) do
+                    ring_file.put(broken)
+                    for _, request in ipairs({{}, {summary = true}, {seen = true}}) do
+                        local reply = ask(request)
+                        test.eq(reply.ok, false)
+                        test.eq(reply.code, "STORAGE")
+                        test.is_nil(reply.entries)
+                    end
+                    test.eq(record("app", "ring-replaced", "raise", CAUSE).ok, true)
+                    local listed = person.recent()
+                    test.eq(#listed, 1)
+                    test.eq(listed[1].id, "ring-replaced")
+                end
+            end)
+        end)
+        test.it("says a file at the folder path is unavailable to keep and to read", function()
+            damaged(ring_file.occupy(), function()
+                test.eq(record("app", "ring-occupied", "raise", CAUSE).code, "STORAGE")
+                test.eq(ask({}).code, "STORAGE")
+                test.eq(ask({summary = true}).code, "STORAGE")
+            end)
+        end)
+        test.it("lets only a reader of causes mark the list as opened", function()
+            local reply, problem = funcs.new():with_scope(authority.scope({"bee.tests.diagnostics:caller_policy"}))
+                :call("bee.diagnostics:record", {opened = 1})
+            assert(not problem, tostring(problem))
+            test.eq(assert(bounds.object(reply)).code, "DENIED")
         end)
         test.it("refuses a subject outside its kinds", function()
             test.eq(record("thread", "ring-kind", "raise", CAUSE).code, "INVALID")

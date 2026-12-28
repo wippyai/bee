@@ -169,7 +169,7 @@ entries:
       or display does
   policy:
     expression: (action == "funcs.call" && resource == "bee.diagnostics:recent") || (action == "bee.diagnostics.read" && resource
-      == "bee:diagnostics_db") || (action == "events.subscribe" && resource == "bee.attention")
+      == "bee:diagnostics_files") || (action == "events.subscribe" && resource == "bee.attention")
     actions: [funcs.call, bee.diagnostics.read, events.subscribe]
     resources: '*'
     effect: allow

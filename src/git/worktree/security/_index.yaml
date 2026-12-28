@@ -2,9 +2,10 @@ version: '1.0'
 namespace: bee.git.worktree.security
 entries:
 - name: worktree_policy
-  kind: security.policy
+  kind: security.policy.expr
   policy:
     effect: allow
+    expression: action != "fs.get" || resource != "bee:diagnostics_files"
     actions:
     - exec.get
     - exec.run

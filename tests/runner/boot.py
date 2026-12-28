@@ -81,16 +81,23 @@ def check_future_writer(toolchain, root, workspace, application, environment):
 
 
 
+DAMAGE = {"corrupt": "a corrupt diagnostics file", "read-only": "a read-only diagnostics folder",
+          "file": "a file at the diagnostics folder path"}
+
+
 def damage(directory, damaged):
     """Leave the node a diagnostics folder it cannot use."""
+    if damaged == "file":
+        directory.write_text("not a folder")
+        return
     directory.mkdir()
     if damaged == "corrupt":
-        (directory / "diagnostics.db").write_bytes(b"not a database" * 512)
+        (directory / "ring.json").write_bytes(b"not a ring" * 512)
     else:
         directory.chmod(0o500)
 
 
-def add_unavailable_suite(source):
+def add_unavailable_suite(source, damaged):
     """Load the case that keeps and reads a cause on the booted node."""
     index = yaml.safe_load((REPO / "tests/lua/diagnostics/_index.yaml").read_text())
     entries = [entry for entry in index["entries"] if entry["name"] in ("unavailable_test_policy", "unavailable_test")]
@@ -98,7 +105,9 @@ def add_unavailable_suite(source):
     diagnostics = source / "diagnostics"
     diagnostics.mkdir()
     shutil.copy2(REPO / "tests/lua/diagnostics/unavailable_test.lua", diagnostics)
-    next(entry for entry in entries if entry["name"] == "unavailable_test")["meta"]["type"] = "test"
+    suite = next(entry for entry in entries if entry["name"] == "unavailable_test")
+    suite["meta"]["type"] = "test"
+    suite["method"] = "run_" + damaged.replace("-", "_")
     (diagnostics / "_index.yaml").write_text(yaml.safe_dump(
         {"version": "1.0", "namespace": "bee.tests.diagnostics", "entries": entries}, sort_keys=False))
 
@@ -160,7 +169,7 @@ def run(toolchain, fault, damaged=None):
             entry["meta"]["type"] = "test"
     (gateway_source / "_index.yaml").write_text(yaml.safe_dump(gateway, sort_keys=False))
     if damaged:
-        add_unavailable_suite(source)
+        add_unavailable_suite(source, damaged)
     shutil.copy2(REPO / "tests/wippy.lock", workspace / "wippy.lock")
     (workspace / ".wippy.yaml").write_text(yaml.safe_dump(
         {"version": "1.0",
@@ -182,7 +191,7 @@ def run(toolchain, fault, damaged=None):
     environment = {"HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config"),
                    "XDG_DATA_HOME": str(home / ".local/share"), "XDG_CACHE_HOME": str(home / ".cache"),
                    "TMPDIR": str(temporary), "PATH": "/usr/bin:/bin", "LANG": "C.UTF-8",
-                   "BEE_DB": str(root / "bee.db"), "BEE_DIAGNOSTICS_DIR": str(root / "diagnostics"), "BEE_ENV": str(root / "bee.env"),
+                   "BEE_DB": str(root / "bee.db"), "BEE_DIAGNOSTICS_ROOT": str(root), "BEE_ENV": str(root / "bee.env"),
                    "WIPPY_CACHE_DIR": str(REPO / ".wippy/cache/boot"), "GOMAXPROCS": "2", "GOMEMLIMIT": "1GiB"}
     if damaged:
         damage(root / "diagnostics", damaged)
@@ -205,9 +214,15 @@ def run(toolchain, fault, damaged=None):
     if result.returncode:
         print(result.stdout + result.stderr)
     elif damaged:
-        assert "answers keeping and reading with the storage problem" in log, log
-        print("PASS: a node with a " + damaged + " diagnostics file boots and answers the storage problem")
+        assert "answers keeping and reading with what the damage leaves" in log, log
+        print("PASS: a node boots with " + DAMAGE[damaged] + " and answers for its diagnostics")
     else:
+        ring = root / "diagnostics" / "ring.json"
+        if ring.exists():
+            assert ring.stat().st_mode & 0o777 == 0o600, oct(ring.stat().st_mode)
+            assert ring.parent.stat().st_mode & 0o777 == 0o700, oct(ring.parent.stat().st_mode)
+        else:
+            assert fault, "the healthy node kept its boot cause in no file"
         print("PASS: " + ("failing probe retries without restarting Hive or losing its display" if fault else "fresh strict boot retains resident names, serves a display desktop and dispatches Gateway effects"))
         if not fault:
             check_restarted_attachment(toolchain, root, workspace, application, environment)
@@ -218,7 +233,7 @@ def run(toolchain, fault, damaged=None):
 def main():
     toolchain = Path(sys.argv[1]).resolve()
     return max(run(toolchain, False), run(toolchain, True),
-               run(toolchain, False, "corrupt"), run(toolchain, False, "read-only"))
+               *(run(toolchain, False, damaged) for damaged in DAMAGE))
 
 
 if __name__ == "__main__":

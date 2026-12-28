@@ -505,7 +505,7 @@ entries:
   security:
     policies:
     - bee.tests.diagnostics:person_policy
-    - bee.tests.diagnostics:ring_db_policy
+    - bee.tests.diagnostics:ring_files_policy
     - bee.diagnostics.security:capture
     - bee.tests.placement.native:apply_test_policy
     - bee.tests.placement.native:log_watch_policy
@@ -517,6 +517,7 @@ entries:
   imports:
     reasons: bee.placement.native.service:reasons
     person: bee.tests.diagnostics:person
+    ring_file: bee.tests.diagnostics:ring_file
     sentinels: bee.tests.placement.native:sentinels
     agents: bee.harness.app:agents
     launch_environment: bee.placement.native.service.launch:environment

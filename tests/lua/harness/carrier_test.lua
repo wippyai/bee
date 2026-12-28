@@ -23,6 +23,11 @@ local quote = require("quote")
 local placement_fixture = require("placement_fixture")
 local exits = require("exits")
 local await_changes = require("await_changes")
+local json = require("json")
+local events = require("events")
+local logger = require("logger")
+local sentinels = require("sentinels")
+local agents = require("agents")
 local ACTOR = "bee.test.carrier"
 local POLICY = "bee.tests.harness:fixture_policy"
 local ROOT = "bee.tests.harness:project_fixture"
@@ -166,6 +171,52 @@ local function observations(records: {{[string]: unknown}}, event_name: string?)
     end
     return out
 end
+-- logged answers the first unrecorded cause logged for the attempt, among the
+-- entries written before this call.
+local function logged(logs, attempt_id: string): string?
+    local marker = "carrier log barrier " .. tostring(time.now():unix_nano())
+    logger:info(marker)
+    local found: string? = nil
+    while true do
+        local event = assert(bounds.object((logs:channel():receive())))
+        local entry = assert(bounds.object(assert(bounds.object(event.data)).entry))
+        if entry.message == marker then return found end
+        local data = assert(json.encode(event.data))
+        if entry.message == "Unexpected error text is kept out of the record" and data:find(attempt_id, 1, true) then found = found or data end
+    end
+    error("unreachable")
+end
+-- settles_without_text asserts that a failed start settles with the recorded
+-- reason, and that no part of the sentinels is in the settlement, the thread's
+-- records, or what placement answers about the attempt.
+local function settles_without_text(thread_id: string, attempt_id: string, outcome: Outcome, reason: string)
+    if not outcome.value then error("carrier failed: " .. tostring(outcome.error)) end
+    local settlement = assert(bounds.object(outcome.value.settlement))
+    test.eq(settlement.outcome, "failed")
+    local settled = reason .. "; output incomplete, so the ended streams do not prove complete output"
+    test.eq(settlement.reason, settled)
+    local status = call("bee.placement.native.binding:status", {attempt_id = attempt_id})
+    local attempt = assert(bounds.object(status.attempt))
+    test.eq(attempt.start_failure, reason)
+    test.eq(assert(agents.placement_progress(attempt)).cause, reason)
+    local _, records = kinds(thread_id)
+    local receipts = 0
+    for _, item in ipairs(records) do
+        if item.kind == "receipt" then
+            receipts = receipts + 1
+            local body = assert(bounds.object(item.body))
+            local fault = assert(bounds.object(body.error), assert(json.encode(item)))
+            test.eq(fault.message, settled)
+        end
+    end
+    test.eq(receipts, 1)
+    local seen = {assert(json.encode(settlement)), assert(json.encode(status)), assert(json.encode(records)),
+        assert(json.encode(call("bee.placement.native.binding:evidence", {attempt_id = attempt_id, limit = 64})))}
+    for _, text in ipairs(seen) do
+        local part = sentinels.leaked(text)
+        if part then error("an unexpected error's text is recorded: " .. part .. " in " .. text:sub(1, 600)) end
+    end
+end
 local function define_tests()
     test.describe("Harness carrier", function()
         install_policy()
@@ -219,6 +270,44 @@ local function define_tests()
             local placement = assert(bounds.object(outcome.value.placement))
             test.eq(placement.execution_state, "exited")
             test.eq(placement.cleanup_state, "complete")
+        end)
+        test.it("settles a start whose runner raises with the recorded reason", function()
+            local thread_id, attempt_id = thread(), fresh("attempt")
+            local logs = assert(events.subscribe("logs", "logs.entry"))
+            local outcome = run_carrier("bee.harness.service:carrier", request(thread_id, attempt_id, {BEE_TEST_RAISE_AT_CLAIM = "1"}), "open", nil)
+            local raw = assert(logged(logs, attempt_id), "the raise is not logged")
+            logs:close()
+            test.contains(raw, sentinels.CREDENTIAL)
+            settles_without_text(thread_id, attempt_id, outcome, "the runner ended before it started the agent: it raised an unexpected error")
+        end)
+        test.it("settles an executor start error with the recorded reason", function()
+            local thread_id, attempt_id = thread(), fresh("attempt")
+            -- The executable goes away once the child is asked for, so the
+            -- executor's start error names its path.
+            local folder = fixture_bin() .. "/" .. sentinels.CREDENTIAL .. "-" .. attempt_id:gsub("[^%w%-]", "-")
+            command({"mkdir", "-p", folder})
+            command({"cp", fixture_bin() .. "/claude", folder .. "/claude"})
+            local entry = assert(registry.get(POLICY))
+            local data = assert(bounds.object(entry.data))
+            data.executables = {claude = folder .. "/claude"}
+            local changes = registry.snapshot():changes()
+            changes:update(registry_input(entry))
+            assert(changes:apply())
+            local value = request(thread_id, attempt_id, {BEE_TEST_STARTUP_CONTROLLER = tostring(process.pid())})
+            local logs = assert(events.subscribe("logs", "logs.entry"))
+            local held = assert(process.listen("bee.test.runner.held", {message = true}))
+            local pid = spawn_carrier("bee.harness.service:carrier", value, "open")
+            local message = assert((held:receive()))
+            process.unlisten(held)
+            command({"rm", "-r", folder})
+            assert(process.send(tostring(message:from()), "bee.test.runner.release", {}))
+            local outcome = await_carrier(pid, "carrier of a start error")
+            install_policy()
+            local raw = assert(logged(logs, attempt_id), "the start error is not logged")
+            logs:close()
+            test.contains(raw, "fork/exec")
+            test.contains(raw, sentinels.CREDENTIAL)
+            settles_without_text(thread_id, attempt_id, outcome, "the executor could not start the command")
         end)
         test.it("reports api errors as failed turns and cut streams as uncertain", function()
             local failed = run_carrier("bee.harness.service:carrier", request(thread(), fresh("attempt"), {BEE_FIXTURE_STREAM = stream("api_error.jsonl")}), "open", nil)

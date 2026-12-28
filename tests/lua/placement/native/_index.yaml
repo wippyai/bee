@@ -1591,6 +1591,7 @@ entries:
   modules: [process, registry, ctx]
   imports:
     bounds: bee.drivers.values:bounds
+    sentinels: bee.tests.placement.native:sentinels
 - name: migration_test_db
   kind: db.sql.sqlite
   meta: {type: test_support}

@@ -8,7 +8,7 @@ return {run = function(value: unknown): {refused: string?, raised: string?}
     local id = assert(bounds.id(object.attempt_id))
     local opened, refused = window.open_local(id, {width = 80, height = 24, term = "xterm"}, unsafe.executor())
     if not opened then return {refused = tostring(refused)} end
-    local sent, raised = pcall(function() opened:send({type = "key", key = "a"}) end)
+    local sent, raised = pcall(function() opened:send({type = "paste", text = "a"}) end)
     assert(not sent, "the window took the input")
     return {raised = tostring(raised)}
 end}

@@ -3,6 +3,7 @@ local process = require("process")
 local registry = require("registry")
 local ctx = require("ctx")
 local bounds = require("bounds")
+local sentinels = require("sentinels")
 
 type Hold = {controller: string, report: string?, release: string, payload: unknown?}
 
@@ -32,7 +33,9 @@ local drain_timers = 0
 local points: {[string]: (unknown?) -> unknown} = {}
 
 points["bee.placement.native.service.runner.claimed"] = function(payload: unknown?): unknown
-    local controller = environment(payload).BEE_TEST_CLAIM_CONTROLLER
+    local env = environment(payload)
+    if env.BEE_TEST_RAISE_AT_CLAIM == "1" then error(sentinels.cause(), 0) end
+    local controller = env.BEE_TEST_CLAIM_CONTROLLER
     if type(controller) ~= "string" then return nil end
     return {controller = controller, report = "bee.test.claim.held", release = "bee.test.claim.release", payload = {attempt_id = attempt_of(payload)}}
 end

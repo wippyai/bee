@@ -83,6 +83,22 @@ local function await_exit(events: channel.Channel<process.Event>, pid: string): 
     end
     error("unreachable")
 end
+-- await_hint returns at the attempt's start hint. A closed channel or a
+-- cancelled case fails instead of waiting.
+local function await_hint(told, id: string)
+    local events = assert(process.events())
+    while true do
+        local selected = channel.select({told:case_receive(), events:case_receive()})
+        assert(selected.ok, "the start hint channel closed")
+        if selected.channel == events then
+            assert(selected.value.kind ~= process.event.CANCEL, "case cancelled")
+        else
+            local hint = assert(bounds.object(selected.value:payload():data()))
+            if hint.attempt_id == id then return end
+        end
+    end
+    error("unreachable")
+end
 -- claimed starts an unadopted runner and waits until it holds its attempt.
 local function claimed(gateway: boolean?, environment: {[string]: string}?): (string, string)
     local id = intend(gateway, environment)
@@ -114,9 +130,9 @@ local function failed_once(id: string): string
     test.eq(kinds["child.start_failed"], 1)
     return assert(attempt.start_failure)
 end
--- logged answers the data of the log entry with the message, among those
--- written before this call.
-local function logged(logs, message: string): {[string]: unknown}?
+-- logged answers the data of the attempt's log entry with the message, among
+-- those written before this call.
+local function logged(logs, message: string, attempt_id: string): {[string]: unknown}?
     local marker = "start outcome log barrier " .. tostring(time.now():unix_nano())
     logger:info(marker)
     local found: {[string]: unknown}? = nil
@@ -125,7 +141,7 @@ local function logged(logs, message: string): {[string]: unknown}?
         local data = assert(bounds.object(event.data))
         local entry = assert(bounds.object(data.entry))
         if entry.message == marker then return found end
-        if entry.message == message then found = data end
+        if entry.message == message and assert(json.encode(data)):find(attempt_id, 1, true) then found = data end
     end
     error("unreachable")
 end
@@ -389,7 +405,7 @@ local function define_tests()
             service.runner_ended(id, runner, ended)
             assert(db:execute("DROP TRIGGER bee_test_refused_release"))
             db:release()
-            local data = assert(logged(logs, "A runner was not released"), "the refused release is not logged")
+            local data = assert(logged(logs, "A runner was not released", id), "the refused release is not logged")
             logs:close()
             test.contains(assert(json.encode(data)), "release refused by the case")
             service.runner_ended(id, runner, ended)
@@ -489,7 +505,7 @@ local function define_tests()
             local attempt, row = read(id)
             test.eq(attempt.execution_state, "starting")
             test.eq(row.runner_pid, runner)
-            local data = assert(logged(logs, "A failed start was not recorded"), "the refused write is not logged")
+            local data = assert(logged(logs, "A failed start was not recorded", id), "the refused write is not logged")
             logs:close()
             test.contains(assert(json.encode(data)), "refused by the case")
             service.runner_ended(id, runner, ended)
@@ -637,7 +653,7 @@ local function define_tests()
             local logs = assert(events.subscribe("logs", "logs.entry"))
             local id, runner = claimed()
             raise(runner, sentinels.cause())
-            local data = assert(logged(logs, UNRECORDED_LOG), "the raised text is not logged")
+            local data = assert(logged(logs, UNRECORDED_LOG, id), "the raised text is not logged")
             logs:close()
             local entry = assert(json.encode(data))
             test.contains(entry, sentinels.CREDENTIAL)
@@ -700,9 +716,7 @@ local function define_tests()
                 assert(not call_error, tostring(call_error))
                 local reply = principals.reply(raw)
                 assert(reply.ok, tostring(reply.error and reply.error.message))
-                repeat
-                    local hint = assert(bounds.object(assert((told:receive())):payload():data()))
-                until hint.attempt_id == id
+                await_hint(told, id)
                 process.unlisten(told)
                 local attempt = read(id)
                 test.eq(attempt.execution_state, case.state)
@@ -710,6 +724,42 @@ local function define_tests()
                 unrecorded(id)
             end)
         end
+        for _, spawn in ipairs({"none", "intended"}) do
+            test.it("records a fixed reason for a raise in a Docker start that asked: " .. spawn, function()
+                local sweeper = sweeper_hold.hold()
+                local id, runner = claimed()
+                local db = assert(store.open())
+                assert(db:execute("UPDATE bee_attempts SET placement_kind = 'docker', spawn = ? WHERE attempt_id = ?", {spawn, id}))
+                db:release()
+                local ended = raise(runner, sentinels.cause())
+                test.eq(tostring(ended.error), RAISED_ERROR)
+                service.runner_ended(id, runner, ended)
+                local attempt = read(id)
+                -- A container runtime's start fails whether or not a
+                -- container was asked for.
+                test.eq(attempt.execution_state, "start_failed")
+                test.eq(attempt.start_failure, spawn == "none" and RAISED or ENDED_UNSTARTED .. ": " .. FAILED_END)
+                unrecorded(id)
+                sweeper_hold.release(sweeper)
+            end)
+        end
+        test.it("answers a Docker window whose terminal is refused with a fixed reason", function()
+            local sweeper = sweeper_hold.hold()
+            local id = intend(false, {BEE_TEST_FAULT = "terminal_error", BEE_TEST_KIND = "docker"})
+            local db = assert(store.open())
+            assert(db:execute("UPDATE bee_attempts SET placement_kind = 'docker' WHERE attempt_id = ?", {id}))
+            db:release()
+            local client = funcs.new():with_actor(principals.actor(OWNER)):with_scope(security.new_scope({assert(security.policy("bee.tests.placement.native:client_test_policy")), assert(security.policy("bee.harness.security:attempt_run_policy"))}))
+            local raw, call_error = client:call("bee.tests.placement.native:fixture_unsafe_window", {attempt_id = id})
+            assert(not call_error, tostring(call_error))
+            -- The fixture executor cleans up as a host one, which waits for
+            -- an exit this attempt never had.
+            test.eq(assert(bounds.object(raw)).refused, TERMINAL_UNSTARTED .. "; cleanup: cleanup requires runtime completion: runtime exit not observed")
+            test.eq(read(id).start_failure, TERMINAL_UNSTARTED)
+            test.eq(detail(id, "child.refused"), TERMINAL_UNSTARTED)
+            unrecorded(id)
+            sweeper_hold.release(sweeper)
+        end)
         test.it("answers a window whose terminal is refused with a fixed reason", function()
             local sweeper = sweeper_hold.hold()
             local id = intend(false, {BEE_TEST_FAULT = "terminal_error"})

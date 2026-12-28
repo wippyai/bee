@@ -11,6 +11,7 @@ function M.executor(): executors.Executor
     for name, value in pairs(executors) do broken[name] = value end
     broken.prepare = function(_: unknown, spec: {environment: {[string]: string}}, _: unknown, _: boolean)
         local fault = spec.environment.BEE_TEST_FAULT
+        if spec.environment.BEE_TEST_KIND == "docker" then broken.kind = "docker" end
         if fault == "raise" then error(sentinels.cause(), 0) end
         local runtime = {
             release = function() end,

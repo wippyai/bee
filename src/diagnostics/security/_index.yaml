@@ -9,6 +9,18 @@ entries:
     actions: [db.get]
     resources: [bee:diagnostics_db]
     effect: allow
+- name: attach
+  kind: security.policy.expr
+  meta:
+    comment: The boot step that makes the owner-only file of raw failure causes and adds its database to the registry
+  policy:
+    expression: (action == "db.get" && resource == "bee:diagnostics_db") || (action == "fs.get" && resource == "bee:diagnostics_files")
+      || (action == "env.get" && resource == "bee:diagnostics_dir")
+      || (action in ["registry.overlay.get", "registry.overlay.apply"] && resource == "bee.diagnostics:ring")
+      || (action == "registry.overlay.create.db.sql.sqlite" && resource == "bee:diagnostics_db")
+    actions: [db.get, fs.get, env.get, registry.overlay.get, registry.overlay.apply, registry.overlay.create.db.sql.sqlite]
+    resources: '*'
+    effect: allow
 - name: capture
   kind: security.policy.expr
   meta:

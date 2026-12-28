@@ -10,6 +10,22 @@ local transaction = require("transaction")
 local bounds = require("bounds")
 local M = {}
 M.RESOURCE = "bee:diagnostics_db"
+M.FILES = "bee:diagnostics_files"
+local SCHEMA = {
+    [[CREATE TABLE IF NOT EXISTS bee_diagnostics (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        subject_kind TEXT NOT NULL CHECK (subject_kind IN ('attempt', 'service', 'app')),
+        subject_id TEXT NOT NULL,
+        stage TEXT NOT NULL,
+        label TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        recorded_at INTEGER NOT NULL,
+        cause TEXT NOT NULL,
+        truncated INTEGER NOT NULL CHECK (truncated IN (0, 1))
+    )]],
+    "CREATE INDEX IF NOT EXISTS bee_diagnostics_subject ON bee_diagnostics (subject_kind, subject_id, seq)",
+    "CREATE TABLE IF NOT EXISTS bee_diagnostics_seen (id INTEGER PRIMARY KEY CHECK (id = 1), seq INTEGER NOT NULL)",
+}
 M.MAX_ENTRIES = 256
 M.MAX_CAUSE_BYTES = 4096
 M.MAX_LINE_BYTES = 160
@@ -30,6 +46,13 @@ end
 local function open(): (sql.DB?, string?)
     local db, err = sql.get(M.RESOURCE)
     if not db then return nil, "diagnostics database: " .. tostring(err) end
+    for _, statement in ipairs(SCHEMA) do
+        local _, schema_error = db:execute(statement)
+        if schema_error then
+            db:release()
+            return nil, "diagnostics schema: " .. tostring(schema_error)
+        end
+    end
     return db, nil
 end
 

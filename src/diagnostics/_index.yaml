@@ -9,6 +9,20 @@ entries:
     utf8_text: bee.values:text
     transaction: bee.persist:transaction
     bounds: bee.drivers.values:bounds
+- name: attach
+  kind: function.lua
+  meta:
+    type: bootloader
+    order: 6
+    description: Add the store of failure causes where its file can be used
+    requires: [bee:diagnostics_files]
+  source: file://attach.lua
+  method: run
+  modules: [sql, fs, env, registry, logger]
+  imports:
+    store: bee.diagnostics:store
+  security:
+    policies: [bee.diagnostics.security:attach]
 - name: keep
   kind: library.lua
   source: file://keep.lua

@@ -36,7 +36,8 @@ local function keep_failure()
     assert(reply and reply.ok == true, "the cause was not kept")
 end
 
-local function define_tests(fault: boolean)
+-- keeps is false on a node whose diagnostics file cannot be used.
+local function define_tests(fault: boolean, keeps: boolean)
     test.describe("Fresh node boot residency", function()
         test.it("registers the Hive supervisor and serves a display desktop", function()
             if fault then test.eq(attempts(), 1, "the injected boot probe must have failed before display attachment") end
@@ -87,12 +88,14 @@ local function define_tests(fault: boolean)
             end
             assert(process.cancel(pid))
             view:close()
-            if not fault then keep_failure() end
+            if keeps then keep_failure() end
         end)
     end)
 end
 
-local healthy = test.run_cases(function() define_tests(false) end)
-local fault = test.run_cases(function() define_tests(true) end)
+local healthy = test.run_cases(function() define_tests(false, true) end)
+local fault = test.run_cases(function() define_tests(true, false) end)
+local unkept = test.run_cases(function() define_tests(false, false) end)
 return {run = function(options: unknown) return healthy(options) end,
-    run_fault = function(options: unknown) return fault(options) end}
+    run_fault = function(options: unknown) return fault(options) end,
+    run_unkept = function(options: unknown) return unkept(options) end}

@@ -11,6 +11,7 @@ local frame = require("frame")
 local wrap = require("wrap")
 local utf8_text = require("utf8_text")
 local M = {}
+M.UNAVAILABLE = "Diagnostics are unavailable: the node cannot use its failure store"
 type Entry = {kind: string, id: string, label: string, reason: string, cause: string, truncated: boolean, recorded_at: integer}
 -- offset is the first listed entry, scroll the first shown line of the
 -- selected cause.

@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: MIT
--- A Docker gateway listener that does not start refuses the launch with a fixed
--- reason; the supervisor's text is kept for the person.
+-- An unstarted Docker gateway listener refuses the launch with Bee's own
+-- reason, and the supervisor's text is kept for the person.
 local test = require("test")
 local registry = require("registry")
 local security = require("security")

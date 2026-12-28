@@ -129,7 +129,11 @@ local function define_tests()
             test.eq(table.concat(holders, ","), "bee.harness.app:app")
         end)
         test.it("opens the store of raw causes from no other shipped policy", function()
-            test.eq(table.concat(allowing("db.get", "bee:diagnostics_db"), ","), "bee.diagnostics.security:ring")
+            test.eq(table.concat(allowing("db.get", "bee:diagnostics_db"), ","), "bee.diagnostics.security:attach,bee.diagnostics.security:ring")
+            for _, id in ipairs(applications()) do
+                local held, identity = running(id)
+                test.is_false(held:evaluate(identity, "fs.get", "bee:diagnostics_files") == "allow", id .. " opens the folder")
+            end
         end)
     end)
 

@@ -337,7 +337,7 @@ function M.load_failures(state: State)
         local raw, call_error = funcs.call("bee.diagnostics:recent", {seen = true})
         local reply = bounds.object(raw)
         if call_error or not reply or reply.ok ~= true then
-            return {kind = "failures", problem = "The node's failures cannot be read"}
+            return {kind = "failures", problem = failures.UNAVAILABLE}
         end
         local entries: {failures.Entry} = {}
         for _, value in ipairs(bounds.array(reply.entries, 256) or {}) do

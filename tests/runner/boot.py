@@ -81,8 +81,30 @@ def check_future_writer(toolchain, root, workspace, application, environment):
 
 
 
-def run(toolchain, fault):
-    root = ROOT / ("failing-probe" if fault else "healthy")
+def damage(directory, damaged):
+    """Leave the node a diagnostics folder it cannot use."""
+    directory.mkdir()
+    if damaged == "corrupt":
+        (directory / "diagnostics.db").write_bytes(b"not a database" * 512)
+    else:
+        directory.chmod(0o500)
+
+
+def add_unavailable_suite(source):
+    """Load the case that keeps and reads a cause on the booted node."""
+    index = yaml.safe_load((REPO / "tests/lua/diagnostics/_index.yaml").read_text())
+    entries = [entry for entry in index["entries"] if entry["name"] in ("unavailable_test_policy", "unavailable_test")]
+    assert len(entries) == 2
+    diagnostics = source / "diagnostics"
+    diagnostics.mkdir()
+    shutil.copy2(REPO / "tests/lua/diagnostics/unavailable_test.lua", diagnostics)
+    next(entry for entry in entries if entry["name"] == "unavailable_test")["meta"]["type"] = "test"
+    (diagnostics / "_index.yaml").write_text(yaml.safe_dump(
+        {"version": "1.0", "namespace": "bee.tests.diagnostics", "entries": entries}, sort_keys=False))
+
+
+def run(toolchain, fault, damaged=None):
+    root = ROOT / (damaged or ("failing-probe" if fault else "healthy"))
     shutil.rmtree(root, ignore_errors=True)
     application = root / "application"
     shutil.copytree(REPO / "src", application / "src")
@@ -109,6 +131,8 @@ def run(toolchain, fault):
         entry["meta"]["type"] = "test"
         if fault and entry["name"] == "boot_residency_test":
             entry["method"] = "run_fault"
+        if damaged and entry["name"] == "boot_residency_test":
+            entry["method"] = "run_unkept"
     entries.append({"name": "dependency", "kind": "ns.dependency", "component": "bee/bee", "version": "*"})
     (source / "_index.yaml").write_text(yaml.safe_dump(
         {"version": "1.0", "namespace": "bee.tests.node", "entries": entries}, sort_keys=False))
@@ -135,6 +159,8 @@ def run(toolchain, fault):
         if entry["meta"]["type"] == "boot_test":
             entry["meta"]["type"] = "test"
     (gateway_source / "_index.yaml").write_text(yaml.safe_dump(gateway, sort_keys=False))
+    if damaged:
+        add_unavailable_suite(source)
     shutil.copy2(REPO / "tests/wippy.lock", workspace / "wippy.lock")
     (workspace / ".wippy.yaml").write_text(yaml.safe_dump(
         {"version": "1.0",
@@ -156,22 +182,31 @@ def run(toolchain, fault):
     environment = {"HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config"),
                    "XDG_DATA_HOME": str(home / ".local/share"), "XDG_CACHE_HOME": str(home / ".cache"),
                    "TMPDIR": str(temporary), "PATH": "/usr/bin:/bin", "LANG": "C.UTF-8",
-                   "BEE_DB": str(root / "bee.db"), "BEE_DIAGNOSTICS_DB": str(root / "diagnostics.db"), "BEE_ENV": str(root / "bee.env"),
+                   "BEE_DB": str(root / "bee.db"), "BEE_DIAGNOSTICS_DIR": str(root / "diagnostics"), "BEE_ENV": str(root / "bee.env"),
                    "WIPPY_CACHE_DIR": str(REPO / ".wippy/cache/boot"), "GOMAXPROCS": "2", "GOMEMLIMIT": "1GiB"}
+    if damaged:
+        damage(root / "diagnostics", damaged)
+    suites = ["bee.tests.node:boot_residency_test"] + (
+        ["bee.tests.diagnostics:unavailable_test"] if damaged
+        else ["bee.tests.node:idle_services_test", "bee.tests.gateway:effects_scope_test"])
     result = subprocess.run([str(toolchain), "-c", "test", "--host", "bee:terminal",
                              "--set", "security.strict_mode=true",
                              "-o", "bee:terminal:hide_logs=false",
                              "-o", "bee:gateway_listener:addr=127.0.0.1:0",
-                             "bee.tests.node:boot_residency_test", "bee.tests.node:idle_services_test",
-                             "bee.tests.gateway:effects_scope_test"],
+                             *suites],
                             cwd=workspace, env=environment, capture_output=True, text=True, timeout=60)
     log = result.stdout + result.stderr
     (root / "output.log").write_text(log)
     if fault and not result.returncode:
         assert log.count("Demand backlog probe failed") >= 2, "probe failures were not reported"
         assert "bee.gateway.service:external_service" in log and "injected Gateway boot backlog failure" in log
+    if damaged == "read-only":
+        (root / "diagnostics").chmod(0o700)
     if result.returncode:
         print(result.stdout + result.stderr)
+    elif damaged:
+        assert "answers keeping and reading with the storage problem" in log, log
+        print("PASS: a node with a " + damaged + " diagnostics file boots and answers the storage problem")
     else:
         print("PASS: " + ("failing probe retries without restarting Hive or losing its display" if fault else "fresh strict boot retains resident names, serves a display desktop and dispatches Gateway effects"))
         if not fault:
@@ -182,7 +217,8 @@ def run(toolchain, fault):
 
 def main():
     toolchain = Path(sys.argv[1]).resolve()
-    return max(run(toolchain, False), run(toolchain, True))
+    return max(run(toolchain, False), run(toolchain, True),
+               run(toolchain, False, "corrupt"), run(toolchain, False, "read-only"))
 
 
 if __name__ == "__main__":

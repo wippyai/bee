@@ -124,6 +124,13 @@ local function define_tests()
             test.contains(text, "service bee.test:relay")
             test.contains(text, "causetext")
         end)
+        test.it("says diagnostics are unavailable when the store cannot be used", function()
+            local panel = failures.new()
+            failures.loaded(panel, {}, failures.UNAVAILABLE)
+            local text = drawn({own = true, failures = panel})
+            test.contains(text, "Diagnostics are unavailable")
+            test.is_nil((text:find("Nothing has failed", 1, true)))
+        end)
         test.it("strips control sequences and scrolls a long cause", function()
             local lines: {string} = {"start \27]52;c;injected\7 \27[2J end \194\155 done"}
             for index = 1, 60 do lines[#lines + 1] = "line " .. tostring(index) end

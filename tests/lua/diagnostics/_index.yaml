@@ -81,9 +81,10 @@ entries:
     suite: bee
   source: file://ring_test.lua
   method: run
-  modules: [sql, funcs, security]
+  modules: [sql, fs, funcs, security]
   security:
     policies:
+    - bee.tests.diagnostics:ring_files_policy
     - bee.tests.diagnostics:person_policy
     - bee.diagnostics.security:capture
     - bee.tests.diagnostics:ring_test_policy
@@ -195,3 +196,35 @@ entries:
     test: wippy.test:test
     bounds: bee.drivers.values:bounds
     application: bee.node:application
+- name: unavailable_test_policy
+  kind: security.policy
+  meta:
+    type: test_support
+    comment: A boot suite that calls the record and read functions as their holders do
+  policy:
+    actions: [funcs.call, bee.diagnostics.record, bee.diagnostics.read]
+    resources: '*'
+    effect: allow
+- name: unavailable_test
+  kind: function.lua
+  meta:
+    type: boot_test
+    suite: bee
+  source: file://unavailable_test.lua
+  method: run
+  modules: [funcs]
+  security:
+    policies:
+    - bee.tests.diagnostics:unavailable_test_policy
+  imports:
+    test: wippy.test:test
+    bounds: bee.drivers.values:bounds
+- name: ring_files_policy
+  kind: security.policy
+  meta:
+    type: test_support
+    comment: A suite that reads the mode of the ring's file
+  policy:
+    actions: [fs.get]
+    resources: [bee:diagnostics_files]
+    effect: allow

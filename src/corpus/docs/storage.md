@@ -9,9 +9,13 @@ path. Registry history is kept apart by the runtime.
 
 The raw text of an unexpected failure can quote a credential, an environment
 value, a command argument or a path. Records carry a fixed reason, and the text
-goes to `bee:diagnostics_db`, its own file: `diagnostics.db` in the state
-directory of the built binary, `.wippy/diagnostics.db` or the path
-`BEE_DIAGNOSTICS_DB` names otherwise. It holds the newest 256 causes, each cut
+goes to `bee:diagnostics_db`, its own file: `diagnostics/diagnostics.db` in the
+state directory of the built binary, `.wippy/diagnostics/diagnostics.db` or the
+file in the folder `BEE_DIAGNOSTICS_DIR` names otherwise, readable by its owner
+alone. The `bee.diagnostics:attach` bootloader adds the database to the registry,
+so a missing, corrupt or unwritable file never stops the node: keeping and reading then answer a storage
+problem and Recent failures says diagnostics are unavailable. The file holds the
+newest 256 causes, each cut
 at 4 KiB on a character boundary, keyed by the attempt or service that failed.
 It has no change capture, sync export or workspace mount.
 

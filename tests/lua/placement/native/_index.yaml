@@ -506,6 +506,7 @@ entries:
     policies:
     - bee.tests.diagnostics:person_policy
     - bee.tests.diagnostics:ring_db_policy
+    - bee.diagnostics.security:capture
     - bee.tests.placement.native:apply_test_policy
     - bee.tests.placement.native:log_watch_policy
     - bee.placement.native.security:placement_store_policy

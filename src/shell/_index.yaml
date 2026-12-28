@@ -168,8 +168,8 @@ entries:
     comment: The shell of the node's own terminal hears services fail and reads the raw causes; no other command, app
       or display does
   policy:
-    expression: (action == "funcs.call" && resource == "bee.diagnostics:recent") || action == "bee.diagnostics.read"
-      || (action == "events.subscribe" && resource == "bee.attention")
+    expression: (action == "funcs.call" && resource == "bee.diagnostics:recent") || (action == "bee.diagnostics.read" && resource
+      == "bee:diagnostics_db") || (action == "events.subscribe" && resource == "bee.attention")
     actions: [funcs.call, bee.diagnostics.read, events.subscribe]
     resources: '*'
     effect: allow

@@ -125,7 +125,7 @@ function M.draw(scene: model.Scene, order: {string}, contents: {[string]: Conten
         cursor.visible = false
     end
     local panel = overlays.failures
-    if panel then
+    if panel and overlays.own then
         failures.draw(painter, width, height, panel)
         cursor.visible = false
     end

@@ -37,6 +37,8 @@ local function main()
     local lifecycle = assert(process.events())
     local subscription = assert(events.subscribe("supervisor", "service.update"))
     local updates = subscription:channel()
+    local removal = assert(events.subscribe("supervisor", "service.remove"))
+    local removals = removal:channel()
     local seen: transitions.Seen = {}
     local function observe(state: transitions.State)
         local verdict = transitions.observe(seen, state)
@@ -51,9 +53,12 @@ local function main()
         observe(reported(state.id, held, started and started // 1000000000))
     end
     while true do
-        local selected = channel.select({updates:case_receive(), lifecycle:case_receive()})
+        local selected = channel.select({updates:case_receive(), removals:case_receive(), lifecycle:case_receive()})
         if selected.channel == lifecycle then
             if selected.value.kind == process.event.CANCEL then break end
+        elseif selected.channel == removals then
+            if not selected.ok then error("supervisor removals ended") end
+            transitions.forget(seen, tostring(selected.value.path))
         else
             if not selected.ok then error("supervisor updates ended") end
             -- The update carries the state it announces; the service may have
@@ -63,6 +68,7 @@ local function main()
         end
     end
     subscription:close()
+    removal:close()
 end
 
 return {main = main}

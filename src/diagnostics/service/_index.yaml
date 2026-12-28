@@ -4,6 +4,7 @@ entries:
 - name: transitions
   kind: library.lua
   source: file://transitions.lua
+  modules: [hash]
 - name: listener
   kind: process.lua
   source: file://listener.lua

@@ -7,6 +7,10 @@ local bounds = require("bounds")
 local application = require("application")
 local capabilities = require("capabilities")
 
+-- The one shipped rule over every action on every resource, which the
+-- wippy/security package declares in its group wippy.security:process.
+local EVERYTHING = "wippy.security:general"
+
 -- declared is the policy list a shell command runs under.
 local function declared(command: string): {string}
     local entry = assert(registry.get(command))
@@ -36,13 +40,17 @@ local function read_by(command: string, id: string): (string?, string?)
     return nil, tostring(answered.code)
 end
 
--- allowing lists the shipped policies that allow action on resource.
+-- allowing lists the policies outside test support that allow action on resource.
 local function allowing(action: string, resource: string): {string}
     local found: {string} = {}
-    local actor = security.new_actor("bee.test.scan", {})
+    -- An actor with what the shipped expressions read of one.
+    local actor = security.new_actor("bee.application:" .. string.rep("a", 32) .. ":scan",
+        {workspace_id = string.rep("a", 32), definition_id = "bee.harness.app:app"})
     for _, kind in ipairs({"security.policy", "security.policy.expr"}) do
         for _, entry in ipairs(assert(registry.find({[".kind"] = kind}))) do
-            if entry.id:sub(1, 4) == "bee." and entry.id:sub(1, 10) ~= "bee.tests." then
+            local test_support = entry.id:sub(1, 10) == "bee.tests." or (entry.meta and entry.meta.type == "test_support")
+                or entry.id:sub(1, 10) == "wippy.test"
+            if not test_support then
                 local policy = assert(security.policy(entry.id))
                 if security.new_scope({policy}):evaluate(actor, action, resource) == "allow" then found[#found + 1] = entry.id end
             end
@@ -88,8 +96,41 @@ local function define_tests()
             test.is_nil(held)
             test.not_nil(problem)
         end)
+        test.it("is granted by no rule over everything that an entry of Bee selects", function()
+            local selecting: {string} = {}
+            for _, kind in ipairs({"process.lua", "function.lua", "process.service"}) do
+                for _, entry in ipairs(assert(registry.find({[".kind"] = kind}))) do
+                    if entry.id:sub(1, 3) == "bee" and entry.id:sub(1, 10) ~= "bee.tests." then
+                        local data = assert(bounds.object(entry.data))
+                        local lifecycle = bounds.object(data.lifecycle)
+                        for _, held in ipairs({bounds.object(data.security) or false, lifecycle and bounds.object(lifecycle.security) or false}) do
+                            local groups = held and bounds.array(held.groups, 32) or {}
+                            for _, group in ipairs(groups) do
+                                if group == "wippy.security:process" then selecting[#selecting + 1] = entry.id end
+                            end
+                        end
+                    end
+                end
+            end
+            test.eq(table.concat(selecting, ","), "")
+        end)
+        test.it("is granted for the diagnostics resource and no other", function()
+            test.eq(table.concat(allowing("bee.diagnostics.read", "bee:db"), ","), EVERYTHING)
+            test.eq(table.concat(allowing("bee.diagnostics.record", "bee:db"), ","), EVERYTHING)
+        end)
+        test.it("is a call of the read function from no application's scope, and of the record function from Agents' alone", function()
+            local writers: {string} = {}
+            for _, id in ipairs(applications()) do
+                local held, identity = running(id)
+                test.is_false(held:evaluate(identity, "funcs.call", "bee.diagnostics:recent") == "allow"
+                    and held:evaluate(identity, "bee.diagnostics.read", "bee:diagnostics_db") == "allow", id .. " reads causes")
+                if held:evaluate(identity, "funcs.call", "bee.diagnostics:record") == "allow"
+                    and held:evaluate(identity, "bee.diagnostics.record", "bee:diagnostics_db") == "allow" then writers[#writers + 1] = id end
+            end
+            test.eq(table.concat(writers, ","), "bee.harness.app:app")
+        end)
         test.it("is granted by one policy, held by bee.shell:main alone", function()
-            test.eq(table.concat(allowing("bee.diagnostics.read", "bee:diagnostics_db"), ","), "bee.shell:diagnostics")
+            test.eq(table.concat(allowing("bee.diagnostics.read", "bee:diagnostics_db"), ","), "bee.shell:diagnostics," .. EVERYTHING)
             local holders: {string} = {}
             for _, entry in ipairs(assert(registry.find({[".kind"] = "process.lua"}))) do
                 local command = bounds.object(entry.meta.command)
@@ -121,7 +162,7 @@ local function define_tests()
             test.eq(record_as(held, "forged-app").code, "DENIED")
         end)
         test.it("is granted by one policy, which among applications only Agents holds for its windows", function()
-            test.eq(table.concat(allowing("bee.diagnostics.record", "bee:diagnostics_db"), ","), "bee.diagnostics.security:capture")
+            test.eq(table.concat(allowing("bee.diagnostics.record", "bee:diagnostics_db"), ","), "bee.diagnostics.security:capture," .. EVERYTHING)
             local holders: {string} = {}
             for _, id in ipairs(applications()) do
                 local held, identity = running(id)
@@ -130,7 +171,7 @@ local function define_tests()
             test.eq(table.concat(holders, ","), "bee.harness.app:app")
         end)
         test.it("opens the store of raw causes from no other shipped policy", function()
-            test.eq(table.concat(allowing("db.get", "bee:diagnostics_db"), ","), "bee.diagnostics.security:attach,bee.diagnostics.security:ring")
+            test.eq(table.concat(allowing("db.get", "bee:diagnostics_db"), ","), "bee.diagnostics.security:attach,bee.diagnostics.security:ring," .. EVERYTHING)
             for _, id in ipairs(applications()) do
                 local held, identity = running(id)
                 test.is_false(held:evaluate(identity, "fs.get", "bee:diagnostics_files") == "allow", id .. " opens the folder")
@@ -160,6 +201,7 @@ local function define_tests()
                 "bee.hive.security:demand",
                 "bee.hub.security:lifecycle_policy",
                 "bee.placement.docker.security:environment_listener_policy",
+                EVERYTHING,
             }, ","))
         end)
         test.it("gives no application, nor the grant to stop applications, the supervisor's service errors", function()

@@ -92,6 +92,37 @@ local function define_tests()
             local held = assert(person.entry("service", id), "the failure that passed is not kept")
             test.contains(held.cause, SENTINEL)
         end)
+        test.it("holds no error text of a service, and forgets a removed one", function()
+            local seen: transitions.Seen = {}
+            transitions.observe(seen, {id = "test:held", status = "failed", details = string.rep(SENTINEL, 1000), run = "1:0"})
+            local observed = assert(seen["test:held"])
+            for _, field in pairs(observed) do
+                test.is_true(#tostring(field) <= 64)
+                test.is_nil((tostring(field):find(SENTINEL, 1, true)))
+            end
+
+            local subscription = assert(events.subscribe("bee.attention", "service.failed"))
+            local attention = subscription:channel()
+            local id = "test:removed-and-installed-again"
+            local function fails()
+                assert(events.send("supervisor", "service.update", id, {id = id, status = "failed", details = SENTINEL,
+                    started_at = 1, retry_count = 0}))
+            end
+            local function announced()
+                local heard = ""
+                while heard ~= id do
+                    local event, open = attention:receive()
+                    assert(open, "attention events ended")
+                    heard = tostring(assert(bounds.object(event.data)).service)
+                end
+            end
+            fails()
+            announced()
+            assert(events.send("supervisor", "service.remove", id))
+            fails()
+            announced()
+            subscription:close()
+        end)
         test.it("keeps a failed service's text for the person, announces it and leaves a finished one be", function()
             local subscription = assert(events.subscribe("bee.attention", "service.failed"))
             local attention = subscription:channel()

@@ -301,7 +301,7 @@ function M.on_input(state: State, event: tty.TTYEvent): boolean
         return false
     end
     local panel = state.failures
-    if panel then
+    if panel and display_state.shows_failures(state) then
         if failures.respond(panel, state.width, state.height, event) then state.failures = nil end
         return false
     end

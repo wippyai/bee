@@ -125,7 +125,7 @@ entries:
       short: Open the shell of this folder's node, or with an app command name (bee claude) that app full-pane
       security:
         actor: {id: bee.shell}
-        policies: [bee.hive.security:caller, bee.hive.security:messaging, bee.shell:display, bee.shell:hive, bee.node.security:display_operations]
+        policies: [bee.hive.security:caller, bee.hive.security:messaging, bee.shell:display, bee.shell:hive, bee.node.security:display_operations, bee.shell:diagnostics]
 - name: client
   kind: process.lua
   source: file://shell.lua
@@ -153,6 +153,15 @@ entries:
       security:
         actor: {id: bee.shell}
         policies: [bee.hive.security:caller, bee.hive.security:messaging, bee.shell:display, bee.shell:hive, bee.node.security:display_operations]
+- name: diagnostics
+  kind: security.policy.expr
+  meta:
+    comment: The shell of the node's own terminal reads the raw cause of a failure; no other command, app or display does
+  policy:
+    expression: (action == "funcs.call" && resource == "bee.diagnostics:read") || action == "bee.diagnostics.read"
+    actions: [funcs.call, bee.diagnostics.read]
+    resources: '*'
+    effect: allow
 - name: display
   kind: security.policy
   meta:

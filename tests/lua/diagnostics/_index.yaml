@@ -134,3 +134,28 @@ entries:
     bounds: bee.drivers.values:bounds
     person: bee.tests.diagnostics:person
     transitions: bee.diagnostics.service:transitions
+- name: authority_test_policy
+  kind: security.policy.expr
+  meta:
+    type: test_support
+  policy:
+    expression: (action == "funcs.call" && resource in ["bee.diagnostics:record", "bee.diagnostics:read"]) || (action == "funcs.security"
+      && resource == "security") || action in ["registry.get", "registry.find", "security.policy.get", "security.actor.create",
+      "security.scope.create"]
+    actions: [funcs.call, funcs.security, registry.get, registry.find, security.policy.get, security.actor.create, security.scope.create]
+    resources: '*'
+    effect: allow
+- name: authority_test
+  kind: function.lua
+  meta:
+    type: test
+    suite: bee
+  source: file://authority_test.lua
+  method: run
+  modules: [funcs, registry, security]
+  security:
+    policies:
+    - bee.tests.diagnostics:authority_test_policy
+  imports:
+    test: wippy.test:test
+    bounds: bee.drivers.values:bounds

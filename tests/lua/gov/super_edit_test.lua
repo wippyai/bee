@@ -186,6 +186,15 @@ local function define_tests()
             test.eq(changed.workspace_applications, true)
         end)
 
+        test.it("refuses a super-edit profile that would let edited code read raw failure causes", function()
+            local decoded, problem = super_edit.decode_profiles({profiles = {{workspace_id = WORKSPACE, source_node = "node-local",
+                source_workspace = "vendor.alpha", component = "vendor.alpha", overlay_owner = "bee.super_edit:probe",
+                approval_policy = "super-edit-person", expires_at = "2030-01-01T00:00:00.000Z",
+                allow = {auto_start = false, grants = {"bee.diagnostics.read"}}}}})
+            test.is_nil(decoded)
+            test.eq(problem, "a super-edit activation profile may not grant bee.diagnostics.read")
+        end)
+
         test.it("grants a listed namespace together with its child namespaces", function()
             local changed, err = super_edit.enable({profiles = {}}, WORKSPACE, "node-local", {"vendor.alpha"},
                 "2030-01-01T00:00:00.000Z", KERNEL, nil, {"vendor", "vendor.alpha", "vendor.alpha.panel", "vendor.alpha.panel.parts"})

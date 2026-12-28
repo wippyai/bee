@@ -23,7 +23,7 @@ local MAX_PROFILES = 64
 local MAX_DURATION_SECONDS = 86400
 local ALLOWED_KINDS = {"library.lua", "process.lua", "ns.requirement"}
 local APPROVAL_POLICY = "super-edit-person"
-local FORBIDDEN_GRANT_PREFIXES = {"security", "funcs.security", "process.security", "registry.apply", "registry.overlay.apply"}
+local FORBIDDEN_GRANT_PREFIXES = {"security", "funcs.security", "process.security", "registry.apply", "registry.overlay.apply", "bee.diagnostics"}
 
 type Object = {[string]: unknown}
 

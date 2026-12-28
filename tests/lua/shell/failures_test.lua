@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: MIT
 -- Recent failures: the panel of the node's own shell shows what failed, the
--- fixed reason and the raw cause; a client display offers neither the menu
--- entry nor the notice, and no frame of it carries the cause.
+-- recorded reason and the raw cause. The menu entry, the notice and the cause stay
+-- with that shell; a client display shows none of them.
 local test = require("test")
 local process = require("process")
 local channel = require("channel")

@@ -25,6 +25,7 @@ local seam = require("seam")
 local part_catalog = require("part_catalog")
 local part_handover = require("part_handover")
 local node_state = require("node_state")
+local private_check = require("private_check")
 local apps = require("apps")
 local desktops = require("desktops")
 local attention_events = require("attention_events")
@@ -56,6 +57,10 @@ local function main(saved: unknown)
         end
     end
     local folder = assert(system.process.cwd())
+    -- A node that cannot locate its private folders, or runs inside one, does
+    -- not start.
+    local private = private_check.inside(folder)
+    if private then error("start node in " .. folder .. ": " .. private) end
     local home, home_error = workspaces.follow(folder)
     if not home then error("register folder workspace: " .. tostring(home_error)) end
     local home_id = home.id

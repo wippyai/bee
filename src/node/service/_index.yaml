@@ -27,6 +27,7 @@ entries:
     desktops: bee.node.service.owner:desktops
     attention_events: bee.node.service.owner:attention
     seam: bee.process:seam
+    private_check: bee.node:private_check
 - name: owner_service
   meta:
     title: "Node \xB7 owner"
@@ -48,6 +49,7 @@ entries:
       - bee.node.security:owner_host
       - bee.node.security:owner_names
       - bee.node.security:owner_system
+      - bee.node.security:private_state_ask
       - bee.node.security:owner_machine
       - bee.node.security:owner_registry
       - bee.node.security:owner_attention

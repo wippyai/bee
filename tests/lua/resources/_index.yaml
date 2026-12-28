@@ -10,12 +10,12 @@ entries:
 - name: project_fixture
   kind: fs.directory
   meta: {type: test_support}
-  directory: .wippy/resources-project
+  directory: fixture-folders/resources-project
   auto_init: true
 - name: shared_fixture
   kind: fs.directory
   meta: {type: test_support}
-  directory: .wippy/resources-shared
+  directory: fixture-folders/resources-shared
   auto_init: true
 - name: unrelated_secret_storage
   kind: env.storage.memory
@@ -48,9 +48,9 @@ entries:
   source: file://folders_test.lua
   method: run
   meta: {type: test, suite: bee, timeout: "60s"}
-  modules: [registry, uuid, funcs, security]
+  modules: [registry, uuid, funcs, security, env]
   security:
-    policies: [bee.tests.resources:apply_test_policy, bee.node.security:folder_read_policy, bee.placement.native.security:placement_store_policy]
+    policies: [bee.tests.resources:apply_test_policy, bee.node.security:private_state_ask, bee.node.security:folder_read_policy, bee.placement.native.security:placement_store_policy]
   imports:
     bounds: bee.drivers.values:bounds
     folders: bee.node:folders
@@ -61,6 +61,8 @@ entries:
   source: file://support.lua
   method: associate
   meta: {type: test_support}
+  security:
+    policies: [bee.node.security:private_state_ask]
   modules: &support_modules []
   imports: &support_imports
     bounds: bee.drivers.values:bounds

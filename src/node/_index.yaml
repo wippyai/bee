@@ -21,6 +21,7 @@ entries:
   modules: [registry, env, system, sql]
   imports:
     bounds: bee.drivers.values:bounds
+    private_check: bee.node:private_check
 - name: path_executor
   kind: exec.native
   meta:

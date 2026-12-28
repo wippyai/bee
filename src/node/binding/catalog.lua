@@ -7,6 +7,7 @@ local bounds = require("bounds")
 local registry = require("registry")
 local fs = require("fs")
 local workspaces = require("workspaces")
+local private_check = require("private_check")
 
 type Object = {[string]: unknown}
 type Fault = {code: string, message: string}
@@ -166,9 +167,30 @@ local function list_roots(): Object
     return M.succeed({roots = listed})
 end
 
+-- offered keeps the first names, in order, that are no private folder of Bee's.
+local function offered(directory: string, names: {string}, wanted: integer): ({string}?, string?)
+    local found: {string} = {}
+    local at = 1
+    while at <= #names and #found < wanted do
+        local batch: {string} = {}
+        local paths: {string} = {}
+        for index = at, math.min(at + M.MAX_PAGE - 1, #names) do
+            batch[#batch + 1] = names[index]
+            paths[#paths + 1] = directory .. "/" .. names[index]
+        end
+        local answers, err = private_check.answers(paths, "inside")
+        if not answers then return nil, err end
+        for index, name in ipairs(batch) do
+            if answers[index].allowed and #found < wanted then found[#found + 1] = name end
+        end
+        at = at + #batch
+    end
+    return found, nil
+end
+
 -- One page of the folders inside a folder of an admitted root, in name order,
--- each with the workspace that holds it. Hidden folders (a leading ".") are
--- left out.
+-- each with the workspace that holds it. Hidden folders (a leading ".") and
+-- Bee's private folders are left out.
 local function folders(request: Folders): Object
     local roots, roots_error = admitted()
     if not roots then return M.fail("UNAVAILABLE", roots_error or "node roots are unavailable") end
@@ -178,19 +200,19 @@ local function folders(request: Folders): Object
     if not volume then return M.fail("UNAVAILABLE", "root " .. request.root_ref .. " is unavailable: " .. tostring(volume_error)) end
     local directory = request.path == "" and "." or request.path
     if not volume:isdir(directory) then return M.fail("NOT_FOUND", "folder " .. directory .. " does not exist") end
-    local fetch = request.limit + 1
-    local names: {string} = {}
+    local held_at = request.path == "" and root.directory or root.directory:gsub("/$", "") .. "/" .. request.path
+    local private = private_check.inside(held_at)
+    if private then return M.fail("FORBIDDEN", private) end
+    local all: {string} = {}
     for entry in volume:readdir(directory) do
         local name = tostring(entry.name)
         if entry.type == "directory" and name:sub(1, 1) ~= "." and (not request.after or name > request.after) then
-            local position = #names + 1
-            while position > 1 and names[position - 1] > name do position = position - 1 end
-            if position <= fetch then
-                table.insert(names, position, name)
-                if #names > fetch then table.remove(names) end
-            end
+            all[#all + 1] = name
         end
     end
+    table.sort(all)
+    local names, names_error = offered(held_at, all, request.limit + 1)
+    if not names then return M.fail("UNAVAILABLE", names_error or "private state check failed") end
     local next_after: string? = nil
     if #names > request.limit then
         table.remove(names)

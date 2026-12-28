@@ -70,6 +70,7 @@ entries:
     - bee.harness.launch:folder_consent_policy
     - bee.placement.native.security:placement_store_policy
     - bee.placement.native.security:placement_exec_policy
+    - bee.node.security:private_state_ask
 - name: admit
   kind: function.lua
   source: file://admit_method.lua

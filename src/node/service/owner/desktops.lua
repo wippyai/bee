@@ -9,6 +9,7 @@ local protocol = require("protocol")
 local confirmation = require("confirmation")
 local seam = require("seam")
 local node_state = require("node_state")
+local private_check = require("private_check")
 local apps = require("apps")
 local M = {}
 type State = node_state.State
@@ -106,6 +107,8 @@ function M.add_workspace(state: State, path: unknown, label: unknown): protocol.
     if type(path) ~= "string" or not workspaces.absolute(path) then return protocol.fail("a workspace needs an absolute path") end
     local name: string? = nil
     if type(label) == "string" and label ~= "" then name = label end
+    local private = private_check.inside(workspaces.normalize(path))
+    if private then return protocol.fail(private) end
     local workspace, err = workspaces.ensure(path, name)
     if not workspace then return protocol.fail(err or "workspace not added") end
     node_state.announce_workspaces(state)

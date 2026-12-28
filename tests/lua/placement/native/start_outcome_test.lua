@@ -43,7 +43,7 @@ local RAISED_ERROR = "it raised an unexpected error"
 local UNKEPT_LOG = "Unexpected error text was not kept"
 local CRASH = "fixture executor crashed while it prepared"
 local counter = 0
-local function intend(gateway: boolean?, environment: {[string]: string}?): string
+local function intend(gateway: boolean?, environment: {[string]: string}?, title: string?): string
     counter = counter + 1
     local id = "outcome-" .. tostring(time.now():unix_nano()) .. "-" .. tostring(counter)
     local launch = spec_fixture.spec({idempotency_key = id, owner_id = OWNER, owner_incarnation = 1,
@@ -54,6 +54,7 @@ local function intend(gateway: boolean?, environment: {[string]: string}?): stri
         resources = {{name = "project", root_ref = "bee.placement.native.env:root", subpath = "", access = "write", purpose = "project"}},
         environment = {}, required_cleanup = "direct_process", required_exit_observation = "eof_gated"})
     launch.delivery = {arguments = {}, files = {}}
+    launch.title = title or launch.title
     for name, value in pairs(environment or {}) do launch.environment[name] = value end
     if gateway then launch.gateway = {endpoint = "127.0.0.1:1", tools = {"thread_read"}, destination = "BEE_MCP_TOKEN", hooks = {}} end
     assert(not launch_environment.record_folders(launch))
@@ -103,8 +104,8 @@ local function await_hint(told, id: string)
     error("unreachable")
 end
 -- claimed starts an unadopted runner and waits until it holds its attempt.
-local function claimed(gateway: boolean?, environment: {[string]: string}?): (string, string)
-    local id = intend(gateway, environment)
+local function claimed(gateway: boolean?, environment: {[string]: string}?, title: string?): (string, string)
+    local id = intend(gateway, environment, title)
     local ready = assert(process.listen("bee.test.outcome.claimed", {message = true}))
     local runner = tostring(assert(process.spawn_monitored("bee.tests.placement.native:claimed_runner", "bee:workers", id, process.pid())))
     assert((ready:receive()))
@@ -679,6 +680,14 @@ local function define_tests()
             test.contains(held.cause, sentinels.CREDENTIAL)
             test.eq(quoted, 0)
             test.eq(failed_once(id), RAISED)
+        end)
+        test.it("keeps a session role's title without invisible formatting characters", function()
+            local sweeper = sweeper_hold.hold()
+            local id, runner = claimed(false, nil, "Reviewer\226\128\174 \226\129\166of\226\129\167 \226\129\168the\226\129\169 node")
+            raise(runner, sentinels.cause())
+            local held = assert(person.entry("attempt", id), "the raised text is not kept")
+            test.eq(held.label, "Fixture · Reviewer of the node")
+            sweeper_hold.release(sweeper)
         end)
         test.it("ends a raising runner with the recorded reason and keeps its text once", function()
             local logs = assert(events.subscribe("logs", "logs.entry"))

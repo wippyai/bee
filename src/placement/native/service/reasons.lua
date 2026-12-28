@@ -30,7 +30,7 @@ local function label(attempt_id: string): string
         local spec = row and store.spec(row) or nil
         if spec then named = titles.join({spec.driver_title, spec.title}) end
     end
-    if named == "" then named = "Agent attempt " .. attempt_id end
+    if named == "" then named = "Agent attempt" end
     return named
 end
 -- recorded answers the text to record. cause is the error, or for process_end

@@ -108,6 +108,22 @@ local function define_tests()
             test.contains(drawn({own = true, failures = panel}), "second cause")
             test.is_true(failures.respond(panel, 100, 30, {type = "key", key_type = "esc", action = "press"}))
         end)
+        test.it("shows each entry's identity beside its title, without invisible formatting characters", function()
+            local hidden = "\226\128\174\226\129\166\226\129\167\226\129\168\226\129\169"
+            local first, second = entry("Relay" .. hidden, "cause" .. hidden .. "text"), entry("Codex", "other")
+            first.id, first.kind, first.reason = "bee.test:relay", "service", "it" .. hidden .. " failed"
+            second.id = "attempt:0123456789abcdef"
+            local panel = failures.new()
+            failures.loaded(panel, {first, second}, nil)
+            local text = drawn({own = true, failures = panel})
+            for _, mark in ipairs({"\226\128\174", "\226\129\166", "\226\129\167", "\226\129\168", "\226\129\169"}) do
+                test.is_nil((text:find(mark, 1, true)))
+            end
+            test.contains(text, "bee.test:relay  Relay · it failed")
+            test.contains(text, "attempt:0123456789abcdef  Codex · it raised an unexpected error")
+            test.contains(text, "service bee.test:relay")
+            test.contains(text, "causetext")
+        end)
         test.it("strips control sequences and scrolls a long cause", function()
             local lines: {string} = {"start \27]52;c;injected\7 \27[2J end \194\155 done"}
             for index = 1, 60 do lines[#lines + 1] = "line " .. tostring(index) end

@@ -126,6 +126,19 @@ entries:
       max_attempts: 2
       initial_delay: 10ms
       max_delay: 20ms
+- name: titled_failing
+  kind: process.service
+  meta:
+    type: test_support
+    title: "Relay\u202E \u2066of\u2067 \u2068the\u2069 hive"
+  process: bee.tests.diagnostics:failing_process
+  host: bee:workers
+  lifecycle:
+    auto_start: false
+    restart:
+      max_attempts: 2
+      initial_delay: 10ms
+      max_delay: 20ms
 - name: finishing
   kind: process.service
   meta:

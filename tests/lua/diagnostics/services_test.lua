@@ -10,6 +10,7 @@ local node_scan = require("node_scan")
 local SENTINEL = "sk-bee-sentinel-service-9d2e"
 local FAILING = "bee.tests.diagnostics:failing"
 local FINISHING = "bee.tests.diagnostics:finishing"
+local TITLED = "bee.tests.diagnostics:titled_failing"
 
 local function state(status: string, details: string?): transitions.State
     return {id = "test:service", status = status, details = details}
@@ -85,6 +86,20 @@ local function define_tests()
             test.is_nil((held.label:find(SENTINEL, 1, true)))
             test.eq(person.entry("service", FINISHING), nil)
             test.eq(node_scan.holding(SENTINEL), nil)
+        end)
+        test.it("names a failed service by its title without invisible formatting characters", function()
+            local subscription = assert(events.subscribe("bee.attention", "service.failed"))
+            local attention = subscription:channel()
+            start(TITLED)
+            local announced = ""
+            while announced ~= TITLED do
+                local event, open = attention:receive()
+                assert(open, "attention events ended")
+                announced = tostring(assert(bounds.object(event.data)).service)
+            end
+            subscription:close()
+            local held = assert(person.entry("service", TITLED), "the service's error is not kept")
+            test.eq(held.label, "Relay of the hive")
         end)
     end)
 end

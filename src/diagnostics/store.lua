@@ -41,7 +41,7 @@ function M.record(subject: Subject, failure: Failure): (boolean, string?)
     local kept = utf8_text.cut(failure.cause, M.MAX_CAUSE_BYTES)
     local written = transaction.write(db, "diagnostics", function(tx: sql.Transaction): transaction.Result
         local _, insert_error = tx:execute("INSERT INTO bee_diagnostics (subject_kind, subject_id, stage, label, reason, recorded_at, cause, truncated) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            {subject.kind, subject.id, failure.stage, failure.label, failure.reason,
+            {subject.kind, subject.id, failure.stage, utf8_text.visible(failure.label), utf8_text.visible(failure.reason),
                 math.floor(time.now():unix_nano() / 1000000), kept, #kept < #failure.cause and 1 or 0})
         if insert_error then return transaction.failure("INTERNAL", "the cause was not inserted") end
         local _, evict_error = tx:execute("DELETE FROM bee_diagnostics WHERE seq NOT IN (SELECT seq FROM bee_diagnostics ORDER BY seq DESC LIMIT ?)", {M.MAX_ENTRIES})

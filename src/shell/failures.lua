@@ -2,11 +2,14 @@
 -- Recent failures: the panel the node's own shell draws over its desktop to
 -- show the person the causes the node kept, newest first, with the raw cause
 -- of the selected one. It is part of the shell's screen, never an app's
--- viewport. Every text it shows is stripped of control sequences.
+-- viewport. Every text it shows is stripped of control sequences and invisible
+-- formatting characters, and every entry is named by its subject's identity
+-- beside its title.
 local tty = require("tty")
 local time = require("time")
 local frame = require("frame")
 local wrap = require("wrap")
+local utf8_text = require("utf8_text")
 local M = {}
 type Entry = {kind: string, id: string, label: string, reason: string, cause: string, truncated: boolean, recorded_at: integer}
 -- offset is the first listed entry, scroll the first shown line of the
@@ -39,14 +42,14 @@ end
 local function clean(value: string): string
     local plain = value
     if plain:find("\27", 1, true) then plain = tty.text.plain(plain) end
-    return (plain:gsub("\194[\128-\159]", " "):gsub("%c", " "))
+    return utf8_text.visible((plain:gsub("\194[\128-\159]", " "):gsub("%c", " ")))
 end
 
 local function layout(width: integer, height: integer): Layout
     local tall = math.floor(math.max(0, height - 1))
     local listed = math.floor(math.max(1, (tall - 4) // 3))
     return {x = 1, y = 2, width = width, height = tall, listed = listed,
-        detail = math.floor(math.max(0, tall - listed - 4)), room = math.floor(math.max(1, width - 4))}
+        detail = math.floor(math.max(0, tall - listed - 5)), room = math.floor(math.max(1, width - 4))}
 end
 
 -- cause_lines are the selected cause as rows that fit, each line of the text
@@ -58,6 +61,13 @@ local function cause_lines(entry: Entry, room: integer): {string}
     end
     if entry.truncated then rows[#rows + 1] = "(cut at 4 KiB)" end
     return rows
+end
+
+-- short keeps both ends of a long identity, so a list row still tells
+-- subjects apart.
+local function short(id: string): string
+    if #id <= 24 then return clean(id) end
+    return clean(utf8_text.cut(id, 12) .. "…" .. id:sub(-8))
 end
 
 local function when(entry: Entry): string
@@ -88,19 +98,20 @@ function M.draw(painter: frame.Painter, width: integer, height: integer, panel: 
             local entry = panel.entries[index]
             if not entry then break end
             local mark = index == panel.selected and "> " or "  "
-            put(inner.y + slot - 1, mark .. when(entry) .. " UTC  " .. clean(entry.label) .. " · " .. clean(entry.reason),
+            put(inner.y + slot - 1, mark .. when(entry) .. " UTC  " .. short(entry.id) .. "  " .. clean(entry.label) .. " · " .. clean(entry.reason),
                 index == panel.selected and theme.accent or theme.text)
         end
         local entry = panel.entries[panel.selected]
         if entry then
             local top = inner.y + shape.listed
             put(top, clean(entry.label) .. " · " .. clean(entry.reason), theme.muted)
+            put(top + 1, entry.kind .. " " .. clean(entry.id), theme.muted)
             local rows = cause_lines(entry, shape.room)
             panel.scroll = math.floor(math.max(0, math.min(panel.scroll, #rows - shape.detail)))
             for slot = 1, shape.detail do
                 local row = rows[panel.scroll + slot]
                 if not row then break end
-                put(top + slot, row)
+                put(top + 1 + slot, row)
             end
         end
     end

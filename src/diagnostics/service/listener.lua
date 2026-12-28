@@ -11,12 +11,11 @@ local transitions = require("transitions")
 local bounds = require("bounds")
 local keep = require("keep")
 
--- label names a service by its registry id and declared title.
+-- label names a service by its declared title, or by its registry id.
 local function label(id: string): string
     local entry = registry.get(id)
     local meta = entry and bounds.object(entry.meta)
-    local title = meta and type(meta.title) == "string" and meta.title or nil
-    return title and (id .. " · " .. title) or id
+    return meta and type(meta.title) == "string" and meta.title or id
 end
 
 local function hold(state: transitions.State)

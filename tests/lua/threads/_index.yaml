@@ -825,6 +825,15 @@ entries:
     actions: [contract.call]
     resources: [list]
     effect: allow
+- name: session_wait_seam
+  kind: security.policy
+  meta:
+    type: test_support
+    comment: The await seam point reports from the calling function to the counting test
+  policy:
+    actions: [process.send, process.registry.lookup]
+    resources: '*'
+    effect: allow
 - name: session_wait_wildcard
   kind: security.policy
   meta:
@@ -842,7 +851,7 @@ entries:
     type: test_support
   imports:
     observation: bee.threads.sessions.binding:observation
-    bounds: bee.drivers.values:bounds
+    commits: bee.threads.delivery:commits
   security:
     policies: [bee.threads.security:sessions_owner, bee.threads.security:store]
 - name: session_wait_test
@@ -857,4 +866,5 @@ entries:
   imports:
     test: wippy.test:test
     harness: bee.tests.threads:harness
+    point_count: bee.tests.support:point_count
     bounds: bee.drivers.values:bounds

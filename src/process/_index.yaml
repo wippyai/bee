@@ -109,6 +109,8 @@ entries:
     path: .imports.seam
   - entry: bee.threads.sessions.binding:peer_directory
     path: .imports.seam
+  - entry: bee.threads.sessions.binding:observation
+    path: .imports.seam
   - entry: bee.gov.service:backlog
     path: .imports.seam
   - entry: bee.gateway.service:external

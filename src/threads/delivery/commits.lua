@@ -21,6 +21,14 @@ end
 local function now_ms(): integer
     return math.floor(time.now():unix_nano() / 1000000)
 end
+-- holding runs a wait and releases what was recorded for it, however it ends.
+function M.holding<T>(release: () -> (), wait: () -> T): T
+    local ran, outcome = pcall(wait)
+    release()
+    if not ran then error(outcome, 0) end
+    return outcome
+end
+
 -- await runs check until pending reports false: once after subscribing to
 -- the commits of every thread, again after each commit, and finally at the
 -- deadline. The subscriptions precede the first check, so a commit between a

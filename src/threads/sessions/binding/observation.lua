@@ -9,6 +9,8 @@ local hash = require("hash")
 local cancellation = require("cancellation")
 local time = require("time")
 local logger = require("logger")
+local commits = require("commits")
+local seam = require("seam")
 local security = require("security")
 local protocol = require("protocol")
 local removal = require("removal")
@@ -79,13 +81,35 @@ local function described(work: string): (Described?, Result)
     return value, result
 end
 
+-- blocking records the calling session's wait for the time a read is about to
+-- block, on the node where the session lives. A caller that is no session
+-- records nothing.
+function M.blocking(): (integer) -> (() -> (), Result?)
+    return function(wait_ms: integer): (() -> (), Result?)
+        local function nothing() end
+        local who = access.sessions_principal()
+        if not who or not who.id:match("^bs:") then return nothing, nil end
+        local begun = replies.write(function(tx: sql.Transaction, caller: Principal): Result
+            return session_store.begin_wait(tx, caller, wait_ms)
+        end)
+        if not begun.ok then return nothing, begun end
+        local value = bounds.object(begun.value)
+        local wait = value and bounds.id(value.wait)
+        if not wait then return nothing, nil end
+        return function()
+            local ended = replies.write(function(tx: sql.Transaction, _: Principal): Result return session_store.end_wait(tx, wait) end)
+            if not ended.ok then logger:warn("Session wait stays recorded until its deadline", {wait = wait, cause = tostring(ended.message)}) end
+        end, nil
+    end
+end
+
 -- awaited observes works once one of them reached an outcome or wait_ms passed.
 local function awaited(works: {string}, wait_ms: integer): ({[string]: WorkAwait}?, Result)
     local who, unknown_caller = access.sessions_principal()
     if not who then return nil, transaction.failure("DENIED", tostring(unknown_caller)) end
     local db, open_error = database.open()
     if not db then return nil, transaction.failure("UNAVAILABLE", open_error or "thread database unavailable") end
-    local result = work_queries.await(db, who, works, wait_ms)
+    local result = work_queries.await(db, who, works, wait_ms, M.blocking())
     db:release()
     if not result.ok then return nil, result end
     local observations: {[string]: WorkAwait} = {}
@@ -102,37 +126,6 @@ local function timeout_of(request: Object): integer?
     local timeout = bounds.count(request.timeout_ms)
     if not timeout or timeout > protocol.MAX_TIMEOUT_MS then return nil end
     return timeout
-end
-
--- held runs a bounded await or join of a session. A call that would block on an
--- admitted, unfinished subject is the session's recorded wait until it returns,
--- however it ends; any other call records nothing.
-function M.held(raw_request: unknown, method: (unknown) -> Reply): Reply
-    local request = bounds.object(raw_request)
-    local timeout = request and timeout_of(request)
-    local who = access.sessions_principal()
-    if not request or not timeout or timeout == 0 or not who or not who.id:match("^bs:") then return method(raw_request) end
-    -- The call read without waiting is what admits its arguments, resolves its
-    -- subjects and says whether it would block.
-    local probe: Object = {}
-    for name, value in pairs(request) do probe[name] = value end
-    probe.timeout_ms = 0
-    local read = method(probe)
-    local observed = read.ok and bounds.object(read.value)
-    if not observed or observed.tag ~= "pending" then return read end
-    local operation_key = key(request.operation_key)
-    local begun = replies.write(function(tx: sql.Transaction, caller: Principal): Result
-        return session_store.begin_wait(tx, caller, timeout)
-    end)
-    if not begun.ok then return replies.answer(begun, operation_key) end
-    local value = bounds.object(begun.value)
-    local wait = value and bounds.id(value.wait)
-    if not wait then return method(raw_request) end
-    local ran, reply = pcall(method, raw_request)
-    local ended = replies.write(function(tx: sql.Transaction, _: Principal): Result return session_store.end_wait(tx, wait) end)
-    if not ended.ok then logger:warn("Session wait stays recorded until its deadline", {wait = wait, cause = tostring(ended.message)}) end
-    if not ran then error(reply, 0) end
-    return reply
 end
 
 -- waits answers what each named session waits for, with the request the person
@@ -156,6 +149,34 @@ function M.waits(raw_request: unknown): Reply
         end
         return transaction.success({waits = found, reviews = reviews}, false)
     end))
+end
+
+-- relayed_wait says whether a request for another bee's answer may block: a
+-- bounded await or join that names refs.
+local function relayed_wait(operation: string, request: Object): integer?
+    local timeout = timeout_of(request)
+    if not timeout or timeout == 0 then return nil end
+    if operation == "await" then
+        local subject = ref(request.subject)
+        return subject and protocol.subject_kind(subject) and timeout or nil
+    end
+    local works = bounds.array(request.works, 64)
+    if not works or #works < 1 then return nil end
+    for _, raw in ipairs(works) do
+        local work = ref(raw)
+        if not work or work:sub(1, 3) ~= "bw:" then return nil end
+    end
+    return timeout
+end
+
+-- relayed waits for another bee to answer an await or join. The calling session
+-- lives here, so its wait is recorded here while the call is with that bee.
+function M.relayed(operation: string, request: Object, relay: () -> Reply): Reply
+    local timeout = relayed_wait(operation, request)
+    if not timeout then return relay() end
+    local release, refused = M.blocking()(timeout)
+    if refused then return replies.answer(refused, key(request.operation_key)) end
+    return commits.holding(release, relay)
 end
 
 -- finish_removal completes a removal the session's close waited for.
@@ -295,6 +316,7 @@ end
 -- await waits up to timeout_ms for the subject to settle and reports it;
 -- reaching the timeout reports pending and cancels nothing.
 function M.await(raw_request: unknown): Reply
+    seam.call("bee.threads.sessions.await.invoked")
     local request, refused = request_input(raw_request)
     if not request then return assert(refused) end
     local subject = ref(request.subject)

@@ -67,12 +67,16 @@ function M.describe(tx: sql.Transaction, who: Principal, work_ref: string): (Des
     return value, nil
 end
 
+-- Blocking is what a caller records while a read blocks: called with the time
+-- it may block, it returns what releases the record, or why it was not made.
+type Blocking = (integer) -> (() -> (), Result?)
+
 -- await reports the listed works once any of them has a result or evidence
 -- that its outcome is uncertain, or when the wait ends with timed_out. Every
 -- change to a work commits a record on its session's thread, so the wait
 -- wakes on those threads' commits and reads again. It changes nothing, and
 -- its end cancels no work.
-function M.await(db: sql.DB, who: Principal, works: {string}, wait_ms: integer): Result
+function M.await(db: sql.DB, who: Principal, works: {string}, wait_ms: integer, blocking: Blocking?): Result
     local threads: {string} = {}
     local reached = false
     local function read(final: boolean): Result
@@ -97,9 +101,19 @@ function M.await(db: sql.DB, who: Principal, works: {string}, wait_ms: integer):
     local effective = commits.effective_wait(wait_ms, nil)
     local first = read(effective == 0)
     if not pending(first) then return first end
-    return commits.await(threads, effective, pending, read, function(message: string): Result
-        return failure("UNAVAILABLE", message)
-    end)
+    local release: (() -> ())? = nil
+    if blocking then
+        local recorded, refused = blocking(effective)
+        if refused then return refused end
+        release = recorded
+    end
+    local function wait(): Result
+        return commits.await(threads, effective, pending, read, function(message: string): Result
+            return failure("UNAVAILABLE", message)
+        end)
+    end
+    if not release then return wait() end
+    return commits.holding(release, wait)
 end
 
 function M.history(tx: sql.Transaction, who: Principal, session_ref: string, cursor: integer, limit: integer): (Page?, Result?)

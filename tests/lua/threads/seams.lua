@@ -30,6 +30,11 @@ return {
         return {ok = true, value = {tools = {{definition_id = "bee.harness.app:app", service = "sessions", operation = "list",
             workspace_id = string.rep("c", 32)}}}}
     end,
+    ["bee.threads.sessions.await.invoked"] = function(payload: unknown?): unknown
+        if not registered("bee.test.sessions.await_invoked") then return nil end
+        controllers.notify("bee.test.sessions.await_invoked", nil, {})
+        return nil
+    end,
     ["bee.threads.sessions.catalog.measured"] = function(payload: unknown?): unknown
         controllers.notify("bee.test.catalog.measured", nil, payload)
         return nil

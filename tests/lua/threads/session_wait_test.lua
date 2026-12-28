@@ -10,6 +10,7 @@ local channel = require("channel")
 local time = require("time")
 local bounds = require("bounds")
 local harness = require("harness")
+local point_count = require("point_count")
 
 local WORKSPACE = string.rep("9", 32)
 local CALLER_POLICY = "bee.tests.threads:session_wait_caller"
@@ -19,7 +20,7 @@ type Object = {[string]: unknown}
 local function agent(session: string): funcs.Executor
     local actor = assert(security.new_actor(session, {workspace_id = WORKSPACE}))
     local policies: {security.Policy} = {}
-    for _, id in ipairs({CALLER_POLICY, "bee.tests.threads:session_wait_reader", "bee.security.approvals:approval_request_policy",
+    for _, id in ipairs({CALLER_POLICY, "bee.tests.threads:session_wait_reader", "bee.tests.threads:session_wait_seam", "bee.security.approvals:approval_request_policy",
         "bee.threads.security:observe"}) do
         policies[#policies + 1] = assert(security.policy(id))
     end
@@ -371,11 +372,39 @@ local function define_tests()
             test.eq(describe(owner, session).active_turn and assert(bounds.object(describe(owner, session).active_turn)).turn, turn)
         end)
 
-        test.it("clears the wait when the awaited call raises", function()
+        test.it("runs a blocking await once and records its wait where it blocks", function()
+            local owner = journal()
+            local session, _, work = blocked(owner)
+            local invoked = point_count.open("bee.test.sessions.await_invoked")
+            invoked:count()
+            recorded(function(next_change)
+                local call = start(session, "await", {subject = work, timeout_ms = 20000})
+                next_change("insert")
+                finish(owner, work)
+                test.eq(value_of(returned(call)).tag, "ready")
+                next_change("delete")
+            end)
+            test.eq(invoked:count(), 1)
+            invoked:close()
+        end)
+
+        test.it("records the wait for another bee's answer on the calling session's node", function()
             local owner = journal()
             local session, _, work = blocked(owner)
             recorded(function(next_change)
-                local reply = reply_of(agent(session):call("bee.tests.threads:session_wait_probe", {subject = work, timeout_ms = 20000}))
+                local reply = returned(start(session, "await", {node = "bee-peer-absent", subject = work, timeout_ms = 20000}))
+                test.is_false(reply.ok)
+                next_change("insert")
+                next_change("delete")
+            end)
+            test.eq(waits(session), 0)
+        end)
+
+        test.it("clears the wait when the awaited call raises", function()
+            local owner = journal()
+            local session = blocked(owner)
+            recorded(function(next_change)
+                local reply = reply_of(agent(session):call("bee.tests.threads:session_wait_probe", {}))
                 test.is_true(reply.raised)
                 test.contains(tostring(reply.cause), "the awaited call raised")
                 next_change("insert")

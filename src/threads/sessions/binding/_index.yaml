@@ -1430,6 +1430,7 @@ entries:
     bounds: bee.drivers.values:bounds
     cancellation: bee.threads.sessions.binding:cancellation
     catalog_service: bee.threads.sessions.binding:catalog_service
+    commits: bee.threads.delivery:commits
     database: bee.threads.persist:database
     journal: bee.threads.persist:journal
     protocol: bee.threads.sessions.types:protocol
@@ -1437,6 +1438,7 @@ entries:
     removal: bee.threads.sessions.binding:removal
     replies: bee.threads.sessions.binding:replies
     resolution: bee.harness.launch:resolve
+    seam: bee.process:seam
     session_store: bee.threads.persist:session_store
     transaction: bee.threads.persist:transaction
     work_queries: bee.threads.service:work_queries

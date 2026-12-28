@@ -1,15 +1,14 @@
--- MIT. A recorded wait around a call that raises, made as the calling session.
-local bounds = require("bounds")
+-- MIT. A recorded wait whose blocking read raises, made as the calling session.
 local observation = require("observation")
+local commits = require("commits")
 
-local function main(request: unknown): {[string]: unknown}
-    local raised, problem = pcall(observation.held, request, function(input: unknown): {ok: boolean, value: unknown?}
-        local call = bounds.object(input)
-        if call and call.timeout_ms == 0 then return {ok = true, value = {tag = "pending"}} end
+local function main(_: unknown): {[string]: unknown}
+    local release, refused = observation.blocking()(20000)
+    if refused then error(tostring(refused.message)) end
+    local ran, problem = pcall(commits.holding, release, function(): boolean
         error("the awaited call raised")
     end)
-    local input = bounds.object(request)
-    return {raised = not raised, cause = tostring(problem), subject = input and input.subject}
+    return {raised = not ran, cause = tostring(problem)}
 end
 
 return {main = main}

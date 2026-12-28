@@ -523,7 +523,7 @@ entries:
   kind: function.lua
   source: file://liveness_test.lua
   method: run
-  meta: {type: test, suite: bee}
+  meta: {type: test, suite: bee, timeout: "60s"}
   modules: [sql, time]
   imports:
     test: wippy.test:test

@@ -7,7 +7,6 @@ entries:
   modules:
   - time
   imports:
-    transitions: bee.placement:transitions
     bounds: bee.drivers.values:bounds
     clock: bee.drivers.values:clock
 - name: binding_store

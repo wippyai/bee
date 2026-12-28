@@ -61,7 +61,7 @@ local function binding_of(row: Row): (Binding?, string?)
         if not hooks.known(name) then return nil, "binding hooks are corrupt" end
     end
     local expires_at, expires_valid = optional_timestamp(row.expires_at)
-    if not expires_valid then return nil, "binding expiry is corrupt" end
+    if not expires_valid or (row.expires_at ~= nil and not expires_at) then return nil, "binding expiry is corrupt" end
     local revoked_at, revoked_valid = optional_timestamp(row.revoked_at)
     local sealed_at, sealed_valid = optional_timestamp(row.sealed_at)
     local placement_backed = bounds.count(row.placement_backed)

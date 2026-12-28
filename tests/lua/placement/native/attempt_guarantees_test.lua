@@ -99,7 +99,10 @@ local function define_tests()
             native_fixture.shell("mv '" .. base .. name .. "' '" .. base .. name .. ".old' && mkdir '" .. base .. name .. "'")
             test.contains(tostring(launch_environment.folders_changed(request)), "folder files was replaced")
             native_fixture.shell("rmdir '" .. base .. name .. "' && ln -s / '" .. base .. name .. "'")
-            test.eq((launch_environment.record_folders(request)), "DENIED", "a folder outside its root, however it is spelled")
+            local refused = tostring((launch_environment.record_folders(request)))
+            -- Tools that walk the run's folder follow links: none to the machine root stays.
+            native_fixture.shell("rm '" .. base .. name .. "'")
+            test.eq(refused, "DENIED", "a folder outside its root, however it is spelled")
         end)
 
         test.it("ends an attempt whose folder grant expires as one whose grant is revoked", function()

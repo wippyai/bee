@@ -253,6 +253,9 @@ local function define_tests()
                     if after.session_ref == session then count = count + 1 end
                 end
             end
+            -- The stream may still deliver the attachment of the window: the
+            -- count of reports starts after a barrier.
+            writes()
             status("authenticating")
             status("authenticating")
             test.eq(writes(), 0, "a report that projects nothing writes nothing")

@@ -274,7 +274,7 @@ end
 
 -- begin_wait records that the calling session is in a bounded await or join
 -- until end_wait. A caller that is no session records nothing.
-function M.begin_wait(tx: sql.Transaction, who: Principal, operation: string, subjects: {string}, timeout_ms: integer): Result
+function M.begin_wait(tx: sql.Transaction, who: Principal, timeout_ms: integer): Result
     local session, session_error = journal.session(tx, who.id, nil)
     if session_error then return storage(session_error) end
     if not session then return transaction.success({}, false) end
@@ -282,12 +282,10 @@ function M.begin_wait(tx: sql.Transaction, who: Principal, operation: string, su
     if not epoch then return assert(stopped) end
     local turn, turn_error = journal.active_turn(tx, session.session_ref)
     if turn_error then return storage(turn_error) end
-    local subjects_json, encode_error = records.encode(subjects)
-    if not subjects_json then return failure("INVALID_ARGUMENT", encode_error or "awaited subjects are invalid") end
     local wait_id = records.allocate_id()
     local now = records.now_ms()
     local write_error = journal.delete_dead_waits(tx, session.session_ref, epoch, now)
-        or journal.insert_wait(tx, wait_id, session.session_ref, turn and turn.turn_ref, operation, subjects_json, epoch, now + timeout_ms)
+        or journal.insert_wait(tx, wait_id, session.session_ref, turn and turn.turn_ref, epoch, now + timeout_ms)
     if write_error then return storage(write_error) end
     return transaction.success({wait = wait_id}, false)
 end

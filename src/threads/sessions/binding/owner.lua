@@ -584,7 +584,7 @@ for _, name in ipairs({"open", "run", "send", "await", "join", "get", "list", "h
     end
     -- A bounded call is the calling session's wait wherever it is answered.
     if name == "await" or name == "join" then
-        M[name] = function(raw: unknown): Reply return observation.held(name, raw, routed) end
+        M[name] = function(raw: unknown): Reply return observation.held(raw, routed) end
     else M[name] = routed end
 end
 return M

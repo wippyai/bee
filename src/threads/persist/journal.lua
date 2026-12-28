@@ -287,10 +287,10 @@ function M.turn_progress(tx: sql.Transaction, now_ms: integer, turn_ref: string,
         "WHERE turn_ref = ? AND owner_epoch = ? AND phase = 'accepted'", {now_ms, turn_ref, owner_epoch}, "record live turn progress")
 end
 
-function M.insert_wait(tx: sql.Transaction, wait_id: string, session_ref: string, turn_ref: string?, operation: string,
-    subjects_json: string, owner_epoch: integer, deadline_ms: integer): string?
-    return execute(tx, "INSERT INTO bee_session_waits (wait_id, session_ref, turn_ref, operation, subjects_json, owner_epoch, deadline_ms) " ..
-        "VALUES (?, ?, ?, ?, ?, ?, ?)", {wait_id, session_ref, turn_ref or sql.NULL, operation, subjects_json, owner_epoch, deadline_ms}, "record session wait")
+function M.insert_wait(tx: sql.Transaction, wait_id: string, session_ref: string, turn_ref: string?, owner_epoch: integer,
+    deadline_ms: integer): string?
+    return execute(tx, "INSERT INTO bee_session_waits (wait_id, session_ref, turn_ref, owner_epoch, deadline_ms) VALUES (?, ?, ?, ?, ?)",
+        {wait_id, session_ref, turn_ref or sql.NULL, owner_epoch, deadline_ms}, "record session wait")
 end
 
 function M.delete_wait(tx: sql.Transaction, wait_id: string): string?

@@ -104,22 +104,10 @@ local function timeout_of(request: Object): integer?
     return timeout
 end
 
--- awaited_subjects is what an await or join request waits on, as far as it
--- names refs; the call itself refuses a request that is not one.
-local function awaited_subjects(operation: string, request: Object): {string}
-    local named = operation == "await" and {request.subject} or bounds.array(request.works, 64) or {}
-    local subjects: {string} = {}
-    for _, raw in ipairs(named) do
-        local subject = ref(raw)
-        if subject then subjects[#subjects + 1] = subject end
-    end
-    return subjects
-end
-
 -- held runs a bounded await or join of a session. A call that would block on an
 -- admitted, unfinished subject is the session's recorded wait until it returns,
 -- however it ends; any other call records nothing.
-function M.held(operation: string, raw_request: unknown, method: (unknown) -> Reply): Reply
+function M.held(raw_request: unknown, method: (unknown) -> Reply): Reply
     local request = bounds.object(raw_request)
     local timeout = request and timeout_of(request)
     local who = access.sessions_principal()
@@ -134,7 +122,7 @@ function M.held(operation: string, raw_request: unknown, method: (unknown) -> Re
     if not observed or observed.tag ~= "pending" then return read end
     local operation_key = key(request.operation_key)
     local begun = replies.write(function(tx: sql.Transaction, caller: Principal): Result
-        return session_store.begin_wait(tx, caller, operation, awaited_subjects(operation, request), timeout)
+        return session_store.begin_wait(tx, caller, timeout)
     end)
     if not begun.ok then return replies.answer(begun, operation_key) end
     local value = bounds.object(begun.value)
@@ -243,8 +231,9 @@ local function operation_state(subject: string): (Observed?, Result)
         if current.state == "closed" then
             local closed: protocol.ControlResult = {effect = "close", state = "closed", session = target, cleanup = "complete"}
             observation = {subject_kind = "operation", subject = subject, cursor = "1", tag = "ready", result = {kind = "control", value = closed}}
-        elseif current.activity == "blocked" or current.activity == "stalled" then
-            local blocker: protocol.Blocker = {kind = current.activity == "stalled" and "stalled" or "recovery",
+        elseif current.activity == "blocked" or current.quiet then
+            -- A quiet turn holds the close whatever it waits for.
+            local blocker: protocol.Blocker = {kind = current.quiet and "stalled" or "recovery",
                 message = "session work must settle before the session can close", subject = target, actions = {}}
             observation = {subject_kind = "operation", subject = subject, cursor = "1", tag = "blocked", blocker = blocker}
         else observation = waiting() end

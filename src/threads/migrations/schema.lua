@@ -322,9 +322,7 @@ local STATEMENTS: {string} = {
     [[CREATE TABLE bee_session_waits (
   wait_id TEXT PRIMARY KEY,
   session_ref TEXT NOT NULL REFERENCES bee_sessions(session_ref),
-  turn_ref TEXT,
-  operation TEXT NOT NULL CHECK(operation IN ('await','join')),
-  subjects_json TEXT NOT NULL,
+  turn_ref TEXT REFERENCES bee_session_turns(turn_ref),
   owner_epoch INTEGER NOT NULL CHECK(owner_epoch > 0),
   deadline_ms INTEGER NOT NULL CHECK(deadline_ms > 0)
 )]],

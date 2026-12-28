@@ -40,6 +40,19 @@ local function define_tests()
             test.eq(table.concat(found, ","), table.concat(SESSION_TABLES, ","))
         end)
 
+        test.it("keeps a session wait as its call, owner lifetime and deadline, for a turn that exists", function()
+            local db = harness.open()
+            local found: {string} = {}
+            for _, row in ipairs(harness.query(db, "SELECT name FROM pragma_table_info('bee_session_waits') ORDER BY cid")) do found[#found + 1] = tostring(row.name) end
+            test.eq(table.concat(found, ","), "wait_id,session_ref,turn_ref,owner_epoch,deadline_ms")
+            local referenced: {string} = {}
+            for _, row in ipairs(harness.query(db, "SELECT \"table\" AS name FROM pragma_foreign_key_list('bee_session_waits') ORDER BY name")) do
+                referenced[#referenced + 1] = tostring(row.name)
+            end
+            db:release()
+            test.eq(table.concat(referenced, ","), "bee_session_turns,bee_sessions")
+        end)
+
         test.it("keeps one active owner per thread and one record per sequence", function()
             local db = harness.open()
             local thread_id = "schema-" .. harness.key()

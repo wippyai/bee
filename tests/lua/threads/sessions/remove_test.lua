@@ -67,7 +67,7 @@ local function seed_session_state(session: string, thread: string)
         {invocation, harness.key(), session})
     harness.execute(db, "INSERT INTO bee_session_hook_originals(record_ref, invocation_id, session_ref, trait_id, grant_id, original_json) VALUES (?, ?, ?, 'trait', 'grant', '{}')",
         {"record-" .. harness.key(), invocation, session})
-    harness.execute(db, "INSERT INTO bee_session_waits(wait_id, session_ref, operation, subjects_json, owner_epoch, deadline_ms) VALUES (?, ?, 'await', '{}', 1, 1)",
+    harness.execute(db, "INSERT INTO bee_session_waits(wait_id, session_ref, owner_epoch, deadline_ms) VALUES (?, ?, 1, 1)",
         {harness.key(), session})
     db:release()
     -- A carrier checkpoint belongs to an attempt the lifecycle admits; the

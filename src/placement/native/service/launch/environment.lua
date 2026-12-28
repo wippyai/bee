@@ -9,6 +9,7 @@ local paths = require("paths")
 local private_check = require("private_check")
 local workdir_preparers = require("workdir_preparers")
 local writable_roots = require("writable_roots")
+local homes = require("homes")
 local M = {}
 local function resolve_environment(request: types.Spec, home: string): ({[string]: string}?, string?)
     local values: {[string]: string} = {}
@@ -41,14 +42,41 @@ local function folder_of(place: types.Place, executor: string): (types.FolderIde
     if not root then return nil, root_error or "granted root unavailable" end
     return paths.identity(place.subpath == "" and root or root .. "/" .. place.subpath, executor, root)
 end
+-- own_session_home narrows a session resource on the placement root to the home
+-- of this session, which Bee creates, and answers the grant that names it.
+local function own_session_home(request: types.Spec, own: string?): (types.ResourceGrant?, string?)
+    local session = request.session_ref
+    if not session or not own then return nil, nil end
+    local key, key_error = homes.session_key(request.owner_id, session)
+    if not key then return nil, key_error end
+    local home = homes.SESSIONS .. "/" .. key
+    for _, grant in ipairs(request.resources) do
+        if grant.purpose == "session" and grant.root_ref == own and (grant.subpath == "" or grant.subpath == home) then
+            local _, ensure_error = homes.ensure_session(key)
+            if ensure_error then return nil, ensure_error end
+            grant.subpath = home
+            return grant, nil
+        end
+    end
+    return nil, nil
+end
 -- record_folders fixes which directories a spec names, for the grants that
 -- give them. It answers with the refusal's code and reason.
+--
+-- No folder of an attempt is, or lies in, Bee's private state, except the home
+-- of its own session. A folder that holds the state is refused unless the
+-- placement masks it (a container) or it is the native child's working folder:
+-- a native child runs as the person, whom the state folder does not exclude.
 function M.record_folders(request: types.Spec): (string?, string?)
-    local held = spec_codec.held(request)
-    if #held == 0 then return nil, nil end
+    if #spec_codec.held(request) == 0 then return nil, nil end
     local executor, executor_error = resources.executor()
     if not executor then return "UNAVAILABLE", executor_error or "placement executor unavailable" end
     local own = resources.root()
+    local session_home, session_error = own_session_home(request, own)
+    if session_error then return "UNAVAILABLE", session_error end
+    local held = spec_codec.held(request)
+    local judged: {[string]: {string}} = {inside = {}, tree = {}}
+    local names: {[string]: {string}} = {inside = {}, tree = {}}
     for _, item in ipairs(held) do
         local place = item.place
         -- Bee's own root exists once its volume is opened.
@@ -56,22 +84,21 @@ function M.record_folders(request: types.Spec): (string?, string?)
         local folder, folder_error = folder_of(place, executor)
         if not folder then return "DENIED", "folder " .. place.name .. ": " .. tostring(folder_error) end
         place.folder = folder
-    end
-    -- The agent's working folder and the files its profile names are never
-    -- Bee's private state.
-    local worked: {string} = {}
-    local names: {string} = {}
-    for _, item in ipairs(held) do
-        local folder = item.place.folder
-        if folder and (item.file or item.place.name == request.launch.working_directory_ref) then
-            worked[#worked + 1] = folder.path
-            names[#names + 1] = item.place.name
+        if place ~= session_home then
+            local masked = request.placement_binding.placement_kind == "docker"
+            local working = not item.file and place.name == request.launch.working_directory_ref
+            local mode = (masked or working) and "inside" or "tree"
+            judged[mode][#judged[mode] + 1] = folder.path
+            names[mode][#names[mode] + 1] = place.name
         end
     end
-    local relations, relation_error = private_check.relations(worked)
-    if not relations then return "UNAVAILABLE", relation_error end
-    for index, relation in ipairs(relations) do
-        if relation.inside then return "DENIED", "folder " .. names[index] .. ": the folder is Bee's private state" end
+    local modes: {"inside" | "tree"} = {"inside", "tree"}
+    for _, mode in ipairs(modes) do
+        local answers, answer_error = private_check.answers(judged[mode], mode)
+        if not answers then return "UNAVAILABLE", answer_error end
+        for index, answer in ipairs(answers) do
+            if not answer.allowed then return "DENIED", "folder " .. names[mode][index] .. ": " .. tostring(answer.reason) end
+        end
     end
     return nil, nil
 end

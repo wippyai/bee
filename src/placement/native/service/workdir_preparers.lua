@@ -153,7 +153,7 @@ function M.setup(db: sql.DB, request: types.Spec, attempt_id: string, initial_wo
                 if not path then return failed("invalid preparer writable root") end
                 local admitted, path_error = paths.admit(path, write_roots, executor)
                 if not admitted then return failed(path_error or "root outside write grants") end
-                local private_error = private_check.inside(admitted)
+                local private_error = private_check.reaches(admitted)
                 if private_error then return failed(private_error) end
                 if not seen[admitted] then seen[admitted] = true; extra_roots[#extra_roots + 1] = admitted end
             end

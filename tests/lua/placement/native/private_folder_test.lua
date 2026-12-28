@@ -8,8 +8,10 @@ local uuid = require("uuid")
 local spec_fixture = require("spec_fixture")
 local environment = require("environment")
 local types = require("types")
+local homes = require("homes")
 
 local MACHINE = "bee.node:machine"
+local ROOT = "bee.placement.native.env:root"
 
 local function shell(command: string): string
     local executor = assert(exec.get("bee.node:path_executor"))
@@ -37,6 +39,15 @@ local function request(worked: string, file: string?): types.Spec
         profile_grants = grants})
 end
 
+-- A window's launch names the placement root as its session resource.
+local function window(session: string?, subpath: string, purpose: types.Purpose): types.Spec
+    local made = request(assert(env.get("bee:db_path")):match("^(.*)/[^/]*$") .. "-free")
+    made.session_ref = session
+    made.launch.working_directory_ref = nil
+    made.resources = {{name = "session", root_ref = ROOT, subpath = subpath, access = "write", purpose = purpose}}
+    return made
+end
+
 local function define_tests()
     test.describe("placement folders and Bee's private state", function()
         test.it("refuses the state folder as a working folder or profile file and keeps the project", function()
@@ -54,7 +65,41 @@ local function define_tests()
             test.eq(code, "DENIED")
             test.contains(tostring(reason), "private state")
             test.is_nil((environment.record_folders(request(project))))
-            test.is_nil((environment.record_folders(request(scratch, project))))
+        end)
+        test.it("refuses a folder that holds the state folder for every resource but the working folder", function()
+            local database = assert(env.get("bee:db_path"))
+            local state = shell("cd -P -- " .. quote.posix(database:match("^(.*)/[^/]*$") or ".") .. " && pwd -P")
+            local project = assert(state:match("^(.*)/[^/]+$"))
+            local scratch = project .. "/private-placement"
+            shell("mkdir -p " .. quote.posix(scratch))
+            local code, reason = environment.record_folders(request(scratch, project))
+            test.eq(code, "DENIED")
+            test.contains(tostring(reason), "private state")
+            local extra = request(scratch)
+            extra.resources[2] = {name = "cache", root_ref = MACHINE, subpath = (state:gsub("^/", "")), access = "write", purpose = "cache"}
+            test.eq((environment.record_folders(extra)), "DENIED")
+            test.is_nil((environment.record_folders(request(project))), "the working folder may hold it: the agent runs as the person")
+        end)
+        test.it("gives a window its own session home and nothing else of the placement root", function()
+            local session = "private-session-" .. assert(uuid.v7())
+            local spec = window(session, "", "session")
+            test.is_nil((environment.record_folders(spec)))
+            local own = assert(spec.resources[1])
+            local key = assert(homes.session_key(spec.owner_id, session))
+            test.eq(own.subpath, "sessions/" .. key)
+            test.eq(assert(own.folder).path:sub(-#key), key)
+            for _, path in ipairs(assert(environment.write_roots(spec, "bee.placement.native.env:placement_executor"))) do
+                test.eq(path:sub(-#key), key, "a writable root is the session's own home")
+            end
+            test.is_nil((environment.record_folders(window(session, own.subpath, "session"))), "a resumed session names it")
+            local other = assert(homes.session_key(spec.owner_id, session .. "-other"))
+            assert(homes.ensure_session(other))
+            for _, refused in ipairs({window(session, "sessions/" .. other, "session"), window(session, "sessions", "session"),
+                window(session, "", "project"), window(nil, "", "session")}) do
+                local code, reason = environment.record_folders(refused)
+                test.eq(code, "DENIED", refused.resources[1].subpath)
+                test.contains(tostring(reason), "private state")
+            end
         end)
     end)
 end

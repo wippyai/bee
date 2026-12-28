@@ -25,4 +25,5 @@ entries:
     writable_roots: bee.drivers.descriptor:writable_roots
     types: bee.placement:types
     private_check: bee.node:private_check
+    homes: bee.placement.native.service:homes
     paths: bee.placement.profiles:paths

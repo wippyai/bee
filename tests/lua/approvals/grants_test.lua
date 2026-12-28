@@ -25,6 +25,12 @@ local function connect(db: sql.DB, binding_id: string, sealed_at: string?)
     assert(db:execute("INSERT INTO bee_gateway_bindings (binding_id, subject, action_id, attempt_id, placement_backed, thread_id, owner_incarnation, carrier_epoch, tools_json, epoch, credential_generation, expires_at, sealed_at, created_at) " ..
         "VALUES (?, 's', 'a', ?, 0, 'th', 1, 1, '[]', 1, 0, '2099-01-01T00:00:00.000Z', ?, '2026-10-01T00:00:00.000Z')",{binding_id,binding_id,sealed_at or sql.NULL}))
 end
+-- run_attempt records a running placement attempt named like its binding.
+local function run_attempt(db: sql.DB, attempt_id: string)
+    assert(db:execute("INSERT INTO bee_attempts (attempt_id, owner_id, owner_incarnation, thread_id, action_id, prepared_record_id, request_key, request_digest, placement_kind, execution_state, capability, required_cleanup, exit_observation, control_token, created_at, updated_at) " ..
+        "VALUES (?, 'owner', 1, 'thread', ?, ?, ?, 'digest', 'native', 'running', 'direct_process', 'direct_process', 'independent', ?, '2026-10-01T00:00:00.000Z', '2026-10-01T00:00:00.000Z')",
+        {attempt_id, attempt_id, attempt_id, attempt_id, attempt_id}))
+end
 local function define_tests()
     test.describe("common Grant authority",function()
         test.it("keeps owner queries and grant effects inside the caller transaction",function()
@@ -187,6 +193,28 @@ local function define_tests()
             assert(db:execute("UPDATE bee_gateway_bindings SET placement_backed = 1 WHERE binding_id = ?",{binding_id}))
             test.eq(assert(grants.read(db,grant.grant_id)).state,"revoked")
             assert(db:execute("DELETE FROM bee_gateway_bindings WHERE binding_id = ?",{binding_id}))
+            db:release()
+        end)
+        test.it("ends a binding grant as the attempt of its connection is stopped, exits or fails to start",function()
+            local db = connections()
+            local now, workspace = clock.milliseconds(),assert(uuid.v4())
+            for _, move in ipairs({{"stopping", "stop_reason = 'stop.requested: by the case'"}, {"exited", "exit_source = 'runner'"}, {"start_failed", "start_failure = 'no child'"}}) do
+                local binding_id = "binding-" .. assert(uuid.v4())
+                run_attempt(db, binding_id)
+                connect(db,binding_id,nil)
+                assert(db:execute("UPDATE bee_gateway_bindings SET placement_backed = 1 WHERE binding_id = ?",{binding_id}))
+                local grant = record(workspace,"gateway_access",now)
+                grant.terms = {kind = "binding",time_basis = "absolute"}
+                grant.metadata = {binding_id = binding_id}
+                local tx = assert(db:begin())
+                assert(not grants.create(tx,grant))
+                assert(tx:commit())
+                test.eq(assert(grants.read(db,grant.grant_id)).state,"active")
+                assert(db:execute("UPDATE bee_attempts SET execution_state = '" .. move[1] .. "', " .. move[2] .. " WHERE attempt_id = ?",{binding_id}))
+                test.eq(assert(grants.read(db,grant.grant_id)).state,"revoked",move[1])
+                assert(db:execute("DELETE FROM bee_gateway_bindings WHERE binding_id = ?",{binding_id}))
+                assert(db:execute("DELETE FROM bee_attempts WHERE attempt_id = ?",{binding_id}))
+            end
             db:release()
         end)
         test.it("persists revocation on a physically active grant whose binding is already sealed",function()

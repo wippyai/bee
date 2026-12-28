@@ -35,6 +35,12 @@ local function bind(tx: sql.Transaction, binding: string, grant: string)
     local state, state_err = store.initialize(tx, binding, surface, "[]", "{}")
     if not state then error(tostring(state_err)) end
 end
+-- run_attempt records a running placement attempt named like its binding.
+local function run_attempt(db: sql.Transaction, attempt_id: string)
+    assert(db:execute("INSERT INTO bee_attempts (attempt_id, owner_id, owner_incarnation, thread_id, action_id, prepared_record_id, request_key, request_digest, placement_kind, execution_state, capability, required_cleanup, exit_observation, control_token, created_at, updated_at) " ..
+        "VALUES (?, 'owner', 1, 'thread', ?, ?, ?, 'digest', 'native', 'running', 'direct_process', 'direct_process', 'independent', ?, '2026-10-01T00:00:00.000Z', '2026-10-01T00:00:00.000Z')",
+        {attempt_id, attempt_id, attempt_id, attempt_id, attempt_id}))
+end
 local function declaration(grant: string): {[string]: unknown}
     return {authority_grant_id = grant, profile = BEE, base_tools = {"app_tools"}}
 end
@@ -90,6 +96,25 @@ local function run()
             assert(tx:execute("UPDATE bee_gateway_bindings SET placement_backed = 1 WHERE binding_id = 'ended'"))
             test.contains(tostring(grants.allowed(tx, current, "author", "workspace", now)), "another holder")
             test.is_false(consent.in_use(tx, current.grant_id, now))
+            tx:rollback()
+            db:release()
+        end)
+        test.it("is held by a connection only until its attempt is stopped, exits or fails to start", function()
+            local db = open()
+            local tx = begin(db)
+            local now = clock.milliseconds()
+            for _, move in ipairs({{"stopping", "stop_reason = 'stop.requested: by the case'"}, {"exited", "exit_source = 'runner'"}, {"start_failed", "start_failure = 'no child'"}}) do
+                local id = "attempt-" .. move[1]
+                local current = profile_grant(tx, "profile-" .. move[1], "profile-" .. move[1], 1)
+                run_attempt(tx, id)
+                bind(tx, id, current.grant_id)
+                assert(tx:execute("UPDATE bee_gateway_bindings SET placement_backed = 1 WHERE binding_id = ?", {id}))
+                test.is_nil(grants.allowed(tx, current, "author", "workspace", now))
+                test.is_true(consent.in_use(tx, current.grant_id, now))
+                assert(tx:execute("UPDATE bee_attempts SET execution_state = '" .. move[1] .. "', " .. move[2] .. " WHERE attempt_id = ?", {id}))
+                test.contains(tostring(grants.allowed(tx, current, "author", "workspace", now)), "another holder", move[1])
+                test.is_false(consent.in_use(tx, current.grant_id, now), move[1])
+            end
             tx:rollback()
             db:release()
         end)

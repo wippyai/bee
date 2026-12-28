@@ -387,12 +387,15 @@ function M.settle_unobserved(attempt: types.Attempt): Reply
     -- grant it rested on ended, or it ends by itself.
     if M.leftovers(row) then return (M.settle_leftovers(attempt, row, row.stop_reason ~= nil and "forced" or nil)) end
     -- The process that claimed the attempt owns its outcome while it lives.
-    -- Once it does not and no child was asked for, nothing started.
-    if attempt.execution_state == "starting" and row.spawn == "none" and M.runner_present(row) == false then
+    -- Once it does not and no child was asked for, nothing started, whether or
+    -- not the start was asked to stop meanwhile.
+    local stopped = attempt.execution_state == "stopping"
+    if (stopped or attempt.execution_state == "starting") and row.spawn == "none" and M.runner_present(row) == false then
         M.retire_gateway(attempt, "runtime owner ended before child creation")
-        -- A runner's start fails. A window, and a start that names no
-        -- runner, end with proof that nothing ran.
-        if row.is_window ~= 1 and bounds.id(row.runner_pid) then
+        -- A stopped start ends as stopped and a runner's start fails. A
+        -- window, and a start that names no runner, end with proof that
+        -- nothing ran.
+        if stopped or (row.is_window ~= 1 and bounds.id(row.runner_pid)) then
             local settled = settle_ended_start(attempt.attempt_id, row.placement_kind, "the runtime reports the runner gone")
             if not settled.ok then return fail(settled.code or "STORAGE", settled.message or "record failed start") end
             local db, open_error = store.open()
@@ -463,6 +466,7 @@ function M.runner_ended(attempt_id: string, runner: string, ended: unknown, canc
             end
             return
         end
+        seam.hold("bee.placement.native.service.service.lost_settling", {attempt_id = attempt_id})
         local settled: store.Result? = nil
         if state == "starting" or (state == "stopping" and not asked) then
             -- A native child that was asked for may exist, so this start is
@@ -470,7 +474,7 @@ function M.runner_ended(attempt_id: string, runner: string, ended: unknown, canc
             local reason = asked and row.placement_kind ~= "docker" and "the runner ended" or M.UNSTARTED
             settled = store.fail_start(db, attempt_id, reason .. ": " .. cause)
         elseif (state == "running" or state == "stopping") and not M.leftovers(row) then
-            settled = store.transition(db, attempt_id, {change = "lose", evidence = {kind = "runner.exited", detail = "the runner ended without its child's result: " .. cause}})
+            settled = store.lose_unended(db, attempt_id, {kind = "runner.exited", detail = "the runner ended without its child's result: " .. cause})
         end
         -- The attempt names its runner until what it held is recorded; a
         -- settlement that ends a stopped start names it no more.

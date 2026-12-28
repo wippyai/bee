@@ -184,6 +184,9 @@ function M.define()
         local blocked = native_fixture.call(native_fixture.OWNER, "prepare", native_fixture.retained_launch(native_fixture.OWNER, session_ref, "must-not-run"))
         test.eq(blocked.error and blocked.error.code, "CONFLICT")
         test.is_true(tostring(blocked.error and blocked.error.message):find("retained session is still held", 1, true) ~= nil)
+        db = assert(store.open())
+        assert(arrange.put(db, first.attempt_id, {execution = "exited", cleanup = "complete", evidence = {kind = "test.retired", detail = "the case ends its own attempt"}}).ok)
+        db:release()
     end)
 end
 return M

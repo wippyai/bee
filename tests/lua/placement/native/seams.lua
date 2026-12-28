@@ -137,6 +137,13 @@ points["bee.placement.native.service.service.attempt_read"] = function(payload: 
     return "attempt read refused by the case"
 end
 
+points["bee.placement.native.service.service.lost_settling"] = function(payload: unknown?): unknown
+    local controller = ctx.get("bee.test.lost.controller")
+    if type(controller) ~= "string" then return nil end
+    return {controller = controller, report = "bee.test.lost.held", release = "bee.test.lost.release",
+        payload = {attempt_id = attempt_of(payload), observer = process.pid()}}
+end
+
 points["bee.placement.native.service.service.supervision_woken"] = function(payload: unknown?): unknown
     local controller = ctx.get("bee.test.wake.controller")
     if type(controller) == "string" then assert(process.send(controller, "bee.test.woken", {attempt_id = attempt_of(payload)})) end

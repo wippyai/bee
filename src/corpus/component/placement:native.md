@@ -331,7 +331,10 @@ whose authority no longer holds is stopped without waiting for the next owner ca
 A pass asks a live runner or window nothing and waits for no answer from it: it
 checks grants, delivers a recorded stop and watches the process, and reconciles
 the attempt once that process is gone. A process that cannot answer holds up the
-supervision of no other attempt.
+supervision of no other attempt. An attempt left `uncertain` by a runner whose
+end is recorded is proven by a later pass, once its process group is empty or
+the machine restarted; it takes a place in a pass only after the attempts that
+run.
 `capabilities` reports `revocation_enforcement` with the scheduling delay,
 the reconcile timeout, the per-attempt stop grace and the sweep bound as
 separate figures, because the sweep interval alone is not a stop deadline.

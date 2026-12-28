@@ -63,6 +63,7 @@ entries:
   - uuid
   - security
   imports:
+    keep: bee.diagnostics:keep
     bounds: bee.drivers.values:bounds
     canonical: bee.drivers.values:canonical
     profiles: bee.placement.profiles:profiles
@@ -89,6 +90,7 @@ entries:
     environment: bee.placement.docker.service:environment
     service: bee.placement.docker.binding:methods
     task: bee.process:task
+    keep: bee.diagnostics:keep
 - name: image_owner_service
   meta:
     title: "Docker \xB7 owner"
@@ -113,6 +115,7 @@ entries:
       - bee.placement.docker.security:docker_socket_policy
       - bee.placement.docker.security:image_policy
       - bee.placement.docker.security:image_client_policy
+      - bee.diagnostics.security:capture
       - bee.placement.docker.security:environment_owner_policy
       - bee.placement.docker.security:environment_listener_policy
       - bee.placement.docker.security:environment_attention_policy
@@ -152,6 +155,8 @@ entries:
     resources: bee.placement.native.env:resources
     image: bee.placement.docker.service:image
     daemon: bee.placement.docker.service:daemon
+    seam: bee.process:seam
+    keep: bee.diagnostics:keep
 - name: runtime_probe
   kind: library.lua
   source: file://runtime_probe.lua

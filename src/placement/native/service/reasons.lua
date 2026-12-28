@@ -4,11 +4,10 @@
 -- so it is kept for the person in bee.diagnostics alone, and the record names
 -- the step that failed and how it ended.
 local logger = require("logger")
-local funcs = require("funcs")
 local bounds = require("bounds")
 local store = require("store")
 local titles = require("titles")
-local utf8_text = require("utf8_text")
+local keep = require("keep")
 local M = {}
 -- raise: an error raised while a runner starts its attempt. command_start and
 -- terminal_start: the executor's error for a child it did not start.
@@ -32,7 +31,7 @@ local function label(attempt_id: string): string
         if spec then named = titles.join({spec.driver_title, spec.title}) end
     end
     if named == "" then named = "Agent attempt " .. attempt_id end
-    return utf8_text.cut((named:gsub("%c", " ")), 160)
+    return named
 end
 -- recorded answers the text to record. cause is the error, or for process_end
 -- the EXIT result; cancelled says the runner was asked to end. An EXIT result
@@ -50,10 +49,7 @@ function M.recorded(attempt_id: string, source: Source, cause: unknown, cancelle
     -- A runner contained ends with the recorded reason as its error, which
     -- holds no cause of its own.
     if tostring(raw) == RAISED then return text end
-    local reply, call_error = funcs.call("bee.diagnostics:record", {kind = "attempt", id = attempt_id, stage = source,
-        label = label(attempt_id), reason = text, cause = tostring(raw)})
-    local kept = bounds.object(reply)
-    if call_error or not kept or kept.ok ~= true then
+    if not keep.keep({kind = "attempt", id = attempt_id, stage = source, label = label(attempt_id), reason = text, cause = raw}) then
         logger:error("Unexpected error text was not kept", {attempt_id = attempt_id, recorded = text})
     end
     return text

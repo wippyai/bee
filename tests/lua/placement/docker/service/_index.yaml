@@ -39,6 +39,7 @@ entries:
     service: bee.tests.placement.docker.service:sweep_fixture
     bounds: bee.drivers.values:bounds
     task: bee.process:task
+    keep: bee.diagnostics:keep
   security:
     policies: [bee.tests.placement.docker.service:owner_fixture_policy]
 - name: docker_owner_test

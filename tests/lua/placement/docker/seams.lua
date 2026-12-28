@@ -47,4 +47,11 @@ points["bee.placement.docker.binding.methods.cleanup_failure_recorded"] = functi
     return controllers.registered("bee.test.docker.cleanup.outcome", "bee.test.docker.cleanup.continue", nil, {})
 end
 
+-- A registered controller stands in for the Docker network with a bridge address
+-- the gateway listener cannot bind.
+points["bee.placement.docker.service.environment.provisioned"] = function(): unknown
+    if not process.registry.lookup("bee.test.docker.refused_gateway", process.registry.LOCAL) then return nil end
+    return "sk-bee-sentinel-docker-listener-7a10.invalid:0"
+end
+
 return points

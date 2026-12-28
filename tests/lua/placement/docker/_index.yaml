@@ -665,3 +665,55 @@ entries:
   imports:
     bounds: bee.drivers.values:bounds
     controllers: bee.tests.support:controllers
+- name: unbound_gateway_profile
+  kind: registry.entry
+  meta:
+    type: bee.placement_profile
+    test_support: true
+  data:
+    schema_revision: bee.placement-profile@1
+    placement_binding: bee.placement.docker.binding:binding
+    image_ref: node@sha256:be23f54a88d34e8824c741b19b91064094f92c1c97b194144bfc8b50d67258e2
+    user: host
+    network: bee-refused
+    limits:
+      memory: 536870912
+      cpu: 100000
+      pids: 64
+    mounts:
+    - resource: project
+      target: /workspace
+      access: write
+    interactive_route_ref: bee.tests.placement.docker:interactive
+- name: gateway_failure_test_policy
+  kind: security.policy
+  meta:
+    type: test_support
+    comment: A suite that selects a refusing gateway listener, admits a Docker launch and clears the recorded environment
+  policy:
+    actions: [fs.get, funcs.call, funcs.security, registry.get, registry.apply, process.registry.register, process.registry.unregister,
+      security.policy.get, security.actor.create, security.scope.create, bee.placement.image, registry.overlay.get,
+      registry.overlay.apply, registry.overlay.delete.registry.entry, registry.overlay.delete.http.service,
+      registry.overlay.delete.security.policy.expr]
+    resources: '*'
+    effect: allow
+- name: gateway_failure_test
+  kind: function.lua
+  source: file://gateway_failure_test.lua
+  method: run
+  meta:
+    type: test
+    suite: bee
+  modules: [registry, security, funcs, process, fs, json, uuid]
+  security:
+    policies:
+    - bee.tests.placement.docker:gateway_failure_test_policy
+    - bee.tests.approvals:apply_test_policy
+    - bee.tests.diagnostics:person_policy
+    - bee.security.approvals:approval_decide_policy
+  imports:
+    test: wippy.test:test
+    bounds: bee.drivers.values:bounds
+    resources: bee.placement.native.env:resources
+    admission: bee.harness.launch:admission
+    person: bee.tests.diagnostics:person

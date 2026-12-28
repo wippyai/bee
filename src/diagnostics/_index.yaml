@@ -9,6 +9,13 @@ entries:
     utf8_text: bee.values:text
     transaction: bee.persist:transaction
     bounds: bee.drivers.values:bounds
+- name: keep
+  kind: library.lua
+  source: file://keep.lua
+  modules: [funcs, logger, registry]
+  imports:
+    utf8_text: bee.values:text
+    bounds: bee.drivers.values:bounds
 - name: record
   kind: function.lua
   meta:

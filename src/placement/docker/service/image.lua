@@ -16,6 +16,7 @@ local channel = require("channel")
 local uuid = require("uuid")
 local security = require("security")
 local executable = require("executable")
+local keep = require("keep")
 local M = {}
 M.TOPIC = "bee.placement.image_progress"
 type Channel = channel.Channel
@@ -243,6 +244,7 @@ M.OWNER = resources.DOCKER_OWNER
 M.REQUEST = "bee.placement.image_request"
 M.REPLY = "bee.placement.image_reply"
 M.WAKE = resources.DOCKER_WAKE
+M.OWNER_SERVICE = "bee.placement.docker.service:image_owner_service"
 function M.decode_result(value: unknown, operation: string?): (string?, string?, string?)
     local result = bounds.object(value)
     if not result then return nil, nil, "image owner returned no result object" end
@@ -260,6 +262,9 @@ function M.decode_result(value: unknown, operation: string?): (string?, string?,
     if not bounds.id(result.route) then return nil, nil, "image owner returned no interactive route" end
     return bounds.line(result.image, 512), bounds.id(result.route), nil
 end
+local function unqueued(cause: unknown): string
+    return keep.service(M.OWNER_SERVICE, "image_request", "the image request was not queued", cause)
+end
 function M.resolve(profile: profiles.Resolved, progress_recipient: string?, operation: string?, workspace: string?, wait_ms: integer?, requester_session: string?): (string?, string?, string?)
     if not operation and not profile.profile.image_recipe_ref then return profile.profile.image_ref, profile.profile.interactive_route_ref, nil end
     if not security.can("bee.placement.image", profile.ref) then return nil, nil, "runtime image preparation is not authorized" end
@@ -271,14 +276,14 @@ function M.resolve(profile: profiles.Resolved, progress_recipient: string?, oper
     local absolute = homes.os_path(parent)
     if not absolute then return nil, nil, "image request path unavailable" end
     local made, mkdir_error = daemon.command({"/bin/mkdir", "-p", absolute})
-    if not made then return nil, nil, mkdir_error end
+    if not made then return nil, nil, unqueued(mkdir_error) end
     local id = uuid.v7()
     local path = parent .. "/" .. id .. ".json"
     local encoded = json.encode({version = 1, request_id = id, profile_ref = profile.ref, profile_digest = profile.digest,
         sender = tostring(process.pid()), progress_recipient = progress_recipient, operation = operation, workspace = workspace, wait_ms = wait_ms, requester_session = requester_session})
     if not encoded then return nil, nil, "image request encoding failed" end
     local written, write_error = volume:writefile(path, encoded, {atomic = true})
-    if not written then return nil, nil, tostring(write_error) end
+    if not written then return nil, nil, unqueued(write_error) end
     local replies = process.listen(M.REPLY, {message = true})
     if not replies then volume:remove(path); return nil, nil, "image reply listener unavailable" end
     local events = assert(process.events())
@@ -288,7 +293,7 @@ function M.resolve(profile: profiles.Resolved, progress_recipient: string?, oper
         local sent, send_error = process.send(owner, M.REQUEST, {version = 1, request_id = id})
         if not sent then
             process.unmonitor(owner); process.unlisten(replies); volume:remove(path)
-            return nil, nil, "image request was not queued: " .. tostring(send_error)
+            return nil, nil, unqueued(send_error)
         end
     else owner = nil end
     if not owner then
@@ -305,7 +310,10 @@ function M.resolve(profile: profiles.Resolved, progress_recipient: string?, oper
             if event.kind == process.event.CANCEL then failure = "image preparation caller was cancelled before acknowledgement"; break end
             if event.kind == process.event.EXIT and tostring(event.from) == tostring(owner) then
                 local exited = bounds.object(event.result)
-                failure = "runtime image owner exited before acknowledgement: " .. tostring(exited and exited.error or "normal exit")
+                failure = "runtime image owner exited before acknowledgement"
+                if exited and exited.error ~= nil then
+                    keep.service(M.OWNER_SERVICE, "owner_exit", failure, exited.error)
+                end
                 break
             end
         else

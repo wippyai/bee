@@ -28,13 +28,12 @@ entries:
   kind: library.lua
   source: file://reasons.lua
   modules:
-  - funcs
   - logger
   imports:
     bounds: bee.drivers.values:bounds
     store: bee.placement.native.persist:store
     titles: bee.app:titles
-    utf8_text: bee.values:text
+    keep: bee.diagnostics:keep
 - name: capability
   kind: library.lua
   source: file://capability.lua

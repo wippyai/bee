@@ -6,6 +6,7 @@ M.OWNER = "bee.test.docker.owner"
 M.REQUEST = "bee.test.docker.request"
 M.REPLY = "bee.test.docker.reply"
 M.WAKE = "bee.test.docker.wake"
+M.OWNER_SERVICE = "bee.tests.placement.docker.service:docker_owner_fixture"
 type Profile = {ref: string, digest: string, profile: {network: string}}
 function M.authorized_request(_id: string, sender: string): (Profile?, string?, string?, string?, string?)
     return {ref = "fixture", digest = string.rep("0", 64), profile = {network = "none"}}, nil, sender, nil, nil

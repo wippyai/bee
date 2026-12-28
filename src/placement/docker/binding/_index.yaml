@@ -41,6 +41,7 @@ entries:
     environment: bee.placement.docker.service:environment
     supervision: bee.placement.native.persist:supervision
     seam: bee.process:seam
+    keep: bee.diagnostics:keep
   security:
     policies:
     - bee.placement.native.security:placement_store_policy

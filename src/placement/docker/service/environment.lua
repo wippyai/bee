@@ -23,10 +23,18 @@ local database = require("database")
 local transaction = require("transaction")
 local ask = require("ask")
 local outcome = require("outcome")
+local seam = require("seam")
+local keep = require("keep")
 local M = {}
 type Channel = channel.Channel
 type Object = {[string]: unknown}
 local OPERATION = "prepare-environment:"
+M.UNSTARTED = "the Docker gateway listener did not start"
+M.UNSTOPPED = "the Docker gateway listener did not stop"
+M.UNCONFIGURED = "the Docker gateway could not be configured"
+M.UNREPORTED = "the approved Docker gateway did not report its address"
+M.UNPROVISIONED = "Docker could not provision the gateway network"
+M.UNRECORDED = "the Docker environment could not be recorded"
 local function invoke(target: string, request: Object): (unknown, unknown) return funcs.call(target, request) end
 local function configuration(): (Object?, string?)
     local entry = registry.get("bee.placement.docker.env:environment_configuration")
@@ -107,10 +115,13 @@ function M.run(profile_ref: string, digest: string, network: string, workspace: 
     local function save(value: environment.Receipt): string?
         local encoded = json.encode(value)
         local written, write_error = encoded and volume:writefile(path, encoded, {atomic = true})
-        if not written then return tostring(write_error or "record Docker environment") end
+        if not written then return keep.service(image.OWNER_SERVICE, "environment_record", M.UNRECORDED, write_error or "no write") end
         return nil
     end
     local function listener_action(kind: string, expected: string): string?
+        local function unready(cause: unknown): string
+            return keep.service(tostring(config.listener), "listener_" .. kind, kind == "start" and M.UNSTARTED or M.UNSTOPPED, cause)
+        end
         local initial, initial_error = system.supervisor.state(tostring(config.listener))
         if kind == "stop" then
             if initial_error or not initial or (initial.status ~= "running" and initial.status ~= "starting" and initial.status ~= "stopping") then
@@ -120,20 +131,20 @@ function M.run(profile_ref: string, digest: string, network: string, workspace: 
             return nil
         end
         local updates, subscribe_error = events.subscribe("supervisor", "service.update")
-        if not updates then return tostring(subscribe_error or "supervisor updates are unavailable") end
+        if not updates then return unready(subscribe_error or "supervisor updates are unavailable") end
         local sent, send_error = events.send("supervisor", "service." .. kind, tostring(config.listener))
         if not sent then
             updates:close()
-            return tostring(send_error or "gateway listener lifecycle request refused")
+            return unready(send_error or "gateway listener lifecycle request refused")
         end
         local deadline = time.timer("10s")
         local result: string? = nil
         while true do
             local current, read_error = system.supervisor.state(tostring(config.listener))
-            if read_error or not current then result = tostring(read_error or "gateway listener state unavailable"); break end
+            if read_error or not current then result = unready(read_error or "gateway listener state unavailable"); break end
             if current.status == expected then break end
             if kind == "start" and current.status == "failed" then
-                result = "gateway listener failed to start: " .. tostring(current.details or "failed")
+                result = unready(current.details or "failed")
                 break
             end
             local cases = {updates:channel():case_receive()}
@@ -195,13 +206,18 @@ function M.run(profile_ref: string, digest: string, network: string, workspace: 
         end,
         check = M.admitted,
         provision = function(selected: environment.Selection): (string?, string?)
+            local stand_in = seam.call("bee.placement.docker.service.environment.provisioned")
+            if stand_in ~= nil then return tostring(stand_in) end
+            local function unprovisioned(cause: unknown): (string?, string?)
+                return nil, keep.service(image.OWNER_SERVICE, "network_provision", M.UNPROVISIONED, cause)
+            end
             local net, network_error = daemon.inspect("network", selected.network, cancel)
-            if network_error then return nil, network_error end
+            if network_error then return unprovisioned(network_error) end
             if not net then
                 local created, error = daemon.command({"docker", "--host", "unix:///var/run/docker.sock", "network", "create", "--driver", "bridge", "--label", "bee.owner=bee.placement.docker", selected.network}, nil, cancel)
-                if not created then return nil, error end
+                if not created then return unprovisioned(error) end
                 net, network_error = daemon.inspect("network", selected.network, cancel)
-                if network_error then return nil, network_error end
+                if network_error then return unprovisioned(network_error) end
             end
             local object = bounds.object(net)
             local labels = object and bounds.object(object.Labels)
@@ -218,7 +234,10 @@ function M.run(profile_ref: string, digest: string, network: string, workspace: 
         activate = function(recorded: environment.Receipt): string?
             if not recorded.address then return "Docker environment has no gateway address" end
             local overlay, error = registry.overlay("bee.placement.docker.env:environment")
-            if not overlay then return tostring(error) end
+            local function unconfigured(cause: unknown): string
+                return keep.service(image.OWNER_SERVICE, "gateway_configure", M.UNCONFIGURED, cause)
+            end
+            if not overlay then return unconfigured(error) end
             local active = registry.get(tostring(config.endpoint))
             local active_data = active and bounds.object(active.data)
             local active_listener = registry.get(tostring(config.listener))
@@ -240,12 +259,12 @@ function M.run(profile_ref: string, digest: string, network: string, workspace: 
                     actions = {"http_client.request", "http_client.private_ip"}, resources = "*", effect = "allow",
                     expression = '(action == "http_client.private_ip" && (resource == "127.0.0.1" || resource == "' .. bridge_host .. '")) || (action == "http_client.request" && (resource matches "^http://127[.]0[.]0[.]1:[0-9]+/ready$" || resource matches "^http://' .. bridge_host:gsub("%.", "[.]") .. ':[0-9]+/ready$"))'}}})
                 local _, apply_error = changes:apply()
-                if apply_error then return tostring(apply_error) end
+                if apply_error then return unconfigured(apply_error) end
                 local started = listener_action("start", "running")
                 if started then return started end
             end
             local updates, subscribe_error = events.subscribe("supervisor", "service.update")
-            if not updates then return tostring(subscribe_error or "supervisor updates are unavailable") end
+            if not updates then return unconfigured(subscribe_error or "supervisor updates are unavailable") end
             local deadline = time.timer("10s")
             local result: string? = nil
             local last_err: string? = nil
@@ -264,7 +283,7 @@ function M.run(profile_ref: string, digest: string, network: string, workspace: 
                     break
                 end
                 if deadline and ev.channel == deadline:channel() then
-                    result = "approved Docker gateway did not report its address" .. (last_err and (": " .. last_err) or "")
+                    result = last_err and keep.service(tostring(config.listener), "gateway_address", M.UNREPORTED, last_err) or M.UNREPORTED
                     break
                 end
             end

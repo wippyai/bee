@@ -147,6 +147,8 @@ entries:
     path: .imports.seam
   - entry: bee.placement.docker.binding:methods
     path: .imports.seam
+  - entry: bee.placement.docker.service:environment
+    path: .imports.seam
   - entry: bee.sync.service:sync
     path: .imports.seam
 - name: demand_state

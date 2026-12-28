@@ -11,6 +11,7 @@ local clock = require("clock")
 local time = require("time")
 local attempt_feed = require("attempt_feed")
 local logger = require("logger")
+local keep = require("keep")
 local M = {}
 type Request = {sender: string, id: string}
 -- The Docker owner is a permanent service. It serializes Docker operations
@@ -39,7 +40,8 @@ function M.main()
                 return image.build(profile, recipient, cancel)
             end)
             if called then digest, route, failure = built, interactive, problem
-            else failure = tostring(built) end
+            else failure = keep.service(image.OWNER_SERVICE, "operation",
+                "the Docker operation raised an unexpected error", built) end
         end
         process.send(request.sender, image.REPLY, {version = 1, request_id = request.id, image = digest, route = route, error = failure})
         return true

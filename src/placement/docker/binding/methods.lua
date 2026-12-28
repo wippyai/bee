@@ -21,6 +21,7 @@ local environment = require("environment")
 local runtime_probe = require("runtime_probe")
 local supervision = require("supervision")
 local seam = require("seam")
+local keep = require("keep")
 local M = {}
 type Fault = {code: string, message: string}
 type Reply = {ok: boolean, value: unknown, error: Fault?}
@@ -186,7 +187,10 @@ function M.prepare_environment(value: unknown): Reply
     if input.revoke ~= true then
         if profile.profile.network == "none" then return succeed({}) end
         local existing, network_error = daemon.inspect("network", profile.profile.network or "")
-        if network_error then return fail("UNAVAILABLE", network_error) end
+        if network_error then
+            return fail("UNAVAILABLE", keep.service(image_service.OWNER_SERVICE, "network_inspect",
+                environment.UNPROVISIONED, network_error))
+        end
         local raw = funcs.call("bee.gateway.binding:address", {scope = "docker"})
         local endpoint = bounds.object(raw)
         if existing and endpoint and type(endpoint.address) == "string" and not endpoint.address:match("^127%.") then

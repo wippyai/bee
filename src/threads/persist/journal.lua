@@ -293,10 +293,6 @@ function M.insert_wait(tx: sql.Transaction, wait_id: string, session_ref: string
         "VALUES (?, ?, ?, ?, ?, ?, ?)", {wait_id, session_ref, turn_ref or sql.NULL, operation, subjects_json, owner_epoch, deadline_ms}, "record session wait")
 end
 
-function M.wait(tx: sql.Transaction, wait_id: string): (Row?, string?)
-    return query_one(tx, "SELECT session_ref, turn_ref FROM bee_session_waits WHERE wait_id = ?", {wait_id}, "session wait")
-end
-
 function M.delete_wait(tx: sql.Transaction, wait_id: string): string?
     return execute(tx, "DELETE FROM bee_session_waits WHERE wait_id = ?", {wait_id}, "end session wait")
 end

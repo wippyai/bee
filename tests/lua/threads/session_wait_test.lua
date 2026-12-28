@@ -185,7 +185,7 @@ local function define_tests()
 
         test.it("waits for a reply past the quiet period and clears the wait when the work settles", function()
             local owner = journal()
-            local session, turn, work = blocked(owner)
+            local session, _, work = blocked(owner)
             recorded(function(next_change)
                 local call = start(session, "await", {subject = work, timeout_ms = 20000})
                 next_change("insert")
@@ -195,9 +195,27 @@ local function define_tests()
                 next_change("delete")
             end)
             test.eq(waits(session), 0)
-            shows(owner, session, "working", nil)
-            quiet(turn)
             shows(owner, session, "stalled", nil)
+        end)
+
+        test.it("keeps the turn's last progress when a wait ends without news", function()
+            local owner = journal()
+            local session, _, work = blocked(owner)
+            local missing = "bw:" .. assert(session:match("^bs:([^:]+):")) .. ":" .. WORKSPACE .. ":missing"
+            for _ = 1, 3 do
+                returned(start(session, "await", {subject = missing, timeout_ms = 20000}))
+                shows(owner, session, "stalled", nil)
+            end
+            for _ = 1, 3 do
+                recorded(function(next_change)
+                    local call = start(session, "await", {subject = work, timeout_ms = 300})
+                    next_change("insert")
+                    shows(owner, session, "working", "reply")
+                    returned(call)
+                    next_change("delete")
+                end)
+                shows(owner, session, "stalled", nil)
+            end
         end)
 
         test.it("shows the approval over the reply when a session has both", function()

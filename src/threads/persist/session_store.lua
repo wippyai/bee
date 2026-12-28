@@ -260,18 +260,10 @@ function M.begin_wait(tx: sql.Transaction, who: Principal, operation: string, su
     return transaction.success({wait = wait_id}, false)
 end
 
--- end_wait ends a recorded wait. A call that returns to the turn that made it
--- is that turn's progress; a wait already ended for it changes nothing.
+-- end_wait ends a recorded wait. A wait that ends is no progress of its turn,
+-- and one already ended changes nothing.
 function M.end_wait(tx: sql.Transaction, wait_id: string): Result
-    local row, row_error = journal.wait(tx, wait_id)
-    if row_error then return storage(row_error) end
-    if not row then return transaction.success({}, false) end
-    local turn, turn_error = journal.active_turn(tx, tostring(row.session_ref))
-    if turn_error then return storage(turn_error) end
     local write_error = journal.delete_wait(tx, wait_id)
-    if not write_error and turn and turn.turn_ref == row.turn_ref then
-        write_error = journal.turn_progress(tx, records.now_ms(), turn.turn_ref, turn.owner_epoch)
-    end
     if write_error then return storage(write_error) end
     return transaction.success({}, false)
 end

@@ -1,0 +1,12 @@
+#!/bin/sh
+# Antigravity window fixture: copies the settings file it was launched with
+# into its working folder and stays open. This is not the real CLI.
+if [ "${1:-}" = "--version" ]; then printf '%s\n' '1.6.4'; exit 0; fi
+if [ "${1:-}" = "--help" ]; then exit 0; fi
+if [ -e "$HOME/.gemini/antigravity-cli/settings.json" ]; then
+  cp "$HOME/.gemini/antigravity-cli/settings.json" ./.agy-seen.tmp
+else
+  printf '{}' > ./.agy-seen.tmp
+fi
+mv ./.agy-seen.tmp ./.agy-seen.json
+exec sleep 120

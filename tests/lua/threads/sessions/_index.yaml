@@ -20,6 +20,19 @@ entries:
   security:
     policies:
     - bee.tests.threads.sessions:probe_policy
+- name: window_trust_test
+  kind: function.lua
+  source: file://window_trust_test.lua
+  method: run
+  meta: {type: test, suite: bee, timeout: 180s}
+  modules: [funcs, security, registry, process, channel, time, hash, uuid, env, exec, events, json]
+  security:
+    policies: [bee.tests.harness:apply_test_policy, bee.placement.native.security:placement_exec_policy, bee.node.security:workspace_folder_read_policy]
+  imports:
+    test: wippy.test:test
+    bounds: bee.drivers.values:bounds
+    folders: bee.node:folders
+    configuration: bee.gateway.env:configuration
 - name: interactive_fixture
   kind: library.lua
   source: file://interactive_fixture.lua

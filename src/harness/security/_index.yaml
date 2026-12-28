@@ -258,6 +258,18 @@ entries:
       ["process.context", "process.cancel", "tty.create", "tty.mount", "tty.observe", "tty.input", "tty.resize"] || ((action == "process.registry.register" || action == "process.registry.unregister") &&
       resource matches "^bee[.]session[.]window/[A-Za-z0-9_.:-]+$")
     effect: allow
+- name: person_consent_policy
+  kind: security.policy.expr
+  meta:
+    comment: The presentation facade adds this only for a caller that already requests and decides approvals of its own
+      workspace, so the person's window start can ask them to trust its folder
+  policy:
+    actions:
+    - bee.approvals.request
+    - bee.approvals.decide
+    resources: '*'
+    expression: resource != "" && resource == actor.meta.workspace_id
+    effect: allow
 - name: presentation_facade_policy
   kind: security.policy.expr
   policy:
@@ -265,8 +277,9 @@ entries:
     - funcs.security
     - funcs.call
     - security.policy_group.get
+    - security.policy.get
     resources: '*'
-    expression: (action == "funcs.security" && resource == "security") || (action == "funcs.call" && resource in ["bee.harness.service:open", "bee.harness.service:restore", "bee.harness.service:type", "bee.harness.service:activity"]) || (action == "security.policy_group.get" && resource == "bee.harness.security:presentation_execution_scope")
+    expression: (action == "security.policy.get" && resource == "bee.harness.security:person_consent_policy") || (action == "funcs.security" && resource == "security") || (action == "funcs.call" && resource in ["bee.harness.service:open", "bee.harness.service:restore", "bee.harness.service:type", "bee.harness.service:activity"]) || (action == "security.policy_group.get" && resource == "bee.harness.security:presentation_execution_scope")
     effect: allow
 - name: presentation_viewer_policy
   kind: security.policy.expr

@@ -89,9 +89,10 @@ function M.work_place(plan: resolution.Plan, workspace: string, workdir: part_re
     return place, nil
 end
 -- consent asks the person to trust the working folder where the driver wants
--- its folder trusted and the person is the one who starts.
-function M.consent(plan: resolution.Plan, workspace: string, place: Place?): resolution.Reply?
-    local refused = place and folder_consent.run(plan, workspace, place.root_ref, place.subpath) or nil
+-- its folder trusted and the person is the one who starts. opening is the
+-- person's own opening of the session.
+function M.consent(plan: resolution.Plan, workspace: string, place: Place?, opening: boolean): resolution.Reply?
+    local refused = place and folder_consent.run(plan, workspace, place.root_ref, place.subpath, opening) or nil
     return refused and fail("DENIED", refused) or nil
 end
 -- run readies the host for one start and names its working folder. A caller
@@ -126,7 +127,7 @@ function M.run(plan: resolution.Plan, workspace: string, workdir: part_request.W
         if code then db:release(); return nil, fail(code, refused or "name folder " .. place.name) end
     end
     db:release()
-    local untrusted = M.consent(plan, workspace, work)
+    local untrusted = M.consent(plan, workspace, work, false)
     if untrusted then return nil, untrusted end
     return work and work.name or nil, nil
 end

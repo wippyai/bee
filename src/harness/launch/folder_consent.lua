@@ -19,13 +19,22 @@ local function invoke(target: string, request: Object): (unknown, unknown) retur
 function M.prompt(driver: string, profile: string, folder: string): string
     return "Trust this folder for " .. driver .. " · " .. profile .. "?\n" .. folder .. "\nBee remembers your approval for this profile and folder until you revoke it."
 end
-function M.run(plan: resolution.Plan, workspace: string, root_ref: string, subpath: string): string?
+-- run returns why the start is refused. opening is the start the person makes
+-- themself, which either asks them or says why it cannot; a later start of the
+-- same session asks only where it can.
+function M.run(plan: resolution.Plan, workspace: string, root_ref: string, subpath: string, opening: boolean): string?
     local placement = plan.effective_profile.placement
+    local provider = plan.effective_profile.provider
+    local options = provider and provider.options
+    if not options or options.folder_trust ~= "approved-workdir" then return nil end
     if plan.mode ~= "window" or not plan.saved_profile_id or not placement or placement.kind ~= "native" or placement.home ~= "private" then return nil end
+    -- Only the person's own window start asks. An agent's start through the
+    -- gateway asks nothing; its attempt is trusted under a live grant only.
     local actor = security.actor()
     local meta = actor and bounds.object(actor:meta())
-    if not meta or meta.definition_id ~= "bee.harness.app:app" or ctx.get("bee.gateway.binding") ~= nil
-        or not security.can("bee.approvals.decide", workspace) then return nil end
+    if not meta or meta.definition_id ~= "bee.harness.app:app" or ctx.get("bee.gateway.binding") ~= nil then return nil end
+    local asks = security.can("bee.approvals.decide", workspace)
+    if not asks and not opening then return nil end
     local descriptor = plan.choice.descriptor
     local fields = descriptor and bounds.object(descriptor.options.fields)
     local field = fields and bounds.object(fields.folder_trust)
@@ -56,6 +65,7 @@ function M.run(plan: resolution.Plan, workspace: string, root_ref: string, subpa
     db:release()
     if existing_error then return existing_error end
     if existing then return nil end
+    if not asks then return "Folder trust needs your approval, which this start cannot ask for" end
     local target: Object = {parent_grant_id = parent_id, canonical_workdir = physical, driver_binding_ref = plan.choice.binding.binding_id, folder_trust = "approved-workdir"}
     local view, wait_error = ask.person(invoke, ask.changes, {contract_version = 2, workspace_id = workspace,
         idempotency_key = "folder-consent:" .. assert(uuid.v7()), request_kind = "permission", policy = "configuration-setup",

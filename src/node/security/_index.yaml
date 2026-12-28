@@ -198,7 +198,7 @@ entries:
     effect: allow
 - name: private_state_ask
   kind: security.policy
-  groups: [workspace_catalog]
+  groups: [workspace_catalog, bee.hub.security:execution_scope]
   meta:
     comment: Ask whether a folder may be used beside Bee's private state. Bee's own components that make a folder reachable hold it
   policy:

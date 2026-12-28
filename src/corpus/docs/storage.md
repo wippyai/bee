@@ -39,10 +39,12 @@ of the mount (a project inside the person's own folder structure, HOME), or the
 folder to mask does not exist, the launch is refused.
 
 Folders are checked when an application is reviewed, when it is installed,
-updated or restored at node start, and when an attempt is admitted. An
-installed application whose folder has come to reach a private folder is left
-out at node start and the Library shows why. A link changed between a check and
-the use of the path is not seen until the next check. A hard link to a private
+updated or restored at node start, when the node starts one of its windows, and
+when an attempt is admitted. An installed application whose folder has come to
+reach a private folder is not started and the refusal names the reason; at node
+start it is left out and the Library shows why. A link changed between a check
+and the use of the path, also under a window that already runs, is not seen
+until the next check. A hard link to a private
 file, made by someone who could already read it, is not detected.
 
 A native agent runs as the person's OS user and can read and change these

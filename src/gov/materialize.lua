@@ -210,6 +210,22 @@ end
 
 M.private_refusal = admission.private_refusal
 
+-- installed_refusal is why an installed overlay's folders may not be used as
+-- they stand now.
+function M.installed_refusal(owner: string): string?
+    local id = capabilities.record_id(owner)
+    if not id then return "installed overlay owner is invalid" end
+    local record, err = registry.get(id)
+    -- An overlay without capabilities holds no grant record and no folders.
+    if errors.is(err, errors.NOT_FOUND) then return nil end
+    local data = record and bounds.object(record.data) or nil
+    if not data then return "the installed grant record is unavailable: " .. tostring(err) end
+    local volumes = bounds.array(data.volumes or {}, 128)
+    local executors = bounds.array(data.executors or {}, 128)
+    if not volumes or not executors then return "the installed grant record is malformed" end
+    return admission.private_refusal(volumes, executors)
+end
+
 -- Materialize an approved Artifact + Review into the slot's overlay.
 function M.apply(art: artifact.Artifact, review: admission.Review, generation: integer, approval_id: string,
     workspace_folder: Object?): (boolean, Refusal?)

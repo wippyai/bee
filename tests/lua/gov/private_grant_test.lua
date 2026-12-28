@@ -18,6 +18,8 @@ local admission = require("admission")
 local store = require("store")
 local security = require("security")
 local process = require("process")
+local system = require("system")
+local client = require("client")
 type Object = {[string]: unknown}
 
 local OVERLAY = "privategrant"
@@ -126,6 +128,40 @@ local function define_tests()
             test.is_nil((registry.get("app." .. OVERLAY .. ":app")), "the application is not started")
             harness.value(harness.library(workspace, {operation = "remove", slot = OVERLAY}))
             remove(path, beside)
+        end)
+        test.it("starts no window of an installed application whose granted folder has come to reach private state", function()
+            local state = state_folder()
+            local beside = assert(shell("pwd -P"):match("^(.-)/%.wippy/")) .. "/fixture-folders"
+            local workspace, path = harness.isolated(OVERLAY, beside)
+            shell("mkdir -p " .. quote.posix(path .. "/cmd"))
+            local author = harness.author(workspace, OVERLAY)
+            local before = harness.running()
+            local requested = harness.value(harness.deliver(author, OVERLAY, workspace, entries(), "1"))
+            test.eq(harness.settle(author, OVERLAY, workspace, requested, "1").phase, "installed")
+            harness.close_presented(before)
+            local node = assert(system.node.id())
+            local listed = assert(client.call(node, "list", {}))
+            local desktop: string? = nil
+            for _, raw in ipairs(assert(bounds.array(listed.desktops, 256))) do
+                local found = assert(bounds.object(raw))
+                if found.workspace == workspace then desktop = tostring(found.id) end
+            end
+            if not desktop then
+                desktop = tostring(assert(client.call(node, "desktop_create", {workspace = workspace, title = "private"})).desktop)
+            end
+            local function open(): ({[string]: unknown}?, string?)
+                return client.call(node, "open", {app = "app." .. OVERLAY .. ":app", desktop = desktop})
+            end
+            local opened = assert(open())
+            assert(client.call(node, "close", {id = opened.id, force = true}))
+            local climb = path:gsub("/[^/]+", "../"):gsub("%.%./$", "..")
+            shell("rmdir " .. quote.posix(path .. "/cmd") .. " && ln -s " .. quote.line({climb .. state, path .. "/cmd"}))
+            local again, refused = open()
+            harness.close_presented(before)
+            harness.value(harness.library(workspace, {operation = "remove", slot = OVERLAY}))
+            remove(path, beside)
+            test.is_nil(again, "the application is not started")
+            test.contains(tostring(refused), "private state")
         end)
         test.it("reverts an application with a granted command folder through the headless command's own security", function()
             local beside = assert(shell("pwd -P"):match("^(.-)/%.wippy/")) .. "/fixture-folders"

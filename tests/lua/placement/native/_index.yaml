@@ -1527,7 +1527,11 @@ entries:
   - json
   - registry
   - toml
+  - process
   imports:
+    trust_lifetime: bee.placement.native.service:trust_lifetime
+    arrange: bee.tests.placement:arrange
+    types: bee.placement:types
     grants: bee.approvals.grants:store
     authority: bee.harness.profiles.persist:grants
     trust: bee.driver.descriptor:trust

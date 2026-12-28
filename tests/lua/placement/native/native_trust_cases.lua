@@ -19,6 +19,9 @@ local descriptors = require("descriptors")
 local resources = require("resources")
 local grants = require("grants")
 local authority = require("authority")
+local trust_lifetime = require("trust_lifetime")
+local arrange = require("arrange")
+local types = require("types")
 
 local M = {}
 function M.define()
@@ -252,7 +255,7 @@ function M.define()
         native_fixture.shell(quote.line({"sh", "-c", 'printf "%s\\n" "#!/bin/sh" "while [ \\"\\$1\\" != -c ]; do shift; done" "exec sh \\"\\$@\\"" > "$1"; chmod +x "$1"', "write-child", path}))
         return path
     end
-    local function attempt(case: {[string]: unknown}, argv: {string}, options: {[string]: unknown}, session: string?): {[string]: unknown}
+    local function prepare_attempt(case: {[string]: unknown}, argv: {string}, options: {[string]: unknown}, session: string?): string
         local driver = assert(bounds.id(case.driver))
         local profile = session or assert(bounds.id(case.profile))
         local request = native_fixture.retained_launch(native_fixture.OWNER, profile, "driver-trust")
@@ -266,7 +269,26 @@ function M.define()
         launch.executable = shell_child()
         launch.argv = argv
         local prepared = native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "prepare", request))
-        return native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "start", {attempt_id = prepared.attempt_id}))
+        return assert(bounds.id(prepared.attempt_id))
+    end
+    local function attempt(case: {[string]: unknown}, argv: {string}, options: {[string]: unknown}, session: string?): {[string]: unknown}
+        local attempt_id = prepare_attempt(case, argv, options, session)
+        return native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "start", {attempt_id = attempt_id}))
+    end
+    -- claimed is a prepared attempt this process runs, as its runner does.
+    local function claimed(case: {[string]: unknown}, options: {[string]: unknown}): string
+        local attempt_id = prepare_attempt(case, {"-c", "true"}, options)
+        local db = assert(store.open())
+        assert(arrange.put(db, attempt_id, {execution = "starting", fields = {runner_pid = process.pid()},
+            evidence = {kind = "test.claimed", detail = "claimed"}}).ok)
+        db:release()
+        return attempt_id
+    end
+    local function recorded(attempt_id: string): unknown
+        local db = assert(store.open())
+        local row = assert(store.row(db, attempt_id))
+        db:release()
+        return row.trust_json
     end
     local function start(case: {[string]: unknown}, script: string, options: {[string]: unknown}, session: string?): string
         local started = attempt(case, {"-c", script}, options, session)
@@ -395,6 +417,33 @@ trust_level = "trusted"
             end
         end)
     end
+    test.it("records no authored document it could not read back", function()
+        local case = folder_case("agy", "agy-oversized", true)
+        local attempt_id = claimed(case, {folder_trust = "ask"})
+        local db = assert(store.open())
+        local refused = trust_lifetime.bind(db, attempt_id, assert(case.consent) :: grants.Grant, assert(bounds.text(case.home, 512)), mapping_of("agy"),
+            string.rep("x", types.MAX_COMPOSED_CONFIGURATION_BYTES + 1))
+        db:release()
+        test.not_nil((tostring(refused):find("exceeds", 1, true)), tostring(refused))
+        test.is_nil(recorded(attempt_id))
+    end)
+    test.it("reports a corrupt authored document and writes the empty one only for a record without any", function()
+        local case = folder_case("agy", "agy-corrupt", true)
+        local attempt_id = claimed(case, {folder_trust = "ask"})
+        local db = assert(store.open())
+        test.is_nil(trust_lifetime.bind(db, attempt_id, assert(case.consent) :: grants.Grant, assert(bounds.text(case.home, 512)), mapping_of("agy"), '{"a":1}'))
+        seed(case, '{"trustedWorkspaces":["/left"]}')
+        assert(db:execute("UPDATE bee_attempts SET trust_json = json_set(trust_json, '$.document', 5) WHERE attempt_id = ?", {attempt_id}))
+        local failed = trust_lifetime.clear(db, attempt_id)
+        test.not_nil((tostring(failed):find("document", 1, true)), tostring(failed))
+        test.eq(settings(case), '{"trustedWorkspaces":["/left"]}')
+        test.not_nil(recorded(attempt_id))
+        assert(db:execute("UPDATE bee_attempts SET trust_json = json_remove(trust_json, '$.document', '$.published') WHERE attempt_id = ?", {attempt_id}))
+        test.is_nil(trust_lifetime.clear(db, attempt_id))
+        db:release()
+        test.eq(settings(case), "{}")
+        test.is_nil(recorded(attempt_id))
+    end)
     local function listed(case: {[string]: unknown}): string
         return [[grep -q '"]] .. assert(bounds.text(case.path, 4096)) .. [["' "$HOME/.gemini/antigravity-cli/settings.json"]]
     end

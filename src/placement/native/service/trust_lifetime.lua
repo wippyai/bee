@@ -19,13 +19,19 @@ local function recorded(row: store.Row): (Trust?, string?)
     local value = bounds.object((json.decode(tostring(row.trust_json))))
     local mapping, home, grant_id = value and bounds.object(value.mapping), value and bounds.text(value.home, 512), value and bounds.id(value.grant_id)
     if not mapping or not home or not grant_id then return nil, "Invalid recorded folder trust destination" end
-    return {mapping = mapping, home = home, grant_id = grant_id, document = value and bounds.text(value.document, types.MAX_COMPOSED_CONFIGURATION_BYTES)}, nil
+    local document: string? = nil
+    if value and value.document ~= nil then
+        document = bounds.text(value.document, types.MAX_COMPOSED_CONFIGURATION_BYTES)
+        if not document then return nil, "Recorded folder trust document is corrupt" end
+    end
+    return {mapping = mapping, home = home, grant_id = grant_id, document = document}, nil
 end
 -- bind records what the attempt trusts while the consent stands: a revoke
 -- before it refuses the trust, one after it finds it on the attempt. document
 -- is the trust file as authored without the trust, which ending the trust
 -- writes back.
 function M.bind(db: sql.DB, attempt: string, consent: grants.Grant, home: string, mapping: Object, document: string?): string?
+    if document and #document > types.MAX_COMPOSED_CONFIGURATION_BYTES then return "The authored configuration exceeds its bound" end
     local parameters = bounds.object(consent.scope.parameters)
     local encoded = json.encode({grant_id = consent.grant_id, parent_grant_id = parameters and bounds.id(parameters.parent_grant_id), home = home, mapping = mapping, document = document})
     local bound = transaction.write(db, "folder trust", function(tx: sql.Transaction): transaction.Result

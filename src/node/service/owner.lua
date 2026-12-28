@@ -41,6 +41,11 @@ local idle = worker.idle
 
 local function main(saved: unknown)
     if env.get("bee:role") == "client" then return idle() end
+    local folder = assert(system.process.cwd())
+    -- A node that cannot locate its private folders, or runs inside one, does
+    -- not start: it registers nothing and serves nothing.
+    local private = private_check.inside(folder)
+    if private then error("start node in " .. folder .. ": " .. private) end
     local node = assert(system.node.id())
     -- Apps are linked to the owner: an owner that fails takes its apps with
     -- it, so the restarted owner reopens each kept app once. The owner traps
@@ -56,11 +61,6 @@ local function main(saved: unknown)
             error("publish node owner: " .. tostring(publish_error))
         end
     end
-    local folder = assert(system.process.cwd())
-    -- A node that cannot locate its private folders, or runs inside one, does
-    -- not start.
-    local private = private_check.inside(folder)
-    if private then error("start node in " .. folder .. ": " .. private) end
     local home, home_error = workspaces.follow(folder)
     if not home then error("register folder workspace: " .. tostring(home_error)) end
     local home_id = home.id

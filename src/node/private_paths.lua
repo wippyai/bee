@@ -130,10 +130,13 @@ physical() {
     done
     if [ -d "$p" ]; then CDPATH= cd -P -- "$p" && pwd -P; return; fi
     name=${p##*/}
-    case $name in .|..) return 1 ;; esac
     up "$p"
     above=$(physical "$u") || return 1
-    printf '%s/%s\n' "${above%/}" "$name"
+    case $name in
+        .) printf '%s\n' "$above" ;;
+        ..) up "$above"; printf '%s\n' "$u" ;;
+        *) printf '%s/%s\n' "${above%/}" "$name" ;;
+    esac
 }
 same() { [ "$1" = "$2" ] || [ "$1" -ef "$2" ]; }
 candidate=$(physical "$1"); shift

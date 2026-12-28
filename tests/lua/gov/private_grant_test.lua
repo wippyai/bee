@@ -20,6 +20,7 @@ local security = require("security")
 local process = require("process")
 local system = require("system")
 local client = require("client")
+local desktops = require("desktops")
 type Object = {[string]: unknown}
 
 local OVERLAY = "privategrant"
@@ -158,6 +159,7 @@ local function define_tests()
                 local found = assert(bounds.object(raw))
                 if found.workspace == workspace then desktop = tostring(found.id) end
             end
+            local created = desktop == nil
             if not desktop then
                 desktop = tostring(assert(client.call(node, "desktop_create", {workspace = workspace, title = "private"})).desktop)
             end
@@ -171,6 +173,12 @@ local function define_tests()
             local again, refused = open()
             harness.close_presented(before)
             harness.value(harness.library(workspace, {operation = "remove", slot = OVERLAY}))
+            if created then
+                -- The node's desktops are as the case found them.
+                assert(client.call(node, "watch", {}))
+                assert(desktops.close(assert(desktop)))
+                assert(client.call(node, "leave", {}))
+            end
             remove(path, beside)
             test.is_nil(again, "the application is not started")
             test.contains(tostring(refused), "private state")

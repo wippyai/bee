@@ -1003,6 +1003,7 @@ entries:
     materialize: bee.gov:materialize
     admission: bee.gov:admission
     client: bee.node:client
+    desktops: bee.tests.support:desktops
     store: bee.gov:store
 - name: private_grant_test_policy
   kind: security.policy

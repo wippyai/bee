@@ -400,13 +400,13 @@ local function complete_services(receipt: Receipt): Result
         return save(receipt)
     end
     -- The packages are installed; a service that fails belongs to the runtime
-    -- supervisor and its restart policy, and the person reads why.
+    -- supervisor and its restart policy, and its error is kept for the person.
     local failed = service_lifecycle.start(work)
     if failed then receipt.message = "The packages are installed, but " .. failed
     else
         work.phase = "ready"
         receipt.message = receipt.action == "uninstall" and "Dependency removal completed and its services stopped"
-            or "Dependency change completed and its services started"
+            or "Dependency change completed and its services started; whether they keep running was not observed"
     end
     return save(receipt)
 end

@@ -75,3 +75,62 @@ entries:
     test: wippy.test:test
     authority: bee.tests.support:authority
     bounds: bee.drivers.values:bounds
+- name: services_test_policy
+  kind: security.policy.expr
+  meta:
+    type: test_support
+  policy:
+    expression: (action == "events.send" && resource == "supervisor") || (action == "events.subscribe" && resource in ["supervisor",
+      "bee.attention"]) || (action == "system.read" && resource == "supervisor")
+    actions: [events.send, events.subscribe, system.read]
+    resources: '*'
+    effect: allow
+- name: failing_process
+  kind: process.lua
+  source: file://failing_service.lua
+  method: main
+  meta:
+    type: test_support
+- name: finishing_process
+  kind: process.lua
+  source: file://finishing_service.lua
+  method: main
+  meta:
+    type: test_support
+- name: failing
+  kind: process.service
+  meta:
+    type: test_support
+  process: bee.tests.diagnostics:failing_process
+  host: bee:workers
+  lifecycle:
+    auto_start: false
+    restart:
+      max_attempts: 2
+      initial_delay: 10ms
+      max_delay: 20ms
+- name: finishing
+  kind: process.service
+  meta:
+    type: test_support
+  process: bee.tests.diagnostics:finishing_process
+  host: bee:workers
+  lifecycle:
+    auto_start: false
+- name: services_test
+  kind: function.lua
+  meta:
+    type: test
+    suite: bee
+  source: file://services_test.lua
+  method: run
+  modules: [events, system]
+  security:
+    policies:
+    - bee.tests.diagnostics:services_test_policy
+    - bee.tests.diagnostics:person_policy
+  imports:
+    test: wippy.test:test
+    bounds: bee.drivers.values:bounds
+    person: bee.tests.diagnostics:person
+    transitions: bee.diagnostics.service:transitions

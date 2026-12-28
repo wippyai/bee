@@ -1,0 +1,31 @@
+version: '1.0'
+namespace: bee.diagnostics.service
+entries:
+- name: transitions
+  kind: library.lua
+  source: file://transitions.lua
+- name: listener
+  kind: process.lua
+  source: file://listener.lua
+  method: main
+  modules: [events, system, funcs, process, channel, logger]
+  imports:
+    transitions: bee.diagnostics.service:transitions
+    bounds: bee.drivers.values:bounds
+- name: listener_service
+  meta:
+    title: "Diagnostics \xB7 services"
+  kind: process.service
+  process: bee.diagnostics.service:listener
+  host: bee:workers
+  lifecycle:
+    auto_start: true
+    requires:
+    - wippy.bootloader:bootloader.service
+    security:
+      actor:
+        id: bee.diagnostics.services
+      policies:
+      - bee.diagnostics.security:listener
+    restart:
+      max_attempts: 10

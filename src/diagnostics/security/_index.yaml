@@ -9,3 +9,13 @@ entries:
     actions: [db.get]
     resources: [bee:diagnostics_db]
     effect: allow
+- name: listener
+  kind: security.policy.expr
+  meta:
+    comment: The service listener follows the supervisor, keeps a failed service's error and announces the failure
+  policy:
+    expression: (action == "events.subscribe" && resource == "supervisor") || (action == "system.read" && resource == "supervisor")
+      || (action == "funcs.call" && resource == "bee.diagnostics:record") || (action == "events.send" && resource == "bee.attention")
+    actions: [events.subscribe, system.read, funcs.call, events.send]
+    resources: '*'
+    effect: allow

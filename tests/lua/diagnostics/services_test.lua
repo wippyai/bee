@@ -1,0 +1,87 @@
+-- SPDX-License-Identifier: MIT
+local test = require("test")
+local events = require("events")
+local system = require("system")
+local bounds = require("bounds")
+local transitions = require("transitions")
+local person = require("person")
+
+local SENTINEL = "sk-bee-sentinel-service-9d2e"
+local FAILING = "bee.tests.diagnostics:failing"
+local FINISHING = "bee.tests.diagnostics:finishing"
+
+local function state(status: string, details: string?): transitions.State
+    return {id = "test:service", status = status, details = details}
+end
+
+local function start(id: string)
+    assert(events.send("supervisor", "service.start", id))
+end
+
+-- ended waits for the supervisor to report that a started service ran to its
+-- end.
+local function ended(id: string)
+    local subscription = assert(events.subscribe("supervisor", "service.update"))
+    local updates = subscription:channel()
+    start(id)
+    while true do
+        local current = system.supervisor.state(id)
+        if current and current.status == "exited" then break end
+        local _, open = updates:receive()
+        assert(open, "supervisor updates ended")
+    end
+    subscription:close()
+end
+
+local function define_tests()
+    test.describe("service failures", function()
+        test.it("keeps and announces an error reached from a running or starting service", function()
+            local seen: transitions.Seen = {}
+            test.eq(transitions.observe(seen, state("starting")).record, false)
+            local failed = transitions.observe(seen, state("failed", "boom"))
+            test.eq(failed.record, true)
+            test.eq(failed.announce, true)
+            test.eq(transitions.observe(seen, state("failed", "boom")).record, false)
+            test.eq(transitions.observe(seen, state("starting")).record, false)
+            test.eq(transitions.observe(seen, state("running")).record, false)
+            local exited = transitions.observe(seen, state("exited", "boom"))
+            test.eq(exited.record, true)
+            test.eq(exited.announce, true)
+        end)
+        test.it("treats an exit without an error as done", function()
+            local seen: transitions.Seen = {}
+            transitions.observe(seen, state("running"))
+            local done = transitions.observe(seen, state("exited"))
+            test.eq(done.record, false)
+            test.eq(done.announce, false)
+        end)
+        test.it("keeps an error of a stopping service without announcing it", function()
+            local seen: transitions.Seen = {}
+            transitions.observe(seen, state("stopping"))
+            local failed = transitions.observe(seen, state("failed", "stop refused"))
+            test.eq(failed.record, true)
+            test.eq(failed.announce, false)
+        end)
+        test.it("keeps a failed service's text for the person, announces it and leaves a finished one be", function()
+            local subscription = assert(events.subscribe("bee.attention", "service.failed"))
+            local attention = subscription:channel()
+            ended(FINISHING)
+            start(FAILING)
+            local announced = ""
+            while announced ~= FAILING do
+                local event, open = attention:receive()
+                assert(open, "attention events ended")
+                local data = assert(bounds.object(event.data))
+                test.is_nil((tostring(data.service):find(SENTINEL, 1, true)))
+                test.is_true(data.service ~= FINISHING)
+                announced = tostring(data.service)
+            end
+            subscription:close()
+            local held = assert(person.entry("service", FAILING), "the service's error is not kept")
+            test.contains(held.cause, SENTINEL)
+            test.eq(person.entry("service", FINISHING), nil)
+        end)
+    end)
+end
+
+return {run = test.run_cases(define_tests)}

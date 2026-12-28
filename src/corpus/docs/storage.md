@@ -15,6 +15,13 @@ directory of the built binary, `.wippy/diagnostics.db` or the path
 at 4 KiB on a character boundary, keyed by the attempt or service that failed.
 It has no change capture, sync export or workspace mount.
 
+`bee.diagnostics.service:listener` follows the supervisor and keeps the error
+of a service it reports failed, or exited with an error, then raises
+`service.failed` on `bee.attention`, which opens Processes on the watched
+desktops. The supervisor holds no error for a service that ends with an error
+the runtime treats as final (not retryable), such as a plain raised error: it
+reports that service exited, so no cause is kept and no notice follows.
+
 `bee.diagnostics:record` writes it. `bee.diagnostics:read` answers it to a
 caller holding `bee.diagnostics.read`, which of the shell's commands only
 `bee.shell:main` holds; `bee client` does not. Bee puts the text in no tool,

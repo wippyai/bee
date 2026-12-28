@@ -92,7 +92,7 @@ local function transition(ids: {string}, wanted: Transition): string?
             local state = waiting[id] and system.supervisor.state(id) or nil
             if state and state.desired == wanted.desired and state.last_update ~= asked_at[id] and not wanted.settled(state, asked_at[id])
                 and (state.status == "failed" or state.status == "exited") then
-                return "service " .. id .. " did not " .. wanted.action .. ": " .. tostring(state.details or state.status)
+                return "service " .. id .. " did not " .. wanted.action .. ": the supervisor reports it " .. state.status
             end
         end
     end

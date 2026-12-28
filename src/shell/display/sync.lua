@@ -197,6 +197,8 @@ function M.apply(state: State, result: Result)
     elseif result.kind == "labelled" and result.id and result.title then
         local open = state.workspaces_open
         if open then workspace_menu.label(open, result.id, result.title) end
+    elseif result.kind == "unseen" then
+        if result.unseen and not state.failures and display_state.shows_failures(state) then state.failed = true end
     elseif result.kind == "failures" then
         if state.failures then failures.loaded(state.failures, result.failures or {}, result.problem) end
     elseif result.kind == "shown" and result.desktop then

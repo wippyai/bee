@@ -3,7 +3,7 @@ local security = require("security")
 local store = require("store")
 local bounds = require("bounds")
 local M = {}
-type Reply = {ok: boolean, code: string?, entries: unknown?}
+type Reply = {ok: boolean, code: string?, entries: unknown?, unseen: boolean?}
 local READ = "bee.diagnostics.read"
 local RECORD = "bee.diagnostics.record"
 
@@ -21,9 +21,17 @@ function M.record(value: unknown): Reply
     return {ok = true}
 end
 
-function M.recent(): Reply
+-- recent answers the kept failures. With summary it answers only whether any
+-- is new to the person; with seen the person has opened the list.
+function M.recent(value: unknown): Reply
     if not security.can(READ, store.RESOURCE) then return {ok = false, code = "DENIED"} end
-    local entries, problem = store.recent()
+    local request = bounds.object(value)
+    if request and request.summary == true then
+        local unseen, unread = store.unseen()
+        if unread then return {ok = false, code = "STORAGE"} end
+        return {ok = true, unseen = unseen == true}
+    end
+    local entries, problem = store.recent(request ~= nil and request.seen == true)
     if problem then return {ok = false, code = "STORAGE"} end
     return {ok = true, entries = entries}
 end

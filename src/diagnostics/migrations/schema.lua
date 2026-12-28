@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: MIT
 return {
-    TABLES = {"bee_diagnostics"},
+    TABLES = {"bee_diagnostics", "bee_diagnostics_seen"},
     STATEMENTS = {
         [[CREATE TABLE bee_diagnostics (
             seq INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -14,5 +14,6 @@ return {
             truncated INTEGER NOT NULL CHECK (truncated IN (0, 1))
         )]],
         "CREATE INDEX bee_diagnostics_subject ON bee_diagnostics (subject_kind, subject_id, seq)",
+        "CREATE TABLE bee_diagnostics_seen (id INTEGER PRIMARY KEY CHECK (id = 1), seq INTEGER NOT NULL)",
     },
 }

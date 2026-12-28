@@ -64,6 +64,33 @@ local function define_tests()
             test.eq(failed.record, true)
             test.eq(failed.announce, false)
         end)
+        test.it("announces a failure reached after a missed update, and a new run's failure", function()
+            local seen: transitions.Seen = {}
+            transitions.observe(seen, {id = "test:missed", status = "exited", run = "1:0"})
+            local missed = transitions.observe(seen, {id = "test:missed", status = "failed", details = "boom", run = "2:0"})
+            test.eq(missed.record, true)
+            test.eq(missed.announce, true)
+            local again = transitions.observe(seen, {id = "test:missed", status = "failed", details = "boom", run = "3:0"})
+            test.eq(again.record, true)
+            test.eq(again.announce, true)
+        end)
+        test.it("decides from the update it received, though the service has already moved on", function()
+            local subscription = assert(events.subscribe("bee.attention", "service.failed"))
+            local attention = subscription:channel()
+            local id = "test:restarted-before-read"
+            assert(events.send("supervisor", "service.update", id, {id = id, status = "failed",
+                details = "refused " .. SENTINEL, started_at = 1, retry_count = 1}))
+            assert(events.send("supervisor", "service.update", id, {id = id, status = "running", started_at = 2, retry_count = 2}))
+            local announced = ""
+            while announced ~= id do
+                local event, open = attention:receive()
+                assert(open, "attention events ended")
+                announced = tostring(assert(bounds.object(event.data)).service)
+            end
+            subscription:close()
+            local held = assert(person.entry("service", id), "the failure that passed is not kept")
+            test.contains(held.cause, SENTINEL)
+        end)
         test.it("keeps a failed service's text for the person, announces it and leaves a finished one be", function()
             local subscription = assert(events.subscribe("bee.attention", "service.failed"))
             local attention = subscription:channel()

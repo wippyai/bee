@@ -25,6 +25,14 @@ local function hold(state: transitions.State)
     end
 end
 
+-- reported is the state an update or the supervisor's list carries. started is
+-- in seconds since the Unix epoch.
+local function reported(id: string, value: {[string]: unknown}, started: integer?): transitions.State
+    local details = value.details
+    return {id = id, status = tostring(value.status), details = details ~= nil and tostring(details) or nil,
+        run = tostring(started) .. ":" .. tostring(value.retry_count)}
+end
+
 local function main()
     local lifecycle = assert(process.events())
     local subscription = assert(events.subscribe("supervisor", "service.update"))
@@ -38,7 +46,9 @@ local function main()
         end
     end
     for _, state in ipairs(assert(system.supervisor.states())) do
-        observe({id = state.id, status = state.status, details = state.details and tostring(state.details)})
+        local held = assert(bounds.object(state))
+        local started = bounds.count(held.started_at)
+        observe(reported(state.id, held, started and started // 1000000000))
     end
     while true do
         local selected = channel.select({updates:case_receive(), lifecycle:case_receive()})
@@ -46,10 +56,10 @@ local function main()
             if selected.value.kind == process.event.CANCEL then break end
         else
             if not selected.ok then error("supervisor updates ended") end
-            local state = system.supervisor.state(tostring(selected.value.path))
-            if state then
-                observe({id = state.id, status = state.status, details = state.details and tostring(state.details)})
-            end
+            -- The update carries the state it announces; the service may have
+            -- moved on since.
+            local update = bounds.object(selected.value.data)
+            if update then observe(reported(tostring(selected.value.path), update, bounds.count(update.started_at))) end
         end
     end
     subscription:close()

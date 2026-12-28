@@ -94,6 +94,7 @@ local function display(target: string, saved: Saved?, launch: Launch?, requested
 
     local upgrading = false
     actions.connect(state, state.desktop)
+    if own then actions.check_failures(state) end
     paint(state)
     if saved then seam.call("bee.shell.shell.resumed") end
     local quit_on_replay = false

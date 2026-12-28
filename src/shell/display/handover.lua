@@ -12,7 +12,7 @@ type Binding = {ok: boolean, problem: string?, vanished: boolean?}
 -- connection (another node, or before the owner came back) is dropped.
 type Result = {kind: string, problem: string?, state: client.State?, id: string?, title: string?,
     view: tty.Viewport?, desktop: string?, node: string?, generation: integer?, fullscreen: boolean?,
-    following: string?, bound: channel.Channel<Binding>?, failures: {failures.Entry}?}
+    following: string?, bound: channel.Channel<Binding>?, failures: {failures.Entry}?, unseen: boolean?}
 -- A command bee runs with: the app command name and the words after it.
 type Launch = {name: string, arguments: {string}}
 type SavedWindow = {id: string, handle: string}

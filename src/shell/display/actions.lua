@@ -320,10 +320,21 @@ function M.browse_node(state: State, node: string?)
     end)
 end
 
+-- check_failures asks whether the node kept a failure the person has not
+-- opened, which a shell started after it shows as its notice.
+function M.check_failures(state: State)
+    run(state, function(): Result
+        local raw, call_error = funcs.call("bee.diagnostics:recent", {summary = true})
+        local reply = bounds.object(raw)
+        return {kind = "unseen", unseen = not call_error and reply ~= nil and reply.ok == true and reply.unseen == true}
+    end)
+end
+
 -- load_failures reads the node's kept failures for the open panel.
 function M.load_failures(state: State)
     run(state, function(): Result
-        local raw, call_error = funcs.call("bee.diagnostics:recent", {})
+        -- Opening the list is how the person sees what it holds.
+        local raw, call_error = funcs.call("bee.diagnostics:recent", {seen = true})
         local reply = bounds.object(raw)
         if call_error or not reply or reply.ok ~= true then
             return {kind = "failures", problem = "The node's failures cannot be read"}

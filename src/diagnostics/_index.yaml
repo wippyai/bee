@@ -31,7 +31,7 @@ entries:
 - name: recent
   kind: function.lua
   meta:
-    comment: Answers the kept failures and their raw causes, newest first, to a caller allowed bee.diagnostics.read
+    comment: Answers the kept failures and their raw causes, newest first, or whether any is new to the person, to a caller allowed bee.diagnostics.read
   source: file://methods.lua
   method: recent
   modules: [security]

@@ -53,14 +53,22 @@ function M.record(subject: Subject, failure: Failure): (boolean, string?)
     return true, nil
 end
 
--- recent is what the ring holds, newest first.
-function M.recent(): ({Entry}?, string?)
+-- recent is what the ring holds, newest first. With seen, the person has
+-- opened that list: nothing in it counts as new afterwards.
+function M.recent(seen: boolean?): ({Entry}?, string?)
     local db, open_error = open()
     if not db then return nil, open_error end
-    local rows, query_error = db:query("SELECT subject_kind, subject_id, stage, label, reason, recorded_at, cause, truncated FROM bee_diagnostics ORDER BY seq DESC LIMIT ?",
+    local rows, query_error = db:query("SELECT seq, subject_kind, subject_id, stage, label, reason, recorded_at, cause, truncated FROM bee_diagnostics ORDER BY seq DESC LIMIT ?",
         {M.MAX_ENTRIES})
+    local mark_error: unknown = nil
+    local newest = rows and rows[1]
+    if seen and newest then
+        local _, failed = db:execute("INSERT INTO bee_diagnostics_seen (id, seq) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET seq = excluded.seq", {newest.seq})
+        mark_error = failed
+    end
     db:release()
     if not rows then return nil, "read diagnostics: " .. tostring(query_error) end
+    if mark_error then return nil, "mark diagnostics seen: " .. tostring(mark_error) end
     local entries: {Entry} = {}
     for _, row in ipairs(rows) do
         entries[#entries + 1] = {kind = tostring(row.subject_kind), id = tostring(row.subject_id), stage = tostring(row.stage),
@@ -68,5 +76,16 @@ function M.recent(): ({Entry}?, string?)
             cause = tostring(row.cause), truncated = row.truncated == 1}
     end
     return entries, nil
+end
+
+-- unseen reports whether a cause was kept since the person last opened the
+-- list. It reads no cause.
+function M.unseen(): (boolean?, string?)
+    local db, open_error = open()
+    if not db then return nil, open_error end
+    local rows, query_error = db:query("SELECT 1 FROM bee_diagnostics WHERE seq > COALESCE((SELECT seq FROM bee_diagnostics_seen WHERE id = 1), 0) LIMIT 1")
+    db:release()
+    if not rows then return nil, "read diagnostics: " .. tostring(query_error) end
+    return #rows > 0, nil
 end
 return M

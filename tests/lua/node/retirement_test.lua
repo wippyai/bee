@@ -29,6 +29,25 @@ local function service(updates: events.Subscription, id: string, target: string)
         assert(selected.channel ~= deadline and selected.ok, "service did not become " .. target)
     end
 end
+-- running is every service the supervisor runs now.
+local function running(): {string}
+    local ids: {string} = {}
+    for _, state in ipairs(assert(system.supervisor.states())) do
+        if state.status == "running" then ids[#ids + 1] = state.id end
+    end
+    return ids
+end
+-- resume starts the alias owner and every service that stopped with it.
+local function resume(updates: events.Subscription, services: {string})
+    assert(events.send("supervisor", "service.start", THREADS))
+    service(updates, THREADS, "running")
+    for _, id in ipairs(services) do
+        if assert(system.supervisor.state(id)).status ~= "running" then
+            assert(events.send("supervisor", "service.start", id))
+            service(updates, id, "running")
+        end
+    end
+end
 local function replace(entry: registry.Entry)
     local changes = assert(registry.snapshot()):changes()
     assert(changes:update(entry))
@@ -109,6 +128,7 @@ local function define_tests()
         end)
         test.it("fences a pending retirement from a new alias generation", function()
             local updates = assert(events.subscribe("supervisor", "service.update"))
+            local services = running()
             assert(events.send("supervisor", "service.stop", THREADS))
             service(updates, THREADS, "stopped")
             local workspace = string.rep("d", 32)
@@ -138,7 +158,7 @@ local function define_tests()
                 changes:close()
                 db:release()
             end)
-            assert(events.send("supervisor", "service.start", THREADS))
+            resume(updates, services)
             updates:close()
             if not passed then error(tostring(problem)) end
         end)
@@ -155,6 +175,7 @@ local function define_tests()
             data.source = 'return {run = function() return {ok = false, error = {code = "BUSY", message = "alias owner busy", retryable = true}, replayed = false} end}'
             refused.data = data
             replace(refused)
+            local services = running()
             assert(events.send("supervisor", "service.stop", THREADS))
             service(updates, THREADS, "stopped")
             local passed, problem = pcall(function()
@@ -203,7 +224,7 @@ local function define_tests()
                 db:release()
             end)
             replace(original)
-            assert(events.send("supervisor", "service.start", THREADS))
+            resume(updates, services)
             updates:close()
             process.unlisten(inbox)
             if not passed then error(tostring(problem)) end

@@ -175,7 +175,9 @@ subscription without importing unrelated home state.
 A file the driver's folder trust names has one writer per launch.
 Materialization composes it from the login initializer or the delivery that
 targets it, applies the trust the person's consent admits, and publishes it
-once; nothing a CLI wrote there is read. It has no retained digest: the attempt
+once; nothing a CLI wrote there is read. A login initializer applies when the
+launch delivers a login or the retained home marked for that source holds its
+login file, as after a sign-in inside it. The composed file has no retained digest: the attempt
 records the document without the trust, and ending the trust writes that back. Setup configuration is
 copied as admitted, or created empty only when its host declaration marks it as
 a composition base. Bee's generated provider configuration is then composed by

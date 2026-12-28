@@ -261,11 +261,12 @@ function M.prepare(db: sql.DB, request: types.Spec, attempt_id: string, generati
             -- An initializer for the trust file is an input of its composition,
             -- neither written nor bound on its own.
             local own_files: {formats.Initializer} = {}
+            local trust_initializer: formats.Initializer? = nil
             for _, item in ipairs(login_file.initialize) do
                 if not trust_mapping or item.path ~= trust_mapping.file then
                     own_files[#own_files + 1] = item
-                elseif delivered.value ~= nil or item.on_missing_login == true then
-                    trust_input = item.content
+                else
+                    trust_initializer = item
                 end
             end
             login_file.initialize = own_files
@@ -316,6 +317,17 @@ function M.prepare(db: sql.DB, request: types.Spec, attempt_id: string, generati
                         writebacks[#writebacks + 1] = {name = secret.name, source_digest = tostring(delivered.source_digest), path = item.path}
                     end
                 end
+            end
+            -- A login initializer describes a home that has a login: the one
+            -- delivered now, or the one this session's retained home holds.
+            if trust_initializer then
+                local held = delivered.value ~= nil
+                if not held and replayed then
+                    local retained, held_error = homes.login_held(selected_home_path, source)
+                    if retained == nil then return denied(held_error or "file login refused") end
+                    held = retained
+                end
+                if held or trust_initializer.on_missing_login == true then trust_input = trust_initializer.content end
             end
             evidence(db, attempt_id, "credential.materialized", label .. " file login " .. (replayed and "retained" or (delivered.value and "seeded" or "unseeded")))
         elseif not delivered.value then

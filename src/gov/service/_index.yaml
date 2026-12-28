@@ -27,7 +27,7 @@ entries:
       short: Restore an installed application's previous version without a display
       security:
         actor: {id: bee.gov.recovery}
-        policies: [bee.gov:recovery_command_policy]
+        policies: [bee.gov:recovery_command_policy, bee.node.security:private_state_ask]
 - name: recovery
   kind: process.lua
   source: file://../reconcile.lua

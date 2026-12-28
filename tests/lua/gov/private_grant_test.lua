@@ -15,6 +15,9 @@ local files = require("capabilities")
 local materialize = require("materialize")
 local test_fixtures = require("test_fixtures")
 local admission = require("admission")
+local store = require("store")
+local security = require("security")
+local process = require("process")
 type Object = {[string]: unknown}
 
 local OVERLAY = "privategrant"
@@ -37,18 +40,24 @@ local function state_folder(): string
     return shell("cd -P -- " .. quote.posix(database:match("^(.*)/[^/]*$") or ".") .. " && pwd -P")
 end
 
-local function entries(): {Object}
+local function entries(capability: string?, parameters: Object?): {Object}
     local bytes = assert(json.encode(guide.example())):gsub("app%.hello", "app." .. OVERLAY)
     local pack = assert(json.decode(bytes)) :: {Object}
     local application = assert(bounds.object((assert(bounds.object(pack[1].meta))).application))
-    application.capabilities = {{capability = "workspace.files.read",
-        parameters = {subpath = "cmd"}, reason = "Read the commands"}}
+    application.capabilities = {{capability = capability or "workspace.files.read",
+        parameters = parameters or {subpath = "cmd"}, reason = "Read the commands"}}
     return pack
 end
 
 local function refusal(folder: Object, subpath: string, writable: boolean): string?
     local volume = assert(files.volume("app.notes:app", folder, subpath, writable))
     return materialize.private_refusal({volume}, {})
+end
+
+-- remove drops a case's workspace folder, and the folder beside the suites
+-- once it holds no other.
+local function remove(path: string, beside: string)
+    shell("rm -rf " .. quote.posix(path) .. " && { rmdir " .. quote.posix(beside) .. " 2>/dev/null || true; }")
 end
 
 local function define_tests()
@@ -116,7 +125,46 @@ local function define_tests()
             test.is_nil((registry.get("app." .. OVERLAY .. ":cmd")), "its volume is not materialized")
             test.is_nil((registry.get("app." .. OVERLAY .. ":app")), "the application is not started")
             harness.value(harness.library(workspace, {operation = "remove", slot = OVERLAY}))
-            shell("rm " .. quote.posix(path .. "/cmd") .. " && rmdir " .. quote.line({path, beside}))
+            remove(path, beside)
+        end)
+        test.it("reverts an application with a granted command folder through the headless command's own security", function()
+            local beside = assert(shell("pwd -P"):match("^(.-)/%.wippy/")) .. "/fixture-folders"
+            local workspace, path = harness.isolated(OVERLAY, beside)
+            shell("mkdir -p " .. quote.posix(path .. "/cmd"))
+            local author = harness.author(workspace, OVERLAY)
+            local before = harness.running()
+            local requested = harness.value(harness.deliver(author, OVERLAY, workspace,
+                entries("process.exec", {command = "make", directory = "cmd"}), "1"))
+            test.eq(harness.settle(author, OVERLAY, workspace, requested, "1").phase, "installed")
+            harness.close_presented(before)
+            -- The installed version is also the one to go back to, so the
+            -- command admits it again against its command folder.
+            local slot: admission.Slot = {workspace = workspace, name = OVERLAY}
+            local installed = assert((store.get_install(slot)))
+            local first = assert(installed.applied_digest)
+            assert((store.cas_install(slot, installed.generation, {
+                previous_digest = first, set_previous = true,
+                previous_review = assert(installed.applied_review), set_previous_review = true,
+                bump_generation = false,
+            })))
+            local command = assert(bounds.object(assert(bounds.object(assert(registry.get("bee.gov.service:recovery_cli")).meta)).command))
+            local declared = assert(bounds.object(command.security))
+            local policies: {security.Policy} = {}
+            for _, id in ipairs(assert(bounds.array(declared.policies, 16))) do
+                policies[#policies + 1] = assert(security.policy(tostring(id)))
+            end
+            local actor = assert(security.new_actor(tostring(assert(bounds.object(declared.actor)).id)))
+            local events = assert(process.events())
+            local pid = assert(process.with_context({}):with_actor(actor):with_scope(security.new_scope(policies))
+                :spawn_monitored("bee.gov.service:recovery_cli", "bee:workers", {"revert", workspace .. "/" .. OVERLAY}))
+            while true do
+                local event = assert((events:receive()))
+                if event.kind == process.event.EXIT and tostring(event.from) == tostring(pid) then break end
+            end
+            local row = assert((store.get_install(slot)))
+            test.eq(row.applied_digest, first, "the command went back: " .. tostring(row.problem and row.problem.message))
+            harness.value(harness.library(workspace, {operation = "remove", slot = OVERLAY}))
+            remove(path, beside)
         end)
         test.it("asks no approval for an application whose granted folder leads into the state folder", function()
             local state = state_folder()
@@ -139,7 +187,7 @@ local function define_tests()
             test.is_nil((registry.get("app." .. OVERLAY .. ":cmd")), "no volume reaches the state folder")
             local volume = fs.get("app." .. OVERLAY .. ":cmd")
             test.is_nil(volume, "the database cannot be read through a granted folder")
-            shell("rm " .. quote.posix(path .. "/cmd") .. " && rmdir " .. quote.line({path, beside}))
+            remove(path, beside)
         end)
     end)
 end

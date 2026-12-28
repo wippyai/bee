@@ -985,7 +985,7 @@ entries:
   kind: function.lua
   source: file://private_grant_test.lua
   method: run
-  modules: [registry, json, env, fs, exec]
+  modules: [registry, json, env, fs, exec, security, process]
   meta: {type: test, suite: bee, timeout: 240s}
   security:
     policies:
@@ -1002,6 +1002,7 @@ entries:
     capabilities: bee.gov:capabilities
     materialize: bee.gov:materialize
     admission: bee.gov:admission
+    store: bee.gov:store
 - name: private_grant_test_policy
   kind: security.policy
   meta: {type: test_support}

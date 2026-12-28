@@ -39,6 +39,7 @@ local describe, relay = replies.describe, replies.relay
 M.get = observation.get
 M.await = observation.await
 M.join = observation.join
+M.waits = observation.waits
 M.history = observation.history
 
 function M.source_identity(raw: unknown): Reply
@@ -570,7 +571,7 @@ end
 
 for _, name in ipairs({"open", "run", "send", "await", "join", "get", "list", "history", "cancel", "close", "remove", "rename", "catalog"}) do
     local local_method = M[name]
-    M[name] = function(raw: unknown): Reply
+    local routed = function(raw: unknown): Reply
         local input = object(raw)
         if not input or input.node == nil then return local_method(raw) end
         local node = bounds.id(input.node)
@@ -581,5 +582,9 @@ for _, name in ipairs({"open", "run", "send", "await", "join", "get", "list", "h
         local reply = remote.call(node, name, request)
         return {ok = reply.ok == true, value = reply.value, error = object(reply.error)}
     end
+    -- A bounded call is the calling session's wait wherever it is answered.
+    if name == "await" or name == "join" then
+        M[name] = function(raw: unknown): Reply return observation.held(name, raw, routed) end
+    else M[name] = routed end
 end
 return M

@@ -20,6 +20,7 @@ type Ask = (string, {[string]: unknown}) -> caller.Reply
 
 M.MAX_PAGES = 16
 M.MAX_HISTORY_ITEMS = 64
+M.MAX_WAIT_REFS = 64
 M.UNCONTROLLED = "Session control is not allowed by this bee"
 
 type Fault = {code: string, message: string, retry: string, operation_key: string?}
@@ -32,7 +33,10 @@ type TurnState = "queued" | "starting" | "working" | "ready" | "failed" | "block
 type Turn = {work: sessions.Work, input: string, state: TurnState, text: string, progress: string?, cancel_key: string?, segments: {[string]: string}?, tools: {[string]: string}?, diagnostics: string?}
 type Verb = "close" | "remove" | "rename"
 type Unsent = {text: string, key: string}
-type Conversation = {review: waiting.Review?, node: string?, read_only: boolean?, peer_scope: string?, session: sessions.Session, turns: {Turn}, details: boolean?, access: {string}?, profile: string?, unsent: Unsent?, notice: string, thread_cursor: integer?, keys: {[string]: string}?}
+-- Wait is why a session's turn is quiet, and Waits names it per session.
+type Wait = "person" | "reply"
+type Waits = {[string]: Wait}
+type Conversation = {review: waiting.Review?, wait_reason: Wait?, node: string?, read_only: boolean?, peer_scope: string?, session: sessions.Session, turns: {Turn}, details: boolean?, access: {string}?, profile: string?, unsent: Unsent?, notice: string, thread_cursor: integer?, keys: {[string]: string}?}
 
 local function describe(fault: Fault?): string
     if not fault then return "sessions contract returned no reason" end
@@ -312,6 +316,36 @@ local function look(turn: Turn, read_only: boolean?): string?
     else turn.state = state.phase == "queued" and "queued" or state.phase == "reserved" and "starting" or "working" end
     return nil
 end
+
+-- wait_label words a wait as a session's state.
+function M.wait_label(wait: Wait?): string?
+    if wait == "person" then return "waiting for you" end
+    if wait == "reply" then return "waiting for a reply" end
+    return nil
+end
+
+-- waits reads why each of this bee's sessions is quiet.
+function M.waits(refs: {string}): (Waits?, string?)
+    local found: Waits = {}
+    for first = 1, #refs, M.MAX_WAIT_REFS do
+        local batch: {string} = {}
+        for index = first, math.min(#refs, first + M.MAX_WAIT_REFS - 1) do batch[#batch + 1] = refs[index] end
+        local raw, err = funcs.call("bee.threads.sessions.binding:waits", {sessions = batch})
+        if err then return nil, tostring(err) end
+        local reply = bounds.object(raw)
+        local value = reply and reply.ok == true and bounds.object(reply.value)
+        local waits = value and bounds.object(value.waits)
+        if not waits then
+            local fault = reply and bounds.object(reply.error)
+            return nil, fault and bounds.text(fault.message, 512) or "session waits are unavailable"
+        end
+        for session, wait in pairs(waits) do
+            if wait == "person" then found[session] = "person" elseif wait == "reply" then found[session] = "reply" end
+        end
+    end
+    return found, nil
+end
+
 -- Reads the session snapshot and observes each unsettled turn without waiting.
 function M.refresh(conv: Conversation): boolean
     local current, fault = conv.session:get()
@@ -326,6 +360,10 @@ function M.refresh(conv: Conversation): boolean
         end
     end
     observe_thread(conv)
+    if not conv.node then
+        local found, err = M.waits({conv.session:ref()})
+        if found then conv.wait_reason = found[conv.session:ref()] else conv.notice = err or conv.notice end
+    end
     local thread = conv.session.snapshot.thread_ref
     if not conv.node and thread then
         local review, err = waiting.read(thread)

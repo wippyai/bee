@@ -518,6 +518,16 @@ entries:
             - quorum
       output: *reply
     hive_alias: session_join
+- name: waits
+  kind: function.lua
+  source: file://owner.lua
+  method: waits
+  modules: *owner_modules
+  imports: *owner_imports
+  security:
+    policies:
+    - bee.threads.security:sessions_owner
+    - bee.threads.security:store
 - name: get
   kind: function.lua
   source: file://owner.lua
@@ -1413,7 +1423,7 @@ entries:
 - name: observation
   kind: library.lua
   source: file://observation.lua
-  modules: [hash, sql, time]
+  modules: [hash, logger, sql, time]
   imports:
     access: bee.threads.service:access
     bounds: bee.drivers.values:bounds

@@ -1,0 +1,332 @@
+-- MIT. A session describes why its turn is quiet: an approval it asked of the
+-- person, or a bounded await or join it has in flight.
+local test = require("test")
+local funcs = require("funcs")
+local security = require("security")
+local cdc = require("cdc")
+local time = require("time")
+local bounds = require("bounds")
+local harness = require("harness")
+
+local WORKSPACE = string.rep("9", 32)
+local CALLER_POLICY = "bee.tests.threads:session_wait_caller"
+local OWNER = "bee.threads.sessions.binding:"
+type Object = {[string]: unknown}
+
+local function agent(session: string): funcs.Executor
+    local actor = assert(security.new_actor(session, {workspace_id = WORKSPACE}))
+    local policy = assert(security.policy(CALLER_POLICY))
+    local request = assert(security.policy("bee.security.approvals:approval_request_policy"))
+    return assert(funcs.new():with_actor(actor):with_scope(security.new_scope({policy, request})))
+end
+
+local function reply_of(raw: unknown, err: unknown): Object
+    if err then error(tostring(err)) end
+    return assert(bounds.object(raw))
+end
+
+local function value_of(reply: Object): Object
+    if reply.ok ~= true then
+        local fault = bounds.object(reply.error)
+        error("owner refused: " .. tostring(fault and fault.message))
+    end
+    return assert(bounds.object(reply.value))
+end
+
+local function start(session: string, method: string, request: Object): funcs.Future
+    local future, err = agent(session):async(OWNER .. method, request)
+    if err or not future then error("async " .. method .. ": " .. tostring(err)) end
+    return future
+end
+
+local function returned(future: funcs.Future): Object
+    local _, open = future:response():receive()
+    if not open then error("owner call closed without a reply") end
+    local result, err = future:result()
+    if err or not result then error("owner call: " .. tostring(err)) end
+    return reply_of(result:data(), nil)
+end
+
+-- recorded runs body and hands it the committed changes of the recorded waits,
+-- subscribed before body starts any call.
+local function recorded(body: (next_change: (string) -> ()) -> ())
+    local stream = assert(cdc.stream("bee:changes", {tables = {"bee_session_waits"}, ops = {"insert", "delete"}}))
+    local changes = assert(stream:channel())
+    local function next_change(op: string)
+        local change, open = changes:receive()
+        assert(open, "the change stream closed")
+        test.eq(assert(bounds.object(change)).op, op)
+    end
+    local ok, problem = pcall(body, next_change)
+    stream:close()
+    if not ok then error(problem, 0) end
+end
+
+local function journal(): harness.Client return harness.session_owner(WORKSPACE) end
+
+local function new_session(owner: harness.Client, route: Object?): string
+    return tostring(harness.value(owner:call("session_create", {operation_key = harness.key(), route = route})).session)
+end
+
+local function send(owner: harness.Client, session: string): string
+    return tostring(harness.value(owner:call("work_send", {session = session, operation_key = harness.key(), input = "work"})).work)
+end
+
+local function accept(owner: harness.Client, session: string): string
+    send(owner, session)
+    local reserved = harness.value(owner:call("turn_reserve", {session = session, operation_key = harness.key()}))
+    local pulled = harness.value(owner:call("turn_pull", {turn = reserved.turn, claim = reserved.claim}))
+    harness.value(owner:call("turn_accept", {turn = reserved.turn, claim = reserved.claim,
+        input_digest = pulled.input_digest, checkpoint = {}, operation_key = harness.key()}))
+    return tostring(reserved.turn)
+end
+
+local function execute(statement: string, params: {unknown})
+    local db = harness.open()
+    harness.execute(db, statement, params)
+    db:release()
+end
+
+local function quiet(turn: string)
+    execute("UPDATE bee_session_turns SET last_progress_at_ms = 1 WHERE turn_ref = ?", {turn})
+end
+
+local function waits(session: string): integer
+    local db = harness.open()
+    local rows = harness.query(db, "SELECT COUNT(*) AS count FROM bee_session_waits WHERE session_ref = ?", {session})
+    db:release()
+    return assert(bounds.count(rows[1].count))
+end
+
+local function describe(owner: harness.Client, session: string): Object
+    return harness.value(owner:call("session_describe", {session = session}))
+end
+
+local function shows(owner: harness.Client, session: string, activity: string, wait: string?)
+    local current = describe(owner, session)
+    test.eq(current.activity, activity)
+    test.eq(current.wait, wait)
+    if activity ~= "stalled" then test.is_nil(current.activity_evidence) end
+end
+
+local function ask(session: string): Object
+    return value_of(reply_of(agent(session):call("bee.approvals.binding:request", {workspace_id = WORKSPACE, idempotency_key = harness.key(),
+        policy = "agent-access", request_kind = "permission", prompt = {text = "Allow the command?"},
+        proposal = {kind = "operation", ref = "bee.tests.threads:command", revision = "r1", payload = {}}})))
+end
+
+local function withdraw(session: string, asked: Object)
+    value_of(reply_of(agent(session):call("bee.approvals.binding:withdraw", {approval_id = asked.approval_id,
+        expected_revision = asked.revision, proposal_digest = asked.proposal_digest})))
+end
+
+-- blocked is a session with a quiet accepted turn and another session's work
+-- it can await.
+local function blocked(owner: harness.Client): (string, string, string)
+    local session = new_session(owner, nil)
+    local turn = accept(owner, session)
+    quiet(turn)
+    return session, turn, send(owner, new_session(owner, nil))
+end
+
+local function define_tests()
+    test.describe("Session wait reasons", function()
+        test.it("shows a working turn without a reason and a quiet one as stalled", function()
+            local owner = journal()
+            local session = new_session(owner, nil)
+            local turn = accept(owner, session)
+            shows(owner, session, "working", nil)
+            quiet(turn)
+            shows(owner, session, "stalled", nil)
+        end)
+
+        test.it("waits for the person while an approval the session asked for is pending", function()
+            local owner = journal()
+            local session = new_session(owner, nil)
+            quiet(accept(owner, session))
+            local asked = ask(session)
+            shows(owner, session, "working", "person")
+            withdraw(session, asked)
+            shows(owner, session, "stalled", nil)
+        end)
+
+        test.it("waits for the person without a turn and past neither expiry nor another session", function()
+            local owner = journal()
+            local session, other = new_session(owner, nil), new_session(owner, nil)
+            local asked = ask(session)
+            shows(owner, session, "idle", "person")
+            shows(owner, other, "idle", nil)
+            execute("UPDATE bee_approval_requests SET expires_ms = 1 WHERE approval_id = ?", {asked.approval_id})
+            shows(owner, session, "idle", nil)
+        end)
+
+        test.it("keeps a blocked session blocked while its approval is pending", function()
+            local owner = journal()
+            local session = new_session(owner, nil)
+            local turn = accept(owner, session)
+            local asked = ask(session)
+            execute("UPDATE bee_session_turns SET last_progress_at_ms = 0 WHERE turn_ref = ?", {turn})
+            shows(owner, session, "blocked", nil)
+            withdraw(session, asked)
+        end)
+
+        test.it("waits for a reply past the quiet period and clears the wait when the work settles", function()
+            local owner = journal()
+            local session, turn, work = blocked(owner)
+            recorded(function(next_change)
+                local call = start(session, "await", {subject = work, timeout_ms = 20000})
+                next_change("insert")
+                shows(owner, session, "working", "reply")
+                local peer = harness.value(owner:call("work_describe", {work = work})).session
+                local reserved = harness.value(owner:call("turn_reserve", {session = peer, operation_key = harness.key()}))
+                local pulled = harness.value(owner:call("turn_pull", {turn = reserved.turn, claim = reserved.claim}))
+                harness.value(owner:call("turn_accept", {turn = reserved.turn, claim = reserved.claim,
+                    input_digest = pulled.input_digest, checkpoint = {}, operation_key = harness.key()}))
+                harness.value(owner:call("work_settle", {turn = reserved.turn, claim = reserved.claim,
+                    result = {state = "succeeded", schema = "bee:Text@1", value = {text = "done"}}, operation_key = harness.key()}))
+                test.eq(value_of(returned(call)).tag, "ready")
+                next_change("delete")
+            end)
+            test.eq(waits(session), 0)
+            shows(owner, session, "working", nil)
+            quiet(turn)
+            shows(owner, session, "stalled", nil)
+        end)
+
+        test.it("shows the approval over the reply when a session has both", function()
+            local owner = journal()
+            local session, _, work = blocked(owner)
+            recorded(function(next_change)
+                local call = start(session, "await", {subject = work, timeout_ms = 2000})
+                next_change("insert")
+                local asked = ask(session)
+                shows(owner, session, "working", "person")
+                withdraw(session, asked)
+                shows(owner, session, "working", "reply")
+                returned(call)
+                next_change("delete")
+            end)
+        end)
+
+        test.it("clears the wait when the call times out", function()
+            local owner = journal()
+            local session, _, work = blocked(owner)
+            recorded(function(next_change)
+                local call = start(session, "await", {subject = work, timeout_ms = 300})
+                next_change("insert")
+                test.eq(value_of(returned(call)).tag, "pending")
+                next_change("delete")
+            end)
+            test.eq(waits(session), 0)
+        end)
+
+        test.it("clears the wait when the awaited work is cancelled", function()
+            local owner = journal()
+            local session, _, work = blocked(owner)
+            recorded(function(next_change)
+                local call = start(session, "await", {subject = work, timeout_ms = 20000})
+                next_change("insert")
+                harness.value(owner:call("work_cancel", {work = work, operation_key = harness.key(), reason = "stop"}))
+                test.eq(value_of(returned(call)).tag, "ready")
+                next_change("delete")
+            end)
+            test.eq(waits(session), 0)
+        end)
+
+        -- A killed call runs no more code, so its record ends at its deadline.
+        test.it("bounds the wait of a killed call by the call's timeout", function()
+            local owner = journal()
+            local session, _, work = blocked(owner)
+            recorded(function(next_change)
+                local call = start(session, "await", {subject = work, timeout_ms = 3000})
+                next_change("insert")
+                call:cancel()
+                local db = harness.open()
+                local rows = harness.query(db, "SELECT deadline_ms FROM bee_session_waits WHERE session_ref = ?", {session})
+                db:release()
+                test.is_true(assert(bounds.count(rows[1].deadline_ms)) <= math.floor(time.now():unix_nano() / 1000000) + 3000)
+            end)
+        end)
+
+        test.it("clears the wait when the call is refused", function()
+            local owner = journal()
+            local session = new_session(owner, nil)
+            local missing = "bw:" .. assert(session:match("^bs:([^:]+):")) .. ":" .. WORKSPACE .. ":missing"
+            recorded(function(next_change)
+                local reply = returned(start(session, "await", {subject = missing, timeout_ms = 20000}))
+                test.is_false(reply.ok)
+                next_change("insert")
+                next_change("delete")
+            end)
+            test.eq(waits(session), 0)
+        end)
+
+        test.it("records a join as the session's wait until it returns", function()
+            local owner = journal()
+            local session, _, work = blocked(owner)
+            recorded(function(next_change)
+                local call = start(session, "join", {works = {work}, timeout_ms = 300, operation_key = harness.key()})
+                next_change("insert")
+                shows(owner, session, "working", "reply")
+                test.eq(value_of(returned(call)).tag, "pending")
+                next_change("delete")
+            end)
+            test.eq(waits(session), 0)
+        end)
+
+        test.it("ends the wait of an attempt another attempt replaces", function()
+            local owner = journal()
+            local session = new_session(owner, {delivery = "hook", provider = "claude"})
+            harness.value(owner:call("session_attach", {session = session, attempt_id = "first", operation_key = harness.key()}))
+            local work = send(owner, new_session(owner, nil))
+            recorded(function(next_change)
+                local call = start(session, "await", {subject = work, timeout_ms = 2000})
+                next_change("insert")
+                shows(owner, session, "idle", "reply")
+                harness.value(owner:call("session_attach", {session = session, attempt_id = "second", operation_key = harness.key()}))
+                next_change("delete")
+                shows(owner, session, "idle", nil)
+                returned(call)
+            end)
+        end)
+
+        test.it("ignores a wait past its deadline or from an earlier owner lifetime", function()
+            local owner = journal()
+            local session, _, work = blocked(owner)
+            recorded(function(next_change)
+                local call = start(session, "await", {subject = work, timeout_ms = 2000})
+                next_change("insert")
+                execute("UPDATE bee_session_waits SET deadline_ms = 1 WHERE session_ref = ?", {session})
+                shows(owner, session, "stalled", nil)
+                execute("UPDATE bee_session_waits SET deadline_ms = 9007199254740991, owner_epoch = owner_epoch + 1 WHERE session_ref = ?", {session})
+                shows(owner, session, "stalled", nil)
+                returned(call)
+                next_change("delete")
+            end)
+        end)
+
+        test.it("records no wait for a read without a timeout", function()
+            local owner = journal()
+            local session, _, work = blocked(owner)
+            recorded(function(next_change)
+                value_of(reply_of(agent(session):call(OWNER .. "await", {subject = work, timeout_ms = 0})))
+                value_of(returned(start(session, "await", {subject = work, timeout_ms = 1})))
+                next_change("insert")
+                next_change("delete")
+            end)
+        end)
+
+        test.it("answers the wait reasons of the sessions asked about", function()
+            local owner = journal()
+            local asking, idle = new_session(owner, nil), new_session(owner, nil)
+            local asked = ask(asking)
+            local value = value_of(reply_of(agent(idle):call(OWNER .. "waits", {sessions = {asking, idle}})))
+            local found = assert(bounds.object(value.waits))
+            test.eq(found[asking], "person")
+            test.is_nil(found[idle])
+            withdraw(asking, asked)
+        end)
+    end)
+end
+
+return test.run_cases(define_tests)

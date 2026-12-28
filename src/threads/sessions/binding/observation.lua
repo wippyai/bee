@@ -8,6 +8,7 @@ local transaction = require("transaction")
 local hash = require("hash")
 local cancellation = require("cancellation")
 local time = require("time")
+local logger = require("logger")
 local protocol = require("protocol")
 local removal = require("removal")
 local resolution = require("resolution")
@@ -100,6 +101,59 @@ local function timeout_of(request: Object): integer?
     local timeout = bounds.count(request.timeout_ms)
     if not timeout or timeout > protocol.MAX_TIMEOUT_MS then return nil end
     return timeout
+end
+
+-- awaited_subjects is what an await or join request waits on, as far as it
+-- names refs; the call itself refuses a request that is not one.
+local function awaited_subjects(operation: string, request: Object): {string}
+    local named = operation == "await" and {request.subject} or bounds.array(request.works, 64) or {}
+    local subjects: {string} = {}
+    for _, raw in ipairs(named) do
+        local subject = ref(raw)
+        if subject then subjects[#subjects + 1] = subject end
+    end
+    return subjects
+end
+
+-- held runs a bounded await or join as the calling session's recorded wait,
+-- from the call's start to its return, however the call ends.
+function M.held(operation: string, raw_request: unknown, method: (unknown) -> Reply): Reply
+    local request = bounds.object(raw_request)
+    local timeout = request and timeout_of(request)
+    local who = access.sessions_principal()
+    if not request or not timeout or timeout == 0 or not who or not who.id:match("^bs:") then return method(raw_request) end
+    local operation_key = key(request.operation_key)
+    local begun = replies.write(function(tx: sql.Transaction, caller: Principal): Result
+        return session_store.begin_wait(tx, caller, operation, awaited_subjects(operation, request), timeout)
+    end)
+    if not begun.ok then return replies.answer(begun, operation_key) end
+    local value = bounds.object(begun.value)
+    local wait = value and bounds.id(value.wait)
+    if not wait then return method(raw_request) end
+    local ran, reply = pcall(method, raw_request)
+    local ended = replies.write(function(tx: sql.Transaction, _: Principal): Result return session_store.end_wait(tx, wait) end)
+    if not ended.ok then logger:warn("Session wait stays recorded until its deadline", {wait = wait, cause = tostring(ended.message)}) end
+    if not ran then error(reply, 0) end
+    return reply
+end
+
+-- waits answers why each named session the caller may read is quiet.
+function M.waits(raw_request: unknown): Reply
+    local request, refused = request_input(raw_request)
+    if not request then return assert(refused) end
+    local sessions = bounds.array(request.sessions, session_store.MAX_SCAN)
+    if not sessions or bounds.fields(request, {"sessions"}) then return fail("INVALID", "waits reads a bounded list of sessions") end
+    return replies.answer(replies.read(function(tx: sql.Transaction, who: Principal): Result
+        local found: Object = table.create(0, 1)
+        for _, raw in ipairs(sessions) do
+            local session = ref(raw)
+            if not session then return transaction.failure("INVALID_ARGUMENT", "sessions must be session refs") end
+            local current, unread = session_store.describe(tx, access.visible(who, session), session)
+            if current then found[session] = current.wait
+            elseif unread and unread.code ~= "NOT_FOUND" then return unread end
+        end
+        return transaction.success({waits = found}, false)
+    end))
 end
 
 -- finish_removal completes a removal the session's close waited for.

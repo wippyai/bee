@@ -8,6 +8,7 @@ local transaction = require("transaction")
 local reader = require("reader")
 local titles = require("titles")
 local records = require("records")
+local approvals = require("approvals")
 local M = {}
 type Result = transaction.Result
 type Row = {[string]: unknown}
@@ -18,11 +19,14 @@ type ActiveTurn = {turn: string, claim: string, work: string, owner_epoch: integ
 type Consumption = {provider_steps: integer, tool_calls: integer, tokens: integer, wall_time_ms: integer}
 type LastResult = {work: string, outcome: string, summary: string, at: string}
 type Quiet = {kind: "quiet", turn: string, last_progress_at_ms: integer, quiet_period_ms: integer, quiet_for_ms: integer}
+-- Wait is why a session's turn is quiet: a request that waits for the person,
+-- or a bounded await or join in flight.
+type Wait = "person" | "reply"
 type Description = {session: string, thread_ref: string, thread_shared: boolean, workspace: string, removal_requested: boolean,
     removal_history: boolean, active_turn: ActiveTurn?, last_result: LastResult?, title: string, name: string?, state: string, route: Route,
     revision: integer, created_at: string, updated_at: string, queued: integer, active: integer, execution_running: boolean,
     terminal_input: journal.TerminalInput?, settled: integer, uncertain: integer, recovery_blocked: integer,
-    activity: "idle" | "working" | "blocked" | "stalled", activity_evidence: Quiet?, budget_consumption: Consumption, head_sequence: integer}
+    activity: "idle" | "working" | "blocked" | "stalled", activity_evidence: Quiet?, wait: Wait?, budget_consumption: Consumption, head_sequence: integer}
 type Creation = {thread_id: string, title: string, route: Row, operation_key: string}
 type Page = {items: {string}, next: string?}
 local failure = records.failure
@@ -114,6 +118,7 @@ function M.attach(tx: sql.Transaction, who: Principal, session_ref: string, atte
     local _, _, refused = records.append(tx, session, op, "session.attached", session_ref, session.revision + 1, {attempt_id = attempt})
     if refused then return refused end
     local update_error = journal.attach_session(tx, route_json, op.now, session_ref)
+        or journal.delete_waits(tx, session_ref)
     if update_error then return storage(update_error) end
     return records.finish(tx, op, session_ref, {session = session_ref, operation = op.ref, attempt_id = attempt})
 end
@@ -194,14 +199,28 @@ function M.describe(tx: sql.Transaction, workspace: string?, session_ref: string
     local activity: "idle" | "working" | "blocked" | "stalled" = "idle"
     if counts.queued > 0 or counts.reserved + counts.accepted > 0 then activity = "working" end
     if uncertain > 0 or recovery_blocked > 0 or (terminal_input == "held" and session.state == "active" and not turn) then activity = "blocked" end
+    local shared, shared_error = journal.thread_shared(tx, session.thread_id, session_ref)
+    if shared == nil then return nil, storage(shared_error or "read thread sharing") end
+    local wait: Wait? = nil
+    if activity ~= "blocked" then
+        local asked, asked_error = approvals.session_waiting(tx, session_ref, not shared and session.thread_id or nil, records.now_ms())
+        if asked == nil then return nil, storage(asked_error or "read session approvals") end
+        if asked then wait = "person"
+        else
+            local live, live_error = journal.live_waits(tx, session_ref, turn and turn.turn_ref, epoch, records.now_ms())
+            local count = live and records.integer(live.count)
+            if not count then return nil, storage(live_error or "read session waits") end
+            if count > 0 then wait = "reply" end
+        end
+    end
     local checkpoint, checkpoint_error = journal.checkpoint(turn and turn.checkpoint_json)
     if checkpoint_error then return nil, failure("INTERNAL", checkpoint_error) end
     local evidence: Quiet? = nil
     if activity == "working" and turn and turn.phase == "accepted" and turn.owner_epoch == epoch then
         local progress = turn.last_progress_at_ms
         local quiet = progress and math.max(0, records.now_ms() - progress)
-        if not progress or progress < 1 or not quiet then activity = "blocked"
-        elseif quiet >= QUIET_PERIOD_MS then
+        if not progress or progress < 1 or not quiet then activity, wait = "blocked", nil
+        elseif quiet >= QUIET_PERIOD_MS and not wait then
             activity = "stalled"
             evidence = {kind = "quiet", turn = turn.turn_ref, last_progress_at_ms = progress, quiet_period_ms = QUIET_PERIOD_MS, quiet_for_ms = quiet}
         end
@@ -210,8 +229,6 @@ function M.describe(tx: sql.Transaction, workspace: string?, session_ref: string
     if not used then return nil, usage_failure end
     local removal, removal_history, removal_error = journal.removal_requested(tx, session_ref)
     if removal == nil then return nil, storage(removal_error or "read session removal") end
-    local shared, shared_error = journal.thread_shared(tx, session.thread_id, session_ref)
-    if shared == nil then return nil, storage(shared_error or "read thread sharing") end
     return {session = session.session_ref, thread_ref = session.thread_id, thread_shared = shared, workspace = session.workspace_id,
         removal_requested = removal, removal_history = removal_history == true,
         active_turn = turn and {turn = turn.turn_ref, claim = turn.claim_token, work = turn.work_ref, owner_epoch = turn.owner_epoch,
@@ -220,7 +237,43 @@ function M.describe(tx: sql.Transaction, workspace: string?, session_ref: string
         revision = session.revision, created_at = session.created_at, updated_at = session.updated_at,
         queued = counts.queued, active = counts.reserved + counts.accepted, settled = counts.settled, uncertain = uncertain,
         execution_running = counts.accepted > 0 and recovery_blocked == 0, recovery_blocked = recovery_blocked, terminal_input = terminal_input,
-        activity = activity, activity_evidence = evidence, budget_consumption = used, head_sequence = head_sequence}, nil
+        activity = activity, activity_evidence = evidence, wait = wait, budget_consumption = used, head_sequence = head_sequence}, nil
+end
+
+-- begin_wait records that the calling session is in a bounded await or join
+-- until end_wait. A caller that is no session records nothing.
+function M.begin_wait(tx: sql.Transaction, who: Principal, operation: string, subjects: {string}, timeout_ms: integer): Result
+    local session, session_error = journal.session(tx, who.id, nil)
+    if session_error then return storage(session_error) end
+    if not session then return transaction.success({}, false) end
+    local epoch, stopped = records.current_epoch(tx)
+    if not epoch then return assert(stopped) end
+    local turn, turn_error = journal.active_turn(tx, session.session_ref)
+    if turn_error then return storage(turn_error) end
+    local subjects_json, encode_error = records.encode(subjects)
+    if not subjects_json then return failure("INVALID_ARGUMENT", encode_error or "awaited subjects are invalid") end
+    local wait_id = records.allocate_id()
+    local now = records.now_ms()
+    local write_error = journal.delete_dead_waits(tx, session.session_ref, epoch, now)
+        or journal.insert_wait(tx, wait_id, session.session_ref, turn and turn.turn_ref, operation, subjects_json, epoch, now + timeout_ms)
+    if write_error then return storage(write_error) end
+    return transaction.success({wait = wait_id}, false)
+end
+
+-- end_wait ends a recorded wait. A call that returns to the turn that made it
+-- is that turn's progress; a wait already ended for it changes nothing.
+function M.end_wait(tx: sql.Transaction, wait_id: string): Result
+    local row, row_error = journal.wait(tx, wait_id)
+    if row_error then return storage(row_error) end
+    if not row then return transaction.success({}, false) end
+    local turn, turn_error = journal.active_turn(tx, tostring(row.session_ref))
+    if turn_error then return storage(turn_error) end
+    local write_error = journal.delete_wait(tx, wait_id)
+    if not write_error and turn and turn.turn_ref == row.turn_ref then
+        write_error = journal.turn_progress(tx, records.now_ms(), turn.turn_ref, turn.owner_epoch)
+    end
+    if write_error then return storage(write_error) end
+    return transaction.success({}, false)
 end
 
 -- scan pages the sessions of the principal's workspace and of those a host
@@ -298,6 +351,11 @@ function M.transition(tx: sql.Transaction, who: Principal, session_ref: string, 
     if exited then
         local refused = settle_exited(tx, session, op, exited)
         if refused then return refused end
+        local route = records.object(records.decode_json(session.route_json))
+        if route and route.native_attempt_id == exited then
+            local waits_error = journal.delete_waits(tx, session_ref)
+            if waits_error then return storage(waits_error) end
+        end
     end
     local revision, sequence = session.revision, nil
     if target ~= session.state then
@@ -309,6 +367,7 @@ function M.transition(tx: sql.Transaction, who: Principal, session_ref: string, 
         sequence = appended
         if target == "closed" then
             local interval_error = journal.end_intervals(tx, session_ref, appended)
+                or journal.delete_waits(tx, session_ref)
             if interval_error then return storage(interval_error) end
         end
     end

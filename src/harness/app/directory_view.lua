@@ -29,16 +29,15 @@ function M.actions(item: protocol.SessionSnapshot): {frame.Button}
     }
 end
 
--- state names what the session is doing in a word a person reads at a glance.
--- A session needs the person only while a request of its thread waits in
--- Needs you.
-local function state(item: protocol.SessionSnapshot, waiting: boolean): string
+-- state names what the session is doing in words a person reads at a glance.
+local function state(item: protocol.SessionSnapshot, wait: agents.Wait?): string
     local base: string
     if item.lifecycle == "closed" then base = "closed"
     elseif item.lifecycle == "closing" then base = "closing"
-    elseif waiting then base = "needs you"
+    elseif wait == "person" then base = assert(agents.wait_label(wait))
     elseif item.lifecycle == "suspended" then base = "stopped · resumes on its next message"
     elseif item.activity == "blocked" and item.last_result and item.last_result.outcome == "failed" then base = "stopped · waits for your prompt"
+    elseif wait then base = assert(agents.wait_label(wait))
     elseif item.activity == "working" or item.activity == "stalled" or item.activity == "blocked" then base = item.activity
     else base = "idle" end
     if item.lifecycle ~= "closed" and item.queue_count and item.queue_count > 0 then
@@ -81,7 +80,7 @@ end
 
 function M.draw(width: integer, height: integer, preferences: appearance.Preferences,
     rows: {protocol.SessionSnapshot}, selected: integer, status: string, filtered: boolean, workspaces: {[string]: agents.Workspace}?,
-    show_closed: boolean?, waiting: {[string]: boolean}?): Frame
+    show_closed: boolean?, waits: agents.Waits?): Frame
     local painter = frame.new(width, height, preferences)
     local work = frame.layout(painter, false, true).work
     frame.header(painter, "SESSIONS", tostring(#rows) .. (#rows == 1 and " session" or " sessions") .. (filtered and " · this workspace" or "") .. (show_closed and " · closed shown" or ""))
@@ -96,7 +95,7 @@ function M.draw(width: integer, height: integer, preferences: appearance.Prefere
             frame.line(painter, y, "Bee · " .. bee, painter.theme.muted)
             y, previous_bee = y + 1, bee
         end
-        frame.row(painter, y, frame.tagged(width, text.bound(agents.label(item.provider, item.title), 512), state(item, waiting ~= nil and waiting[item.session] == true)), index == selected, "session", index, item.session, nil, true, 2)
+        frame.row(painter, y, frame.tagged(width, text.bound(agents.label(item.provider, item.title), 512), state(item, waits and waits[item.session])), index == selected, "session", index, item.session, nil, true, 2)
         frame.row_actions(painter, {kind = "session", index = index, key = item.session, selected = index == selected, actions = M.actions(item)})
         frame.line(painter, y + 1, text.bound(detail_line(item, workspaces and home and workspaces[home] or nil), 512), painter.theme.muted)
         y = y + 2

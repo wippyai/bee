@@ -43,6 +43,7 @@ local function kept_rows(session: string): integer
         "SELECT COUNT(*) AS count FROM bee_sessions WHERE session_ref = ?",
         "SELECT COUNT(*) AS count FROM bee_session_work WHERE session_ref = ?",
         "SELECT COUNT(*) AS count FROM bee_session_turns WHERE session_ref = ?",
+        "SELECT COUNT(*) AS count FROM bee_session_waits WHERE session_ref = ?",
         "SELECT COUNT(*) AS count FROM bee_session_work_cancellations c JOIN bee_session_work w ON w.work_ref = c.work_ref WHERE w.session_ref = ?",
         "SELECT COUNT(*) AS count FROM bee_session_traits WHERE session_ref = ?",
         "SELECT COUNT(*) AS count FROM bee_session_trait_intervals WHERE session_ref = ?",
@@ -66,6 +67,8 @@ local function seed_session_state(session: string, thread: string)
         {invocation, harness.key(), session})
     harness.execute(db, "INSERT INTO bee_session_hook_originals(record_ref, invocation_id, session_ref, trait_id, grant_id, original_json) VALUES (?, ?, ?, 'trait', 'grant', '{}')",
         {"record-" .. harness.key(), invocation, session})
+    harness.execute(db, "INSERT INTO bee_session_waits(wait_id, session_ref, operation, subjects_json, owner_epoch, deadline_ms) VALUES (?, ?, 'await', '{}', 1, 1)",
+        {harness.key(), session})
     db:release()
     -- A carrier checkpoint belongs to an attempt the lifecycle admits; the
     -- checkpoint alone is what removal must forget.

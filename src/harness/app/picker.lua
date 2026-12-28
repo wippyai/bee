@@ -31,7 +31,6 @@ local confirmation = require("confirmation")
 local terminal_view = require("terminal_view")
 local text = require("text")
 local restore_view = require("restore_view")
-local waiting = require("waiting")
 local M = {}
 type Channel = channel.Channel
 type Object = {[string]: unknown}
@@ -93,7 +92,7 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
     -- The sessions list, or the catalog of agents while it is open. applied
     -- stays in the status line until the next key.
     local directory: {Snapshot} = {}
-    local waiting_map: {[string]: boolean} = {}
+    local waits: agents.Waits = {}
     local workspace_names: {[string]: agents.Workspace} = {}
     local filtered, show_closed = false, false
     local catalog_open, searching, show_unavailable = false, false, false
@@ -140,12 +139,13 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
         selected = within(selected, #listed.items)
         dirty = true
     end
-    local function read_waiting(rows: {Snapshot}): {[string]: boolean}
-        local pending: {[string]: boolean} = {}
+    local function read_waits(rows: {Snapshot}): (agents.Waits, string?)
+        local refs: {string} = {}
         for _, row in ipairs(rows) do
-            if not row.node and row.lifecycle ~= "closed" and row.thread_ref and waiting.read(row.thread_ref) then pending[row.session] = true end
+            if not row.node and row.lifecycle ~= "closed" then refs[#refs + 1] = row.session end
         end
-        return pending
+        local found, err = agents.waits(refs)
+        return found or {}, err
     end
     -- sessions_read reads the sessions and the workspaces they live in. With
     -- local_only the other bees' rows stay as they are shown.
@@ -157,12 +157,12 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
             for _, row in ipairs(directory) do if row.node then kept[#kept + 1] = row end end
         end
         return function(serial: integer): Show
-            local function showing(rows: {Snapshot}, names: {[string]: agents.Workspace}): () -> ()
-                local pending = read_waiting(rows)
+            local function showing(rows: {Snapshot}, names: {[string]: agents.Workspace}): (() -> (), string?)
+                local found, unread = read_waits(rows)
                 return function()
                     if catalog_open then directory = rows else show_rows(rows) end
-                    waiting_map, workspace_names = pending, names
-                end
+                    waits, workspace_names = found, names
+                end, unread
             end
             local rows, names, failure = directory_reader.load({
                 directory = function(node: string?, workspace: string?, closed: boolean)
@@ -178,7 +178,7 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
                     status, dirty = applied ~= "" and applied or "Reading other bees…", true
                 end) end
             end, kept)
-            local show = showing(rows, names)
+            local show, unread = showing(rows, names)
             return function(): string?
                 show()
                 local current = conversation
@@ -187,7 +187,7 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
                     for _, row in ipairs(rows) do if row.session == current.session:ref() and row.node == current.node then current.peer_scope = row.peer_scope end end
                     current.read_only = current.peer_scope == nil or current.peer_scope == "list"
                 end
-                return failure
+                return failure or unread
             end
         end
     end
@@ -244,7 +244,7 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
                 if conversation ~= current then return end
                 session_busy, dirty = false, true
                 if removed == current then leave_session(); return end
-                local snapshot = current.session.snapshot
+                local snapshot: Snapshot = current.session.snapshot
                 snapshot.node, snapshot.peer_scope = current.node, current.peer_scope
                 local at = row_of(directory, snapshot)
                 if at then directory[at] = snapshot end
@@ -500,7 +500,7 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
             client.review(launch, conversation.review)
             return session_view.draw(width, height, preferences, conversation, draft, line, directory, sidebar_mark)
         elseif not catalog_open and details then return directory_view.details(width, height, preferences, details.entry, details.access, details.profile)
-        elseif not catalog_open then return directory_view.draw(width, height, preferences, directory, selected, line, filtered, workspace_names, show_closed, waiting_map)
+        elseif not catalog_open then return directory_view.draw(width, height, preferences, directory, selected, line, filtered, workspace_names, show_closed, waits)
         elseif launching then return restore_view.draw(width, height, preferences, status, "Starting Agent", "Esc back") end
         return view.draw(width, height, preferences, listed, selected, status, opening, show_unavailable, query, sort, searching)
     end
@@ -639,7 +639,12 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
         elseif event.channel == results then event.value()
         elseif event.channel == attention_changed then
             local raised = bounds.object(event.value)
-            if raised and bounds.member(raised.kind, {"approval.requested", "approval.changed"}) and not (catalog_open or editing or allowances or starting) then load(true) end
+            if raised and bounds.member(raised.kind, {"approval.requested", "approval.changed"}) and not (catalog_open or editing or allowances or starting) then
+                load(true)
+                if conversation then
+                    if session_busy then refresh_pending = true else start_task(refresh) end
+                end
+            end
         elseif event.channel == peers_changed then
             local kind, source = event.value.kind, event.value.path
             if kind == "barrier" then barrier = bounds.id(source)

@@ -121,8 +121,9 @@ function M.draw(width: integer, height: integer, preferences: appearance.Prefere
     local closed, controlled = snapshot.lifecycle == "closed", agents.controls(conv.node, conv.peer_scope)
     frame.header(painter, "SESSION", (conv.node and (machines.read()[conv.node] or "another machine") .. " · " or "") .. text.bound(agents.label(snapshot.provider, snapshot.title), 128))
     if height >= 3 then
-        local badge = snapshot.activity .. (snapshot.queue_count > 0 and (" · " .. tostring(snapshot.queue_count) .. " queued") or "")
-        frame.badge(painter, 2, 2, badge, ACTIVITY_ROLE[snapshot.activity])
+        local wait = agents.wait_label(conv.wait_reason)
+        local badge = (wait or snapshot.activity) .. (snapshot.queue_count > 0 and (" · " .. tostring(snapshot.queue_count) .. " queued") or "")
+        frame.badge(painter, 2, 2, badge, conv.wait_reason == "person" and "warn" or wait and "accent" or ACTIVITY_ROLE[snapshot.activity])
         if snapshot.lifecycle ~= "active" then frame.put(painter, #badge + 5, 2, snapshot.lifecycle, width - #badge - 6, theme.muted) end
     end
     if height >= 7 then frame.line(painter, 3, shown and message_draft.describe(shown) .. " · read-only" or "Conversation · " .. (snapshot.provider or "Agent"), theme.muted) end

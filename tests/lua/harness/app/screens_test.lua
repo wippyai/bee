@@ -71,7 +71,7 @@ local function frames(width: integer, height: integer): {Shown}
     local look = appearance.defaults()
     local function add(name: string, view: {rows: {string}, hits: {frame.Hit}, controls: frame.Controls?}) shown[#shown + 1] = {name = name, view = view} end
     local rows = sessions()
-    add("sessions", directory_view.draw(width, height, look, rows, 2, "Refreshed", false, WORKSPACES, false, {[rows[1].session] = true}))
+    add("sessions", directory_view.draw(width, height, look, rows, 2, "Refreshed", false, WORKSPACES, false, {[rows[1].session] = "person"}))
     add("sessions, end of the list", directory_view.draw(width, height, look, rows, 6, "", true, WORKSPACES, true, nil))
     add("sessions, question", directory_view.draw(width, height, look, rows, 1, agents.removal_message("Fix API", "active", false), false, WORKSPACES, false, nil))
     add("sessions, none", directory_view.draw(width, height, look, {}, 0, "", false))
@@ -333,6 +333,29 @@ local function define_tests()
                 local name = assert(expected:match("^== ([^\n]*)"))
                 test.eq(seen[name], expected)
             end
+        end)
+        test.it("say on the directory row and the conversation header what a session waits for", function()
+            local look = appearance.defaults()
+            local row = fixtures.fixture_snapshot("bs:n:" .. ONE .. ":waiting", "Ship it", "working", 0)
+            local function text(view: {rows: {string}}, wanted: string): string
+                for _, line in ipairs(view.rows) do
+                    local plain = tty.text.plain(line)
+                    if plain:find(wanted, 1, true) then return plain end
+                end
+                return ""
+            end
+            for _, case in ipairs({{wait = "person", label = "waiting for you"}, {wait = "reply", label = "waiting for a reply"}}) do
+                local listed = directory_view.draw(90, 20, look, {row}, 1, "", false, WORKSPACES, false, {[row.session] = case.wait})
+                test.contains(text(listed, "Ship it"), case.label)
+                local open = conversation(row, {})
+                open.wait_reason = case.wait
+                local shown = session_view.draw(90, 20, look, open, typed(""), "")
+                test.contains(tty.text.plain(shown.rows[2]), case.label)
+                test.eq(text(shown, "working"), "")
+            end
+            local closed = fixtures.fixture_snapshot("bs:n:" .. ONE .. ":done", "Done", "idle", 0, "closed")
+            local listed = directory_view.draw(90, 20, look, {closed}, 1, "", false, WORKSPACES, true, {[closed.session] = "reply"})
+            test.contains(text(listed, "Done"), "closed")
         end)
         test.it("show why an agent could not start in full, above the footer", function()
             local reason = "UNAVAILABLE: the folder of this profile is on a disk that is not mounted; mount it, or choose another folder in the profile, then start the agent again"

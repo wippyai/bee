@@ -806,3 +806,26 @@ entries:
     actions: [db.get]
     resources: [bee.tests.threads:migration_test_db]
     effect: allow
+- name: session_wait_caller
+  kind: security.policy
+  meta:
+    type: test_support
+    comment: A workspace agent calling the Sessions owner's await and join, asking the person and reading wait reasons
+  policy:
+    actions: [funcs.call]
+    resources: [bee.threads.sessions.binding:await, bee.threads.sessions.binding:join, bee.threads.sessions.binding:waits,
+      bee.approvals.binding:request, bee.approvals.binding:withdraw]
+    effect: allow
+- name: session_wait_test
+  kind: function.lua
+  source: file://session_wait_test.lua
+  method: run
+  meta:
+    type: test
+    suite: bee
+    timeout: 120s
+  modules: [funcs, security, sql, cdc, time]
+  imports:
+    test: wippy.test:test
+    harness: bee.tests.threads:harness
+    bounds: bee.drivers.values:bounds

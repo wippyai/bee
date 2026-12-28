@@ -55,3 +55,4 @@ entries:
     reader: bee.threads.persist:reader
     titles: bee.app:titles
     records: bee.threads.service:work_records
+    approvals: bee.approvals.persist:store

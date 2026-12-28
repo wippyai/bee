@@ -318,6 +318,17 @@ local STATEMENTS: {string} = {
   CHECK((phase='reserved' AND accept_record_id IS NULL AND settle_record_id IS NULL) OR (phase='accepted' AND accept_record_id IS NOT NULL AND settle_record_id IS NULL) OR (phase='settled' AND accept_record_id IS NOT NULL AND settle_record_id IS NOT NULL))
 )]],
     [[CREATE UNIQUE INDEX bee_session_live_turn ON bee_session_turns(session_ref) WHERE phase IN ('reserved','accepted')]],
+    -- One row per bounded await or join a session has in flight.
+    [[CREATE TABLE bee_session_waits (
+  wait_id TEXT PRIMARY KEY,
+  session_ref TEXT NOT NULL REFERENCES bee_sessions(session_ref),
+  turn_ref TEXT,
+  operation TEXT NOT NULL CHECK(operation IN ('await','join')),
+  subjects_json TEXT NOT NULL,
+  owner_epoch INTEGER NOT NULL CHECK(owner_epoch > 0),
+  deadline_ms INTEGER NOT NULL CHECK(deadline_ms > 0)
+)]],
+    [[CREATE INDEX bee_session_waits_session ON bee_session_waits(session_ref)]],
     [[CREATE TABLE bee_session_work_cancellations (
   work_ref TEXT PRIMARY KEY REFERENCES bee_session_work(work_ref),
   operation_ref TEXT NOT NULL UNIQUE,
@@ -392,6 +403,7 @@ M.TABLES = {
     "bee_session_traits",
     "bee_session_operations",
     "bee_session_work_cancellations",
+    "bee_session_waits",
     "bee_session_turns",
     "bee_session_work",
     "bee_sessions",

@@ -233,6 +233,15 @@ end
 function M.waiting(tx: sql.Transaction, thread_id: string, now: integer): ({unknown}?, string?)
     return query(tx, "SELECT approval_id, proposal_json, prompt_json FROM bee_approval_requests WHERE thread_id = ? AND state = 'pending' AND expires_ms > ? AND COALESCE(json_extract(contract_json, '$.presentation'), 'inbox') = 'inbox' ORDER BY created_at, approval_id LIMIT 1", {thread_id, now})
 end
+-- session_waiting says whether a request of the session waits for the person:
+-- one it asked, or one of the given thread that names no asking session.
+function M.session_waiting(tx: sql.Transaction, session_ref: string, thread_id: string?, now: integer): (boolean?, string?)
+    local rows, err = query(tx, "SELECT approval_id FROM bee_approval_requests WHERE state = 'pending' AND expires_ms > ? " ..
+        "AND COALESCE(json_extract(contract_json, '$.presentation'), 'inbox') = 'inbox' " ..
+        "AND (requesting_session = ? OR (requesting_session IS NULL AND thread_id = ?)) LIMIT 1", {now, session_ref, thread_id or sql.NULL})
+    if err or not rows then return nil, err or "read session approvals" end
+    return #rows > 0, nil
+end
 function M.attention_target(tx: sql.Transaction, workspace: string, now: integer): (unknown?, string?)
     local rows, err = query(tx, "SELECT approval_id, prompt_json FROM bee_approval_requests WHERE workspace_id = ? AND state = 'pending' AND expires_ms > ? AND COALESCE(json_extract(contract_json, '$.presentation'), 'inbox') = 'inbox' ORDER BY created_at DESC, approval_id DESC LIMIT 1", {workspace, now})
     if err or not rows then return nil, err or "read attention target" end

@@ -287,6 +287,38 @@ function M.turn_progress(tx: sql.Transaction, now_ms: integer, turn_ref: string,
         "WHERE turn_ref = ? AND owner_epoch = ? AND phase = 'accepted'", {now_ms, turn_ref, owner_epoch}, "record live turn progress")
 end
 
+function M.insert_wait(tx: sql.Transaction, wait_id: string, session_ref: string, turn_ref: string?, operation: string,
+    subjects_json: string, owner_epoch: integer, deadline_ms: integer): string?
+    return execute(tx, "INSERT INTO bee_session_waits (wait_id, session_ref, turn_ref, operation, subjects_json, owner_epoch, deadline_ms) " ..
+        "VALUES (?, ?, ?, ?, ?, ?, ?)", {wait_id, session_ref, turn_ref or sql.NULL, operation, subjects_json, owner_epoch, deadline_ms}, "record session wait")
+end
+
+function M.wait(tx: sql.Transaction, wait_id: string): (Row?, string?)
+    return query_one(tx, "SELECT session_ref, turn_ref FROM bee_session_waits WHERE wait_id = ?", {wait_id}, "session wait")
+end
+
+function M.delete_wait(tx: sql.Transaction, wait_id: string): string?
+    return execute(tx, "DELETE FROM bee_session_waits WHERE wait_id = ?", {wait_id}, "end session wait")
+end
+
+function M.delete_waits(tx: sql.Transaction, session_ref: string): string?
+    return execute(tx, "DELETE FROM bee_session_waits WHERE session_ref = ?", {session_ref}, "end session waits")
+end
+
+-- delete_dead_waits removes the waits no call can still be in: those of an
+-- earlier owner lifetime and those past their deadline.
+function M.delete_dead_waits(tx: sql.Transaction, session_ref: string, epoch: integer, now_ms: integer): string?
+    return execute(tx, "DELETE FROM bee_session_waits WHERE session_ref = ? AND (owner_epoch <> ? OR deadline_ms <= ?)",
+        {session_ref, epoch, now_ms}, "remove dead session waits")
+end
+
+-- live_waits counts the calls the session's turn, or the session outside a
+-- turn, is in.
+function M.live_waits(tx: sql.Transaction, session_ref: string, turn_ref: string?, epoch: integer, now_ms: integer): (Row?, string?)
+    return query_one(tx, "SELECT COUNT(*) AS count FROM bee_session_waits WHERE session_ref = ? AND turn_ref IS ? AND owner_epoch = ? AND deadline_ms > ?",
+        {session_ref, turn_ref or sql.NULL, epoch, now_ms}, "live session waits")
+end
+
 function M.session_progress(tx: sql.Transaction, now: string, steps: integer, tools: integer, tokens: integer,
     session_ref: string): string?
     return execute(tx, "UPDATE bee_sessions SET updated_at = ?, provider_steps = MIN(9007199254740991, provider_steps + ?), tool_calls = MIN(9007199254740991, tool_calls + ?), tokens = MIN(9007199254740991, tokens + ?) WHERE session_ref = ?", {now, steps, tools, tokens, session_ref}, "record session consumption")
@@ -373,6 +405,7 @@ function M.remove_session(tx: sql.Transaction, session_ref: string): string?
         "DELETE FROM bee_session_trait_intervals WHERE session_ref = ?",
         "DELETE FROM bee_session_traits WHERE session_ref = ?",
         "DELETE FROM bee_session_operations WHERE operation <> 'session_remove' AND (target_ref = ?1 OR target_ref IN (SELECT work_ref FROM bee_session_work WHERE session_ref = ?1) OR target_ref IN (SELECT turn_ref FROM bee_session_turns WHERE session_ref = ?1))",
+        "DELETE FROM bee_session_waits WHERE session_ref = ?",
         "DELETE FROM bee_session_work_cancellations WHERE work_ref IN (SELECT work_ref FROM bee_session_work WHERE session_ref = ?)",
         "DELETE FROM bee_session_turns WHERE session_ref = ?",
         "DELETE FROM bee_session_work WHERE session_ref = ?",

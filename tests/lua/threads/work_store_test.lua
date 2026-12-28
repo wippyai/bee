@@ -494,11 +494,12 @@ local function define_tests()
             test.is_true(sessions:call("work_send", first_send).replayed)
             test.eq(second.session, opened.session)
         end)
-        test.it("refuses a route that names budgets", function()
+        test.it("refuses a route that names budgets or stall supervision", function()
             local sessions = harness.session_owner(WORKSPACE)
             local opened = harness.value(sessions:call("session_create", {operation_key = harness.key(), route = {delivery = "hook", provider = "claude"}}))
             for _, case in ipairs({
                 {route = {budgets = {session = {tokens = 10}}}, says = "sessions carry no budgets; remove route.budgets"},
+                {route = {supervision = {quiet_period_ms = 1}}, says = "sessions carry no stall supervision; remove route.supervision"},
             }) do
                 local created = sessions:call("session_create", {operation_key = harness.key(), route = case.route})
                 test.eq(harness.code(created), "INVALID_ARGUMENT")

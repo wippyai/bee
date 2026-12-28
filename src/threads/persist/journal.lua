@@ -18,8 +18,7 @@ type PlacementMethods = {reconcile: string?, stop: string?, activity: string?}
 type Route = {session_ref: string, thread_id: string, owner_id: string, workspace_id: string, action_id: string, delivery: string?,
     provider: string?, definition: string?, driver_binding_ref: string?, profile_id: string?, plan_digest: string?, native_attempt_id: string?,
     origin_request_id: string?, operation_key: string?, placement_methods: PlacementMethods?, authority: unknown, effective_profile: unknown,
-    profile_digest: string?, saved_profile_id: string?, saved_profile_revision: integer?, trait_ceiling: unknown, overrides: unknown,
-    supervision: {quiet_period_ms: integer?}?}
+    profile_digest: string?, saved_profile_id: string?, saved_profile_revision: integer?, trait_ceiling: unknown, overrides: unknown}
 
 local function integer(value: unknown): integer?
     if type(value) ~= "number" or value ~= math.floor(value) or value < 0 or value > bounds.MAX_SAFE_INTEGER then return nil end

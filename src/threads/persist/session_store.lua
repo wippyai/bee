@@ -31,7 +31,8 @@ M.MAX_SCAN = 64
 local QUIET_PERIOD_MS = 60000
 
 -- UNCARRIED names the route fields a session refuses, with what each refusal says.
-local UNCARRIED: {[string]: string} = {budgets = "sessions carry no budgets; remove route.budgets"}
+local UNCARRIED: {[string]: string} = {budgets = "sessions carry no budgets; remove route.budgets",
+    supervision = "sessions carry no stall supervision; remove route.supervision"}
 
 local function uncarried(route: Row): Result?
     for name, says in pairs(UNCARRIED) do
@@ -198,12 +199,11 @@ function M.describe(tx: sql.Transaction, workspace: string?, session_ref: string
     local evidence: Quiet? = nil
     if activity == "working" and turn and turn.phase == "accepted" and turn.owner_epoch == epoch then
         local progress = turn.last_progress_at_ms
-        local period = route.supervision and route.supervision.quiet_period_ms or QUIET_PERIOD_MS
         local quiet = progress and math.max(0, records.now_ms() - progress)
         if not progress or progress < 1 or not quiet then activity = "blocked"
-        elseif quiet >= period then
+        elseif quiet >= QUIET_PERIOD_MS then
             activity = "stalled"
-            evidence = {kind = "quiet", turn = turn.turn_ref, last_progress_at_ms = progress, quiet_period_ms = period, quiet_for_ms = quiet}
+            evidence = {kind = "quiet", turn = turn.turn_ref, last_progress_at_ms = progress, quiet_period_ms = QUIET_PERIOD_MS, quiet_for_ms = quiet}
         end
     end
     local used, usage_failure = M.consumption(tx, session_ref)

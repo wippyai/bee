@@ -6,6 +6,11 @@ local M = {}
 local function execution_scope(): security.Scope
     return assert(security.named_scope("bee.harness.security:presentation_execution_scope"))
 end
+-- The execution scope with the person's consent authority. An app's own scope
+-- may select a named scope and reads no policy.
+local function consent_scope(): security.Scope
+    return assert(security.named_scope("bee.harness.security:presentation_consent_scope"))
+end
 local function execute(target: string, value: unknown, scope: security.Scope): {[string]: unknown}
     local executor = assert(funcs.new():with_scope(scope))
     local reply, err = executor:call(target, value)
@@ -22,7 +27,7 @@ function M.open(value: unknown): {[string]: unknown}
     local meta = actor and bounds.object(actor:meta())
     local workspace = meta and bounds.id(meta.workspace_id)
     if workspace and security.can("bee.approvals.request", workspace) and security.can("bee.approvals.decide", workspace) then
-        scope = scope:with(assert(security.policy("bee.harness.security:person_consent_policy")))
+        scope = consent_scope()
     end
     return execute("bee.harness.service:open", value, scope)
 end

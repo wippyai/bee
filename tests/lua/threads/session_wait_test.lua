@@ -19,7 +19,8 @@ type Object = {[string]: unknown}
 local function agent(session: string): funcs.Executor
     local actor = assert(security.new_actor(session, {workspace_id = WORKSPACE}))
     local policies: {security.Policy} = {}
-    for _, id in ipairs({CALLER_POLICY, "bee.security.approvals:approval_request_policy", "bee.threads.security:observe"}) do
+    for _, id in ipairs({CALLER_POLICY, "bee.tests.threads:session_wait_reader", "bee.security.approvals:approval_request_policy",
+        "bee.threads.security:observe"}) do
         policies[#policies + 1] = assert(security.policy(id))
     end
     return assert(funcs.new():with_actor(actor):with_scope(security.new_scope(policies)))
@@ -489,6 +490,16 @@ local function define_tests()
             test.eq(steps(), before)
             test.is_true(channel.select({announced:case_receive(), default = true}).default == true)
             subscription:close()
+        end)
+
+        test.it("refuses the wait reasons to a caller that may not read sessions", function()
+            local session = new_session(journal(), nil)
+            local actor = assert(security.new_actor("wildcard-caller", {workspace_id = WORKSPACE}))
+            local policy = assert(security.policy("bee.tests.threads:session_wait_wildcard"))
+            local reply = reply_of(assert(funcs.new():with_actor(actor):with_scope(security.new_scope({policy})))
+                :call(OWNER .. "waits", {sessions = {session}}))
+            test.is_false(reply.ok)
+            test.eq(assert(bounds.object(reply.error)).code, "DENIED")
         end)
 
         test.it("answers the wait reasons of the sessions asked about", function()

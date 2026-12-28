@@ -524,6 +524,7 @@ entries:
   method: waits
   modules: *owner_modules
   imports: *owner_imports
+  meta: {type: internal}
   security:
     policies:
     - bee.threads.security:sessions_owner
@@ -1423,7 +1424,7 @@ entries:
 - name: observation
   kind: library.lua
   source: file://observation.lua
-  modules: [hash, logger, sql, time]
+  modules: [hash, logger, security, sql, time]
   imports:
     access: bee.threads.service:access
     bounds: bee.drivers.values:bounds

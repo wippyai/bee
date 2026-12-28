@@ -9,6 +9,7 @@ local hash = require("hash")
 local cancellation = require("cancellation")
 local time = require("time")
 local logger = require("logger")
+local security = require("security")
 local protocol = require("protocol")
 local removal = require("removal")
 local resolution = require("resolution")
@@ -146,8 +147,10 @@ function M.held(operation: string, raw_request: unknown, method: (unknown) -> Re
     return reply
 end
 
--- waits answers why each named session the caller may read is quiet.
+-- waits answers what each named session waits for, to a caller that may read
+-- sessions through the sessions contract.
 function M.waits(raw_request: unknown): Reply
+    if not security.can("contract.call", "list") then return fail("DENIED", "reading session waits requires reading sessions") end
     local request, refused = request_input(raw_request)
     if not request then return assert(refused) end
     local sessions = bounds.array(request.sessions, session_store.MAX_SCAN)

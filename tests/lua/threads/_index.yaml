@@ -816,6 +816,24 @@ entries:
     resources: [bee.threads.sessions.binding:await, bee.threads.sessions.binding:join, bee.threads.sessions.binding:waits,
       bee.approvals.binding:request, bee.approvals.binding:withdraw, bee.threads.binding:get, bee.tests.threads:session_wait_probe]
     effect: allow
+- name: session_wait_reader
+  kind: security.policy
+  meta:
+    type: test_support
+    comment: Reading sessions through the sessions contract, as the Agents app may
+  policy:
+    actions: [contract.call]
+    resources: [list]
+    effect: allow
+- name: session_wait_wildcard
+  kind: security.policy
+  meta:
+    type: test_support
+    comment: A caller that may call any function and holds no right to read sessions
+  policy:
+    actions: [funcs.call]
+    resources: '*'
+    effect: allow
 - name: session_wait_probe
   kind: function.lua
   source: file://session_wait_probe.lua

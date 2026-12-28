@@ -186,8 +186,12 @@ local function define_tests()
                 value = {binding = {}, token = "opaque", generation = 3}}, expected)
             test.is_nil(malformed_binding)
             test.is_true(tostring(binding_error):find("materialization binding", 1, true) ~= nil)
-            local accepted, accepted_error = gateway_protocol.materialization_reply({ok = true,
+            local unserved, unserved_error = gateway_protocol.materialization_reply({ok = true,
                 value = {binding = binding, token = "opaque", generation = 3}}, expected)
+            test.is_nil(unserved)
+            test.eq(unserved_error, "materialization omitted the tools the endpoint serves")
+            local accepted, accepted_error = gateway_protocol.materialization_reply({ok = true,
+                value = {binding = binding, token = "opaque", generation = 3, served_tools = {"session"}}}, expected)
             if not accepted then error(tostring(accepted_error)) end
             test.eq(accepted.binding.attempt_id, "attempt")
             test.eq(accepted.generation, 3)

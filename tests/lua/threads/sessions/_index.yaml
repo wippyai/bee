@@ -25,7 +25,7 @@ entries:
   source: file://window_trust_test.lua
   method: run
   meta: {type: test, suite: bee, timeout: 180s}
-  modules: [funcs, security, registry, process, channel, time, hash, uuid, env, exec, events, json]
+  modules: [funcs, security, registry, process, channel, time, system, uuid, env, exec, events, json]
   security:
     policies: [bee.tests.harness:apply_test_policy, bee.placement.native.security:placement_exec_policy, bee.node.security:workspace_folder_read_policy]
   imports:
@@ -33,6 +33,7 @@ entries:
     bounds: bee.drivers.values:bounds
     folders: bee.node:folders
     configuration: bee.gateway.env:configuration
+    node_client: bee.node:client
 - name: interactive_fixture
   kind: library.lua
   source: file://interactive_fixture.lua

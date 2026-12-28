@@ -553,6 +553,12 @@ entries:
         stdin_eof: true
         readiness: protocol:init
         provider_home_private: true
+    tool_allow:
+      file: .gemini/antigravity-cli/settings.json
+      path:
+      - permissions
+      - allow
+      entry: mcp(bee/{tool})
     provider_home:
       shared:
       - {path: .gemini/antigravity-cli/antigravity-oauth-token, kind: file}

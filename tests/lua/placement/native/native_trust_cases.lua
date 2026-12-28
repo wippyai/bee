@@ -213,6 +213,16 @@ function M.define()
         test.eq(assert(trust.render(mapping, nil, '{"trustedWorkspaces":{"/a":true}}')), "{}")
         test.eq(assert(trust.render(mapping, nil, nil)), "{}")
     end)
+    test.it("renders agy tool permissions as exactly the served Bee tools", function()
+        local allow = assert(assert(descriptors.load("bee.drivers.agy.descriptor:cli")).tool_allow)
+        -- What the CLI saved of its own answers is replaced at every launch.
+        local source = '{"modelProvider":"gemini","permissions":{"allow":["mcp(other/search)","command(rm)","mcp(bee/revoked)"]}}'
+        test.eq(assert(trust.allow_tools(allow, {"thread_read", "session"}, source)),
+            '{"modelProvider":"gemini","permissions":{"allow":["mcp(bee/session)","mcp(bee/thread_read)"]}}')
+        test.eq(assert(trust.allow_tools(allow, {"session"}, nil)), '{"permissions":{"allow":["mcp(bee/session)"]}}')
+        local refused = trust.allow_tools(allow, {"session"}, '{"permissions":true}')
+        test.is_nil(refused)
+    end)
     local DRIVERS: {[string]: {file: string, policy: string, home: {[string]: unknown}}} = {
         agy = {file = ".gemini/antigravity-cli/settings.json", policy = "driver_trust_launch_policy",
             home = {provider = "agy", private = true, files = {}}},

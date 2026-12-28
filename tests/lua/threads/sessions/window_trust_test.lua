@@ -8,7 +8,7 @@ local registry = require("registry")
 local process = require("process")
 local channel = require("channel")
 local time = require("time")
-local hash = require("hash")
+local system = require("system")
 local uuid = require("uuid")
 local env = require("env")
 local exec = require("exec")
@@ -17,6 +17,7 @@ local json = require("json")
 local bounds = require("bounds")
 local folders = require("folders")
 local configuration = require("configuration")
+local node_client = require("node_client")
 type Object = {[string]: unknown}
 local DEFINITION = "bee.driver.agy.profiles:default_window"
 local POLICY = "bee.driver.agy.security:launch_policy_agy_window"
@@ -62,9 +63,14 @@ end
 local function define_tests()
     test.describe("Agents window start of a saved agy profile with folder trust", function()
         -- Every case is one person in a workspace of its own.
-        local workspace, actor, inbox
+        local workspace, actor, inbox, own
         test.before_each(function()
-            workspace = assert(hash.sha256(fresh("window-trust"))):sub(1, 32)
+            local directory = assert(folders.directory(ROOT)) .. "/" .. fresh("window-trust-workspace")
+            shell("sh -c 'mkdir -p " .. directory .. "/.git'")
+            own = directory
+            local added, add_error = node_client.call(assert(system.node.id()), "workspace_add", {path = directory, label = fresh("window-trust")})
+            assert(added, tostring(add_error))
+            workspace = tostring(added.workspace)
             actor = assert(security.new_actor("bee.application:" .. workspace .. ":window-trust",
                 {workspace_id = workspace, definition_id = "bee.harness.app:app"}))
             inbox = assert(security.new_actor("bee.application:" .. workspace .. ":window-trust-inbox",
@@ -97,22 +103,24 @@ local function define_tests()
             shell("sh -c 'mkdir -p " .. absolute .. "/.git'")
             return path, absolute
         end
-        local function save_profile(trust: string?, driver: string?): string
+        local function save_profile(trust: string?, driver: string?, model_provider: string?): string
             local id = fresh("window-trust-profile")
             local saved = reply_of(person():call("bee.harness.binding:call", {operation = "put", workspace_id = workspace,
                 profile_id = id, expected_revision = 0, idempotency_key = fresh("put"), profile = {schema_revision = "bee.agent-profile@3",
                     name = fresh("Trusted agent"), definition_ref = driver and "bee.driver." .. driver .. ".profiles:default_window" or DEFINITION,
                     driver_binding_ref = driver and "bee.drivers." .. driver .. ".binding:binding" or BINDING,
-                    provider = {options = {folder_trust = trust or "approved-workdir"}}, bee = {permission_answers = "provider"},
+                    provider = {options = {folder_trust = trust or "approved-workdir", model_provider = model_provider}}, bee = {permission_answers = "provider",
+                        mcp = {{tool = "thread_read", scope = {}}, {tool = "session_open", scope = {}}}},
                     placement = {kind = "native", home = "private"}}}))
             assert(saved.ok == true, tostring(json.encode(saved)))
             return id
         end
-        local function request(profile: string, path: string, key: string, definition: string?): Object
+        -- Without a path the session works in its workspace's own folder.
+        local function request(profile: string, path: string?, key: string, definition: string?): Object
             return {operation_key = key, spec = {definition = definition or DEFINITION, profile = {id = profile, revision = 1},
-                workdir = {root_ref = ROOT, path = path}}}
+                workdir = path and {root_ref = ROOT, path = path} or nil}}
         end
-        local function open(executor: funcs.Executor, profile: string, path: string, definition: string?)
+        local function open(executor: funcs.Executor, profile: string, path: string?, definition: string?)
             return assert(executor:async("bee.threads.sessions.binding:open", request(profile, path, fresh("open"), definition)))
         end
         local function result(future: any): Object
@@ -153,8 +161,23 @@ local function define_tests()
             while true do
                 local content = shell("sh -c 'cat " .. absolute .. "/.agy-seen.json 2>/dev/null || true'")
                 if content ~= "" then
-                    shell("sh -c 'rm -f " .. absolute .. "/.agy-seen.json'")
-                    return object((json.decode(content)))
+                    local listed = object((json.decode(shell("sh -c 'cat " .. absolute .. "/.agy-served.json'"))))
+                    shell("sh -c 'rm -f " .. absolute .. "/.agy-seen.json " .. absolute .. "/.agy-served.json'")
+                    local seen = object((json.decode(content)))
+                    local expected: {string} = {}
+                    for _, tool in ipairs(list(object(listed.result).tools)) do
+                        expected[#expected + 1] = "mcp(bee/" .. tostring(object(tool).name) .. ")"
+                    end
+                    table.sort(expected)
+                    assert(#expected > 2, "the endpoint listed no tools: " .. tostring(json.encode(listed)))
+                    local allowed: {string} = {}
+                    for _, entry in ipairs(list(object(seen.permissions).allow)) do allowed[#allowed + 1] = tostring(entry) end
+                    test.eq(table.concat(allowed, "\n"), table.concat(expected, "\n"))
+                    test.not_nil(bounds.member("mcp(bee/thread_read)", allowed))
+                    test.not_nil(bounds.member("mcp(bee/session_open)", allowed))
+                    test.is_nil(bounds.member("mcp(bee/thread_message)", allowed))
+                    test.is_nil(bounds.member("mcp(other/search)", allowed))
+                    return seen
                 end
                 local event = channel.select({time.after("50ms"):case_receive(), deadline:case_receive()})
                 assert(event.ok and event.channel ~= deadline, "the agent did not start")
@@ -207,7 +230,7 @@ local function define_tests()
         test.it("asks the person once, trusts the folder, and reuses the grant for later starts", function()
             with_host(function()
                 local profile = save_profile()
-                local path, absolute = folder("asked")
+                local path, absolute = nil, own
                 local subscription = assert(events.subscribe("bee.attention", "approval.requested"))
                 local first = open(person(), profile, path)
                 local row = answer(subscription, "approved", first)
@@ -215,6 +238,9 @@ local function define_tests()
                 local session = started(result(first))
                 local seen = settings(session, absolute)
                 test.eq(list(seen.trustedWorkspaces)[1], absolute)
+                stop(session)
+                -- The same session starts again over the home the agent wrote to.
+                test.eq(list(settings(session, absolute).trustedWorkspaces)[1], absolute)
                 stop(session)
 
                 local second = started(result(open(person(), profile, path)))
@@ -245,6 +271,15 @@ local function define_tests()
                 local session = started(result(open(person(), profile, path)))
                 test.eq(#pending(), 0)
                 test.is_nil(settings(session, absolute).trustedWorkspaces)
+                stop(session)
+            end)
+        end)
+        test.it("keeps the delivered model provider beside the allowed tools", function()
+            with_host(function()
+                local profile = save_profile("ask", nil, "gemini")
+                local path, absolute = folder("provider")
+                local session = started(result(open(person(), profile, path)))
+                test.eq(settings(session, absolute).modelProvider, "gemini")
                 stop(session)
             end)
         end)

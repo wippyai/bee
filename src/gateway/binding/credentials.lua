@@ -17,6 +17,7 @@ local profile_consent = require("profile_consent")
 local part_listener = require("part_listener")
 local part_model = require("part_model")
 local part_records = require("part_records")
+local part_surfaces = require("part_surfaces")
 local part_values = require("part_values")
 local M = {}
 type Reply = part_model.Reply
@@ -164,6 +165,9 @@ function M.materialize(value: unknown): Reply
     if not seam.now("bee.gateway.binding.clock"):before(window) then db:release(); return fail("DENIED", "the materialization authorization has expired") end
     local generation, invalid_binding = ensure_valid(db, binding)
     if not generation then db:release(); return assert(invalid_binding) end
+    -- The surface this binding serves, read before any credential is minted.
+    local loaded, surface_failure = part_surfaces.load_on(db, binding, false)
+    if not loaded then db:release(); return assert(surface_failure) end
     local tx, begin_error = db:begin()
     if not tx then db:release(); return fail("STORAGE", tostring(begin_error or "begin credential materialization")) end
     local function abort(code: string, message: string): Reply tx:rollback(); db:release(); return fail(code, message) end
@@ -213,7 +217,8 @@ function M.materialize(value: unknown): Reply
     db:release()
     if commit_error then return fail("STORAGE", "commit credential materialization") end
     binding.credential_generation = current
-    return succeed({binding = view(binding), token = minted.tool, hook_token = minted.hook, generation = current})
+    return succeed({binding = view(binding), token = minted.tool, hook_token = minted.hook, generation = current,
+        served_tools = part_surfaces.served_names(loaded.tools)})
 end
 -- authorize_materialization: placement, at one start, authorizes the runner
 -- it is about to spawn to materialize the binding the carrier recorded.

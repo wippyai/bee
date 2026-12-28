@@ -19,6 +19,23 @@ end
 
 local function define_tests()
     test.describe("External CLI descriptors", function()
+        test.it("declares how agy allows the tools of the Bee server without asking", function()
+            local loaded = assert(descriptor.load("bee.drivers.agy.descriptor:cli"))
+            local allow = assert(loaded.tool_allow)
+            test.eq(allow.file, ".gemini/antigravity-cli/settings.json")
+            test.eq(table.concat(allow.path, "."), "permissions.allow")
+            test.eq(allow.entry, "mcp(bee/{tool})")
+            local entry = assert(registry.get("bee.drivers.agy.descriptor:cli"))
+            local data = copy_object(assert(bounds.object(entry.data)))
+            for _, malformed in ipairs({{file = "../settings.json", path = {"allow"}, entry = "mcp(bee/{tool})"},
+                {file = "settings.json", path = {}, entry = "mcp(bee/{tool})"},
+                {file = "settings.json", path = {"allow"}, entry = "mcp(bee/session)"}}) do
+                data.tool_allow = malformed
+                local decoded, refused = descriptor.decode(data)
+                test.is_nil(decoded)
+                test.contains(tostring(refused), "tool_allow")
+            end
+        end)
         test.it("does not treat OPENAI_API_KEY alone as Codex login evidence", function()
             local loaded = assert(descriptor.load("bee.drivers.codex.descriptor:cli"))
             for _, evidence in ipairs(loaded.login_evidence.any_of) do

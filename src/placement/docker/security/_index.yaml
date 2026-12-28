@@ -2,10 +2,11 @@ version: '1.0'
 namespace: bee.placement.docker.security
 entries:
 - name: docker_policy
-  kind: security.policy
+  kind: security.policy.expr
   meta:
-    comment: Host-owned Docker placement calls and attempt-bound process mounts
+    comment: Host-owned Docker placement calls and attempt-bound process mounts; the node's path executor stays the private state check's own
   policy:
+    expression: action != "exec.get" || resource != "bee.node:path_executor"
     actions:
     - exec.get
     - exec.mount

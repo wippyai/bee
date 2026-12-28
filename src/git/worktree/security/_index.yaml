@@ -2,8 +2,11 @@ version: '1.0'
 namespace: bee.git.worktree.security
 entries:
 - name: worktree_policy
-  kind: security.policy
+  kind: security.policy.expr
+  meta:
+    comment: Git worktree preparation; the node's path executor stays the private state check's own
   policy:
+    expression: action != "exec.get" || resource != "bee.node:path_executor"
     effect: allow
     actions:
     - exec.get

@@ -5,8 +5,8 @@ go 1.27.4
 require (
 	github.com/fsnotify/fsnotify v1.10.1
 	github.com/stretchr/testify v1.12.1
-	github.com/wippyai/go-lua v1.9.0
-	github.com/wippyai/runtime v0.1.14-0.20261226155721-566ae110ac05
+	github.com/wippyai/go-lua v1.9.1
+	github.com/wippyai/runtime v0.1.14-0.20261227174348-21253b76b7c9
 	golang.org/x/sys v0.51.0
 )
 

@@ -3,7 +3,7 @@
   "name": "bee",
   "runtime": {
     "module": "github.com/wippyai/runtime",
-    "version": "566ae110ac05bf1f8128bbcfc35e82b0cb7c4b45",
+    "version": "21253b76b7c9b8d6c162da85702cd899fb02bb76",
     "go": "1.27.4",
     "tags": [
       "fts5",
@@ -70,7 +70,7 @@
   "native": [
     {
       "module": "github.com/wippyai/bee/native",
-      "version": "v0.0.0-20261222020929-18c77a12ca78",
+      "version": "v0.0.0-20261228144249-cd52a9238c28",
       "package": "github.com/wippyai/bee/native/hive",
       "factory": "Component",
       "private": true,
@@ -78,14 +78,14 @@
     },
     {
       "module": "github.com/wippyai/bee/native",
-      "version": "v0.0.0-20261222020929-18c77a12ca78",
+      "version": "v0.0.0-20261228144249-cd52a9238c28",
       "package": "github.com/wippyai/bee/native/host",
       "factory": "New",
       "private": true
     },
     {
       "module": "github.com/wippyai/bee/native",
-      "version": "v0.0.0-20261222020929-18c77a12ca78",
+      "version": "v0.0.0-20261228144249-cd52a9238c28",
       "package": "github.com/wippyai/bee/native/ioevents",
       "factory": "Component",
       "private": true

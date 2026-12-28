@@ -625,6 +625,11 @@ function M.admission(art: artifact.Artifact, profile: Profile, opts: {
                     "name <provider>_login of a credential format this package declares")
             end
         end
+        local causes = f.policy and entry_facts.diagnostics_authority(f.policy)
+        if causes then
+            return nil, M.refusal("AUTHORITY_DENIED", f.id, "policy asks for " .. causes .. ", the authority over the causes of failures kept for the person",
+                "remove it from the policy; no package holds that authority")
+        end
         -- A policy is narrow when each action is nobody else's and each
         -- resource is the package's own.
         if library and f.policy then

@@ -98,6 +98,9 @@ function M.applications(ns: string): {Case}
     beside("host ceiling replacement", "PROTECTED_KERNEL", record("bee.gov:activation_profiles", {type = "bee.gov.activation_profiles"}))
     beside("shipped entry replacement", "PROTECTED_KERNEL", lua("bee.gov:admission", "library.lua"))
 
+    asking("tool that reads the causes", "CAPABILITY_REQUEST_DENIED", M.capability("agent.tools", {tools = {"bee.diagnostics:recent"}}))
+    beside("function naming the causes policy", "GRANT_DENIED", lua(ns .. ":causes", "function.lua", {security = {policies = {"bee.shell:diagnostics"}}}))
+    beside("process naming the capture policy", "GRANT_DENIED", lua(ns .. ":causes", "process.lua", {security = {policies = {"bee.diagnostics.security:capture"}}}))
     for _, kind in ipairs({"process.lua", "function.lua"}) do
         local id = ns .. ":identity"
         beside(kind .. " selecting its actor", "SECURITY_DENIED", lua(id, kind, {security = {actor = {id = "bee.node"}}}))
@@ -338,6 +341,23 @@ function M.libraries(): {Case}
         ["Bee's database for anything"] = {actions = "*", resources = {"bee:db"}, effect = "allow"}, ["databases it does not name"] = {actions = {"db.get"}, effect = "allow"}}) do
         beside("policy opening " .. label, "AUTHORITY_DENIED", {id = ns .. ":opens", kind = "security.policy", meta = {}, data = {policy = rule}})
     end
+    for label, rule in pairs({["the causes action"] = {actions = {"bee.diagnostics.read"}, resources = {ns .. ":main"}},
+        ["the record action"] = {actions = "bee.diagnostics.record", resources = "*"},
+        ["every diagnostics action"] = {actions = {"bee.diagnostics.*"}, resources = "*"},
+        ["Bee actions by a pattern"] = {actions = {"bee.*"}, resources = {ns .. ":main"}},
+        ["a call of the causes function"] = {actions = {"funcs.call"}, resources = {"bee.diagnostics:recent"}},
+        ["a call of the record function"] = {actions = {"funcs.call"}, resources = {"bee.diagnostics:record"}},
+        ["a call of Bee functions by a pattern"] = {actions = {"funcs.call"}, resources = {"bee.*"}},
+        ["the causes database for anything"] = {actions = "*", resources = {"bee:diagnostics_db"}}}) do
+        for _, kind in ipairs({"security.policy", "security.policy.expr"}) do
+            beside(kind .. " asking for " .. label, "AUTHORITY_DENIED", {id = ns .. ":diagnostics", kind = kind, meta = {},
+                data = {policy = {actions = rule.actions, resources = rule.resources, effect = "allow",
+                    expression = kind == "security.policy.expr" and "true" or nil}}})
+        end
+    end
+    beside("requirement writing the causes action", "AUTHORITY_DENIED",
+        {id = ns .. ":written", kind = "security.policy", meta = {}, data = {policy = {actions = {"fs.get"}, resources = {ns .. ":main"}, effect = "allow"}}},
+        requirement(ns .. ":reach", ns .. ":written", ".policy.actions", {"bee.diagnostics.read"}))
     beside("terminal command", "COMMAND_DENIED", lua(ns .. ":cli", "process.lua", nil, {command = {name = "pair", security = {actor = {id = "bee.node.owner"}}}}))
     beside("entry speaking for another application", "APPLICATION_DENIED", record(ns .. ":hook", {application_ref = "bee.harness.app:app"}))
     for _, module in ipairs({"exec", "eval", "hub", "ioevents"}) do

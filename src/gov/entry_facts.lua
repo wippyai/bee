@@ -132,6 +132,34 @@ function M.policy(raw: Object): Policy
     }
 end
 
+-- named reports whether a rule's action or resource names one of names: one of
+-- them exactly, or a pattern narrower than everything that matches one.
+local function named(value: string, names: {string}): boolean
+    if value == "*" then return false end
+    local pattern = "^" .. value:gsub("[^%w*]", "%%%0"):gsub("%*", ".*") .. "$"
+    for _, name in ipairs(names) do
+        if name:match(pattern) then return true end
+    end
+    return false
+end
+
+local DIAGNOSTIC_ACTIONS = {"bee.diagnostics.read", "bee.diagnostics.record"}
+local DIAGNOSTIC_RESOURCES = {"bee.diagnostics:recent", "bee.diagnostics:record", "bee:diagnostics_db"}
+
+-- diagnostics_authority is what of the authority over raw failure causes a rule
+-- names. The person's shell alone holds it, so content that names it is
+-- refused. A rule over everything names none of it and is broad authority.
+function M.diagnostics_authority(policy: Policy): string?
+    if policy.effect == "deny" then return nil end
+    for _, action in ipairs(policy.actions) do
+        if action:sub(1, 16) == "bee.diagnostics." or named(action, DIAGNOSTIC_ACTIONS) then return action end
+    end
+    for _, resource in ipairs(policy.resources) do
+        if named(resource, DIAGNOSTIC_RESOURCES) then return resource end
+    end
+    return nil
+end
+
 local LAUNCH_TYPES: {[string]: boolean} = {["bee.launch_definition"] = true, ["bee.launch_policy"] = true}
 local RUNS: {[string]: string} = {["http.endpoint"] = "func", ["process.service"] = "process"}
 

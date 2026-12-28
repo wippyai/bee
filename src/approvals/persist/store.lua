@@ -245,13 +245,17 @@ function M.review_title(item: {[string]: unknown}): string
     return (title or "Review request"):gsub("%c", " "):sub(1, 160)
 end
 
--- session_asked are the requests of a session the person has yet to answer:
--- those that speak for it, and those its owner filed naming it as origin.
-function M.session_asked(tx: sql.Transaction, session_ref: string, owner_actor: string, now: integer): ({unknown}?, string?)
-    return query(tx, "SELECT approval_id, proposal_json, prompt_json, json_extract(contract_json, '$.origin.attempt_id') AS attempt_id FROM bee_approval_requests " ..
-        "WHERE state = 'pending' AND expires_ms > ? AND COALESCE(json_extract(contract_json, '$.presentation'), 'inbox') = 'inbox' " ..
-        "AND (requesting_session = ? OR (requester_id = ? AND json_extract(contract_json, '$.origin.session_id') = ?)) " ..
-        "ORDER BY created_at, approval_id LIMIT 64", {now, session_ref, owner_actor, session_ref})
+-- session_pending are the requests the person has yet to answer that concern a
+-- session, those of the given thread first. asked marks the session's own:
+-- ones that speak for it, and ones its owner filed naming it as origin.
+-- on_thread marks the given thread's, which M.waiting lists in this order.
+function M.session_pending(tx: sql.Transaction, session_ref: string, owner_actor: string, thread_id: string?, now: integer): ({unknown}?, string?)
+    local asked = "COALESCE(requesting_session = ?1 OR (requester_id = ?2 AND json_extract(contract_json, '$.origin.session_id') = ?1), 0)"
+    return query(tx, "SELECT approval_id, proposal_json, prompt_json, json_extract(contract_json, '$.origin.attempt_id') AS attempt_id, " ..
+        asked .. " AS asked, COALESCE(thread_id = ?3, 0) AS on_thread FROM bee_approval_requests " ..
+        "WHERE state = 'pending' AND expires_ms > ?4 AND COALESCE(json_extract(contract_json, '$.presentation'), 'inbox') = 'inbox' " ..
+        "AND (thread_id = ?3 OR " .. asked .. ") ORDER BY on_thread DESC, created_at, approval_id LIMIT 64",
+        {session_ref, owner_actor, thread_id or sql.NULL, now})
 end
 function M.attention_target(tx: sql.Transaction, workspace: string, now: integer): (unknown?, string?)
     local rows, err = query(tx, "SELECT approval_id, prompt_json FROM bee_approval_requests WHERE workspace_id = ? AND state = 'pending' AND expires_ms > ? AND COALESCE(json_extract(contract_json, '$.presentation'), 'inbox') = 'inbox' ORDER BY created_at DESC, approval_id DESC LIMIT 1", {workspace, now})

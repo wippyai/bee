@@ -37,7 +37,7 @@ type Unsent = {text: string, key: string}
 -- request the person is to review.
 type Wait = "person" | "reply"
 type Waits = {[string]: Wait}
-type Awaited = {waits: Waits, reviews: {[string]: waiting.Review}}
+type Awaited = {waits: Waits, reviews: {[string]: waiting.Review}, review_fault: string?}
 type Conversation = {review: waiting.Review?, wait_reason: Wait?, node: string?, read_only: boolean?, peer_scope: string?, session: sessions.Session, turns: {Turn}, details: boolean?, access: {string}?, profile: string?, unsent: Unsent?, notice: string, thread_cursor: integer?, keys: {[string]: string}?}
 
 local function describe(fault: Fault?): string
@@ -335,13 +335,14 @@ function M.wait_short(wait: Wait?): string?
     return nil
 end
 
--- waits reads what each of this bee's sessions waits for.
-function M.waits(refs: {string}): (Awaited?, string?)
+-- waits reads what each of this bee's sessions waits for. With review it names
+-- one session and also reads the request waiting on its thread.
+function M.waits(refs: {string}, review: boolean?): (Awaited?, string?)
     local found: Awaited = {waits = {}, reviews = {}}
     for first = 1, #refs, M.MAX_WAIT_REFS do
         local batch: {string} = {}
         for index = first, math.min(#refs, first + M.MAX_WAIT_REFS - 1) do batch[#batch + 1] = refs[index] end
-        local raw, err = funcs.call("bee.threads.sessions.binding:waits", {sessions = batch})
+        local raw, err = funcs.call("bee.threads.sessions.binding:waits", {sessions = batch, review = review})
         if err then return nil, tostring(err) end
         local reply = bounds.object(raw)
         local value = reply and reply.ok == true and bounds.object(reply.value)
@@ -351,6 +352,7 @@ function M.waits(refs: {string}): (Awaited?, string?)
             local fault = reply and bounds.object(reply.error)
             return nil, fault and bounds.text(fault.message, 512) or "session waits are unavailable"
         end
+        found.review_fault = bounds.text(value.review_fault, 512)
         for session, wait in pairs(waits) do
             if wait == "person" then found.waits[session] = "person" elseif wait == "reply" then found.waits[session] = "reply" end
         end
@@ -384,9 +386,13 @@ function M.refresh(conv: Conversation): boolean
     observe_thread(conv)
     if not conv.node then
         local ref = conv.session:ref()
-        local found, err = M.waits({ref})
-        if found then conv.wait_reason, conv.review = found.waits[ref], found.reviews[ref]
-        else conv.notice = err or conv.notice end
+        local found, err = M.waits({ref}, true)
+        if not found then conv.notice = err or conv.notice
+        else
+            conv.wait_reason = found.waits[ref]
+            if found.review_fault then conv.notice = found.review_fault
+            else conv.review = found.reviews[ref] end
+        end
     end
     if not conv.node and conv.notice == "" then conv.notice = conv.session.snapshot.admission_refusal or "" end
     return true

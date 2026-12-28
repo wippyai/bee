@@ -216,10 +216,8 @@ preparations.waiting = function(executor: funcs.Executor, actor: string, object:
     if bounds.fields(object, {"thread_id"}) then return nil, failure("INVALID_ARGUMENT", "waiting needs only thread_id") end
     local id = bounds.id(object.thread_id)
     if not id then return nil, failure("INVALID_ARGUMENT", "invalid thread_id") end
-    local summary, denied = thread_reply(executor, part_model.THREAD_GET, {thread_id = id})
-    if not summary then return nil, denied end
-    local membership = bounds.object(summary.membership)
-    if not membership or membership.active ~= true then return nil, failure("DENIED", "thread membership is inactive") end
+    local denied = part_requests.thread_access(executor, id)
+    if denied then return nil, denied end
     return {thread_id = id}, nil
 end
 operations.waiting = function(tx: sql.Transaction, actor: string, object: Object, now: integer, prepared: Object?): Result

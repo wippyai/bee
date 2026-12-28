@@ -51,6 +51,15 @@ local function thread_reply(executor: funcs.Executor, target: string, request: O
     if not value then return nil, failure("INTERNAL", "thread authority returned a malformed success value") end
     return value, nil
 end
+-- thread_access refuses a caller that is no active member of the thread whose
+-- waiting request it asks for.
+function M.thread_access(executor: funcs.Executor, thread_id: string): Result?
+    local summary, denied = thread_reply(executor, part_model.THREAD_GET, {thread_id = thread_id})
+    if not summary then return denied end
+    local membership = bounds.object(summary.membership)
+    if not membership or membership.active ~= true then return failure("DENIED", "thread membership is inactive") end
+    return nil
+end
 -- The thread binding is authorized when the request is made: the requester
 -- is an active owner or participant of the thread, and an attempt proposal
 -- names an attempt the thread prepared under the named action. The binding

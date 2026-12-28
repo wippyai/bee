@@ -166,10 +166,11 @@ local function linked_approvals(checkpoint: Row?): {[string]: boolean}
 end
 
 -- describe reads one session of a workspace, or of any when none is named.
--- With reasons it says what the session waits for. A quiet turn is stalled
+-- With reasons it says what the session waits for, and with banner the request
+-- waiting on its thread, which the caller has checked it may see. A quiet turn is stalled
 -- unless a live wait of the turn or a request its own exchange asked explains
 -- it; quiet carries the silence either way.
-function M.describe(tx: sql.Transaction, workspace: string?, session_ref: string, reasons: boolean?): (Description?, Result?)
+function M.describe(tx: sql.Transaction, workspace: string?, session_ref: string, reasons: boolean?, banner: boolean?): (Description?, Result?)
     local session, query_error = journal.session(tx, session_ref, workspace)
     if not session then return nil, records.missing(query_error, "session") end
     local rows, count_error = journal.work_counts(tx, session_ref)
@@ -230,21 +231,28 @@ function M.describe(tx: sql.Transaction, workspace: string?, session_ref: string
     local wait: Wait? = nil
     local review: Review? = nil
     local explained = false
-    if activity ~= "blocked" and session.state ~= "closed" and (reasons or silence) then
-        local rows, asked_error = approvals.session_asked(tx, session_ref, session.owner_actor, records.now_ms())
-        if not rows then return nil, storage(asked_error or "read session approvals") end
+    local judged = activity ~= "blocked" and session.state ~= "closed" and (reasons or silence ~= nil)
+    if judged or banner then
+        -- One read of the approvals answers both the banner and the wait.
+        local rows, pending_error = approvals.session_pending(tx, session_ref, session.owner_actor, banner and session.thread_id or nil, records.now_ms())
+        if not rows then return nil, storage(pending_error or "read session approvals") end
         local linked = linked_approvals(checkpoint)
         for _, raw in ipairs(rows) do
-            local asked = bounds.object(raw)
-            -- A request of an earlier attempt is not one the running agent waits on.
-            local attempt = asked and bounds.id(asked.attempt_id)
-            if asked and (not attempt or not route.native_attempt_id or attempt == route.native_attempt_id) then
-                wait = "person"
-                local id = bounds.id(asked.approval_id)
-                if id and not review then review = {approval_id = id, title = approvals.review_title(asked)} end
-                if linked[tostring(asked.approval_id)] then explained = true end
+            local item = bounds.object(raw)
+            local id = item and bounds.id(item.approval_id)
+            if item and id then
+                if not review and records.integer(item.on_thread) == 1 then review = {approval_id = id, title = approvals.review_title(item)} end
+                -- A request of an earlier attempt is not one the running agent waits on.
+                local attempt = bounds.id(item.attempt_id)
+                if judged and records.integer(item.asked) == 1
+                    and (not attempt or not route.native_attempt_id or attempt == route.native_attempt_id) then
+                    wait = "person"
+                    if linked[id] then explained = true end
+                end
             end
         end
+    end
+    if judged then
         local live, live_error = journal.live_waits(tx, session_ref, turn and turn.turn_ref, epoch, records.now_ms())
         local count = live and records.integer(live.count)
         if not count then return nil, storage(live_error or "read session waits") end
@@ -269,7 +277,7 @@ function M.describe(tx: sql.Transaction, workspace: string?, session_ref: string
         revision = session.revision, created_at = session.created_at, updated_at = session.updated_at,
         queued = counts.queued, active = counts.reserved + counts.accepted, settled = counts.settled, uncertain = uncertain,
         execution_running = counts.accepted > 0 and recovery_blocked == 0, recovery_blocked = recovery_blocked, terminal_input = terminal_input,
-        activity = activity, activity_evidence = evidence, quiet = silence, wait = reasons and wait or nil, review = reasons and review or nil, budget_consumption = used, head_sequence = head_sequence}, nil
+        activity = activity, activity_evidence = evidence, quiet = silence, wait = reasons and wait or nil, review = review, budget_consumption = used, head_sequence = head_sequence}, nil
 end
 
 -- begin_wait records that the calling session is in a bounded await or join

@@ -9,6 +9,8 @@ local hash = require("hash")
 local cancellation = require("cancellation")
 local time = require("time")
 local logger = require("logger")
+local funcs = require("funcs")
+local approval_requests = require("approval_requests")
 local commits = require("commits")
 local seam = require("seam")
 local security = require("security")
@@ -128,26 +130,45 @@ local function timeout_of(request: Object): integer?
     return timeout
 end
 
--- waits answers what each named session waits for, with the request the person
--- is to review, to a caller that may read
--- sessions through the sessions contract.
+-- waits answers what each named session waits for, to a caller that may read
+-- sessions through the sessions contract. With review it names one session and
+-- also answers the request waiting on its thread, as the approvals owner's
+-- waiting does for a member of that thread, or why it may not.
 function M.waits(raw_request: unknown): Reply
     if not security.can("contract.call", "list") then return fail("DENIED", "reading session waits requires reading sessions") end
     local request, refused = request_input(raw_request)
     if not request then return assert(refused) end
     local sessions = bounds.array(request.sessions, session_store.MAX_SCAN)
-    if not sessions or bounds.fields(request, {"sessions"}) then return fail("INVALID", "waits reads a bounded list of sessions") end
+    local banner = request.review == true
+    if not sessions or bounds.fields(request, {"sessions", "review"}) or (banner and #sessions ~= 1) then
+        return fail("INVALID", "waits reads a bounded list of sessions, or one with its review")
+    end
+    local review_fault: string? = nil
+    if banner then
+        local session = ref(sessions[1])
+        if not session then return fail("INVALID", "sessions must be session refs") end
+        local thread_id: string? = nil
+        local read = replies.read(function(tx: sql.Transaction, who: Principal): Result
+            local stored, stored_error = journal.session(tx, session, access.visible(who, session))
+            if not stored then return records.missing(stored_error, "session") end
+            thread_id = stored.thread_id
+            return transaction.success(nil, false)
+        end)
+        if not thread_id then return replies.answer(read) end
+        local denied = approval_requests.thread_access(funcs.new(), thread_id)
+        if denied then banner, review_fault = false, denied.message end
+    end
     return replies.answer(replies.read(function(tx: sql.Transaction, who: Principal): Result
         local found: Object = table.create(0, 1)
         local reviews: Object = table.create(0, 1)
         for _, raw in ipairs(sessions) do
             local session = ref(raw)
             if not session then return transaction.failure("INVALID_ARGUMENT", "sessions must be session refs") end
-            local current, unread = session_store.describe(tx, access.visible(who, session), session, true)
+            local current, unread = session_store.describe(tx, access.visible(who, session), session, true, banner)
             if current then found[session], reviews[session] = current.wait, current.review
             elseif unread and unread.code ~= "NOT_FOUND" then return unread end
         end
-        return transaction.success({waits = found, reviews = reviews}, false)
+        return transaction.success({waits = found, reviews = reviews, review_fault = review_fault}, false)
     end))
 end
 

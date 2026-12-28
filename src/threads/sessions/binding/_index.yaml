@@ -1424,9 +1424,10 @@ entries:
 - name: observation
   kind: library.lua
   source: file://observation.lua
-  modules: [hash, logger, security, sql, time]
+  modules: [funcs, hash, logger, security, sql, time]
   imports:
     access: bee.threads.service:access
+    approval_requests: bee.approvals.binding:requests
     bounds: bee.drivers.values:bounds
     cancellation: bee.threads.sessions.binding:cancellation
     catalog_service: bee.threads.sessions.binding:catalog_service

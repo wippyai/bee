@@ -65,7 +65,7 @@ entries:
   meta:
     comment: The approval owner's store, linked references, node identity, exact migration source and worker wake
   policy:
-    expression: action != "system.read" || resource in ["node", "cluster", "cwd"]
+    expression: (action != "system.read" || resource in ["node", "cluster", "cwd"]) && (action != "db.get" || resource == "bee:db")
     actions:
     - db.get
     - registry.get

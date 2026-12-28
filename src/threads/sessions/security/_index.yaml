@@ -189,7 +189,7 @@ entries:
 - name: allowance_authority_policy
   kind: security.policy.expr
   policy:
-    expression: action != "system.read" || resource in ["node", "cluster", "cwd"]
+    expression: (action != "system.read" || resource in ["node", "cluster", "cwd"]) && (action != "db.get" || resource == "bee:db")
     actions:
     - registry.get
     - registry.find

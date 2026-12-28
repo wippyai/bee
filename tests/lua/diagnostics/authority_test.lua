@@ -124,6 +124,9 @@ local function define_tests()
             end
             test.eq(table.concat(holders, ","), "bee.harness.app:app")
         end)
+        test.it("opens the store of raw causes from no other shipped policy", function()
+            test.eq(table.concat(allowing("db.get", "bee:diagnostics_db"), ","), "bee.diagnostics.security:ring")
+        end)
     end)
 
     test.describe("what reaches a raw cause another way", function()

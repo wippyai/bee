@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 
 // Package host gives Bee's components a read-only view of nonsecret host
-// facts: the running Bee executable, the home and working folders, the names
-// (never the values) of the environment variables, the identity of the
+// facts: the running Bee executable, the home and working folders, the node's
+// state directory, the names (never the values) of the environment variables, the identity of the
 // machine's current boot, and the absolute path of an installed executable by
 // its bare name. Drivers locate the harnesses installed on the machine through
 // it, generated hooks call back into the same Bee instead of finding another
@@ -41,6 +41,7 @@ type hostResolver struct {
 	getwd            func() (string, error)
 	executable       func() (string, error)
 	projectRoot      func() (string, bool)
+	stateDir         func() string
 	environmentNames func() []string
 	buildInfo        func() (*debug.BuildInfo, bool)
 	bootID           func() (string, error)
@@ -53,6 +54,7 @@ func systemHostResolver() hostResolver {
 		getwd:            os.Getwd,
 		executable:       os.Executable,
 		projectRoot:      func() (string, bool) { return os.LookupEnv(projectRootEnv) },
+		stateDir:         AnnouncedState,
 		environmentNames: systemEnvironmentNames,
 		buildInfo:        debug.ReadBuildInfo,
 		bootID:           systemBootID,
@@ -101,6 +103,14 @@ func newHostEnvironment(resolver hostResolver) (*hostEnvironment, error) {
 	if err != nil {
 		return nil, err
 	}
+	announcedState := ""
+	if resolver.stateDir != nil {
+		announcedState = resolver.stateDir()
+	}
+	state, err := resolveStateDir(cwd, announcedState)
+	if err != nil {
+		return nil, err
+	}
 	names := []string{}
 	if resolver.environmentNames != nil {
 		names = resolver.environmentNames()
@@ -109,7 +119,7 @@ func newHostEnvironment(resolver hostResolver) (*hostEnvironment, error) {
 	if err != nil {
 		return nil, fmt.Errorf("encode host environment names: %w", err)
 	}
-	facts := map[string]string{"home": home, "cwd": cwd, "self": self, "project_root": projectRoot, "environment_names": string(encodedNames)}
+	facts := map[string]string{"home": home, "cwd": cwd, "self": self, "project_root": projectRoot, "state_dir": state, "environment_names": string(encodedNames)}
 	if identity := resolvedBinaryIdentity(resolver.buildInfo); identity != "" {
 		facts["binary_identity"] = identity
 	}

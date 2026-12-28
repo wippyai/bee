@@ -29,6 +29,7 @@ import (
 	app "github.com/wippyai/runtime/cmd/app"
 
 	"github.com/wippyai/bee/native/hookpost"
+	"github.com/wippyai/bee/native/host"
 	"github.com/wippyai/bee/native/mcpserve"
 )
 
@@ -220,6 +221,7 @@ func (h *Host) Plan(_ context.Context, launch app.Launch) (app.Plan, error) {
 	if launch.Op == app.OpRun && isHelp(launch.Args) {
 		return app.Plan{Run: func(context.Context) error { Help(os.Stdout); return nil }}, nil
 	}
+	host.AnnounceState(launch.State)
 	accountsRoot, err := AccountsDir()
 	if err != nil {
 		return app.Plan{}, err

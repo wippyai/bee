@@ -119,17 +119,20 @@ end
 -- one directory is that directory.
 local SCRIPT = [[
 set -eu
+trim() { p=$1; while :; do case $p in ?*/) p=${p%/} ;; *) break ;; esac; done; }
+up() { u=${1%/*}; [ -n "$u" ] || u=/; }
 physical() {
-    p=$1; hops=0
+    trim "$1"; hops=0
     while [ -L "$p" ]; do
         hops=$((hops + 1)); [ "$hops" -le 40 ] || return 1
         t=$(readlink "$p") || return 1
-        case $t in /*) p=$t ;; *) p=$(dirname "$p")/$t ;; esac
+        case $t in /*) trim "$t" ;; *) up "$p"; trim "$u/$t" ;; esac
     done
-    if [ -d "$p" ]; then (CDPATH= cd -P -- "$p" && pwd -P); return; fi
-    name=$(basename "$p")
+    if [ -d "$p" ]; then CDPATH= cd -P -- "$p" && pwd -P; return; fi
+    name=${p##*/}
     case $name in .|..) return 1 ;; esac
-    above=$(physical "$(dirname "$p")") || return 1
+    up "$p"
+    above=$(physical "$u") || return 1
     printf '%s/%s\n' "${above%/}" "$name"
 }
 same() { [ "$1" = "$2" ] || [ "$1" -ef "$2" ]; }
@@ -140,12 +143,12 @@ for entry in "$@"; do
     while :; do
         if same "$at" "$private"; then printf 'inside\t%s\n' "$private"; break; fi
         [ "$at" != / ] || break
-        at=$(dirname "$at")
+        up "$at"; at=$u
     done
     at=$private; below=
     while [ "$at" != / ]; do
-        below=$(basename "$at")${below:+/$below}
-        at=$(dirname "$at")
+        below=${at##*/}${below:+/$below}
+        up "$at"; at=$u
         if same "$at" "$candidate"; then
             printf 'contains\t%s\n' "$below"
             if [ -d "${candidate%/}/${below%%/*}" ]; then printf 'present\t%s\n' "${below%%/*}"; fi

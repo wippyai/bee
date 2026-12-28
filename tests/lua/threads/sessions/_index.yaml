@@ -34,6 +34,7 @@ entries:
     folders: bee.node:folders
     configuration: bee.gateway.env:configuration
     node_client: bee.node:client
+    application: bee.node:application
 - name: interactive_fixture
   kind: library.lua
   source: file://interactive_fixture.lua

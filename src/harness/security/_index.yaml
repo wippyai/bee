@@ -210,6 +210,7 @@ entries:
   kind: security.policy.expr
   groups:
   - presentation_execution_scope
+  - presentation_consent_scope
   policy:
     actions:
     - process.send
@@ -232,6 +233,7 @@ entries:
   kind: security.policy.expr
   groups:
   - presentation_execution_scope
+  - presentation_consent_scope
   policy:
     actions:
     - process.spawn
@@ -260,9 +262,11 @@ entries:
     effect: allow
 - name: person_consent_policy
   kind: security.policy.expr
+  groups:
+  - presentation_consent_scope
   meta:
-    comment: The presentation facade adds this only for a caller that already requests and decides approvals of its own
-      workspace, so the person's window start can ask them to trust its folder
+    comment: The presentation facade selects the scope holding this only for a caller that already requests and decides
+      approvals of its own workspace, so the person's window start can ask them to trust its folder
   policy:
     actions:
     - bee.approvals.request
@@ -277,9 +281,8 @@ entries:
     - funcs.security
     - funcs.call
     - security.policy_group.get
-    - security.policy.get
     resources: '*'
-    expression: (action == "security.policy.get" && resource == "bee.harness.security:person_consent_policy") || (action == "funcs.security" && resource == "security") || (action == "funcs.call" && resource in ["bee.harness.service:open", "bee.harness.service:restore", "bee.harness.service:type", "bee.harness.service:activity"]) || (action == "security.policy_group.get" && resource == "bee.harness.security:presentation_execution_scope")
+    expression: (action == "funcs.security" && resource == "security") || (action == "funcs.call" && resource in ["bee.harness.service:open", "bee.harness.service:restore", "bee.harness.service:type", "bee.harness.service:activity"]) || (action == "security.policy_group.get" && resource in ["bee.harness.security:presentation_execution_scope", "bee.harness.security:presentation_consent_scope"])
     effect: allow
 - name: presentation_viewer_policy
   kind: security.policy.expr

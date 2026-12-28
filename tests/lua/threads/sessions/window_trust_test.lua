@@ -18,6 +18,7 @@ local bounds = require("bounds")
 local folders = require("folders")
 local configuration = require("configuration")
 local node_client = require("node_client")
+local application = require("application")
 type Object = {[string]: unknown}
 local DEFINITION = "bee.driver.agy.profiles:default_window"
 local POLICY = "bee.driver.agy.security:launch_policy_agy_window"
@@ -33,16 +34,18 @@ local function scope_of(names: {string}): security.Scope
     for _, name in ipairs(names) do policies[#policies + 1] = assert(security.policy(name)) end
     return security.new_scope(policies)
 end
--- The Agents app's own declared policies.
-local function app_policies(): {string}
+-- The scope the node gives an Agents app process: the application group its
+-- admission selects with that group's boundaries, as the node composes it, and
+-- the policies the app's process entry declares, which the runtime adds.
+local function app_scope(workspace: string, removed: string?): security.Scope
+    local definition = assert(application.definition("bee.harness.app:app"))
+    local scope = assert(application.scope(definition, workspace))
     local entry = assert(registry.get("bee.harness.app:app"))
     local declared = object(object(entry.data).security)
-    return assert(bounds.ids(declared.policies, true))
-end
-local function without(names: {string}, removed: string): {string}
-    local kept: {string} = {}
-    for _, name in ipairs(names) do if name ~= removed then kept[#kept + 1] = name end end
-    return kept
+    for _, name in ipairs(assert(bounds.ids(declared.policies, true))) do
+        if name ~= removed then scope = scope:with(assert(security.policy(name))) end
+    end
+    return scope
 end
 
 local function shell(script: string): string
@@ -76,8 +79,8 @@ local function define_tests()
             inbox = assert(security.new_actor("bee.application:" .. workspace .. ":window-trust-inbox",
                 {workspace_id = workspace, definition_id = "bee.approvals.inbox.app:app"}))
         end)
-        local function person(policies: {string}?): funcs.Executor
-            return funcs.new():with_actor(actor):with_scope(scope_of(policies or app_policies()))
+        local function person(removed: string?): funcs.Executor
+            return funcs.new():with_actor(actor):with_scope(app_scope(workspace, removed))
                 :with_context({["bee.workspace_id"] = workspace})
         end
         local function decider(): funcs.Executor
@@ -249,7 +252,7 @@ local function define_tests()
                 stop(second)
 
                 -- An agent's start through the gateway reuses the live grant.
-                local agent = funcs.new():with_actor(actor):with_scope(scope_of(app_policies()))
+                local agent = funcs.new():with_actor(actor):with_scope(app_scope(workspace))
                     :with_context({["bee.workspace_id"] = workspace, ["bee.gateway.binding"] = {binding_id = "agent-binding"}})
                 local peer = started(result(open(agent, profile, path)))
                 test.eq(#pending(), 0)
@@ -262,6 +265,14 @@ local function define_tests()
                 test.eq(#pending(), 0)
                 test.is_nil(settings(untrusted, other_absolute).trustedWorkspaces)
                 stop(untrusted)
+            end)
+        end)
+        test.it("starts the definition without a saved profile", function()
+            with_host(function()
+                local reply = result(assert(person():async("bee.threads.sessions.binding:open",
+                    {operation_key = fresh("open"), spec = {definition = DEFINITION}})))
+                test.eq(#pending(), 0)
+                stop(started(reply))
             end)
         end)
         test.it("asks nothing for a profile that leaves trust to the agent", function()
@@ -314,7 +325,7 @@ local function define_tests()
             with_host(function()
                 local profile = save_profile()
                 local path = folder("unable")
-                local reply = result(open(person(without(app_policies(), "bee.security.approvals:confirmation_authority")), profile, path))
+                local reply = result(open(person("bee.security.approvals:confirmation_authority"), profile, path))
                 test.eq(reply.ok, false)
                 test.contains(tostring(object(reply.error).message), "Folder trust needs your approval")
                 test.eq(#pending(), 0)

@@ -64,7 +64,9 @@ Two limits hold:
 
 - A policy that grants every action on every resource reads and records
   diagnostics. A library the person approves with that authority, for one through
-  the group `wippy.security:process`, is such a policy.
+  the group `wippy.security:process`, is such a policy. Its approval card says
+  that the package can read the raw text of failures kept on this node, as it
+  does for every power asked that reaches the causes.
 - The Agents app, its picker and its execution entry run as one process, so on
   this runtime recording authority cannot be narrower than that process.
 

@@ -577,7 +577,11 @@ function M.admission(art: artifact.Artifact, profile: Profile, opts: {
                 return nil, M.refusal("SECURITY_DENIED", f.id, "content selects security.groups " .. group, library
                     and "select only groups of the package or of a package it depends on" or "remove security.groups; the host selects identity")
             end
-            if not own then widen(f, "group", group .. " of " .. owner) end
+            if not own then
+                widen(f, "group", group .. " of " .. owner)
+                -- This group holds every action on every resource.
+                if group == "wippy.security:process" then widen(f, "causes") end
+            end
         end
         for _, pol in ipairs(f.policies) do
             local owned = by_id[pol]
@@ -587,7 +591,9 @@ function M.admission(art: artifact.Artifact, profile: Profile, opts: {
             end
         end
         for _, mod in ipairs(f.modules) do
-            if not mod_set[mod] and powers.modules[mod] then widen(f, tostring(powers.modules[mod]))
+            if not mod_set[mod] and powers.modules[mod] then
+                widen(f, tostring(powers.modules[mod]))
+                if powers.modules[mod] == "self_grant" then widen(f, "causes") end
             elseif not mod_set[mod] then
                 local remedy = MODULE_REMEDIES[mod]
                     or ("No app capability grants this change. Next step: remove " .. mod .. " from data.modules and use the app SDK or an owner operation through an approved capability; read docs/app_capabilities")
@@ -650,6 +656,7 @@ function M.admission(art: artifact.Artifact, profile: Profile, opts: {
                 local denies = f.policy.effect == "deny"
                 if any and everything and not denies then widen(f, "anything")
                 else widen(f, denies and "denies" or "allows", (any and "anything" or actions) .. " on " .. (everything and "everything" or resources)) end
+                if entry_facts.reaches_causes(f.policy) then widen(f, "causes") end
             end
         end
         for _, item in ipairs(f.databases) do

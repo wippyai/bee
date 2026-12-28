@@ -241,7 +241,9 @@ function M.broad(): ({Object}, {string})
         ns .. ":web_route answers requests to the router bee:router", ns .. ":assets serves files on the server bee:server",
         ns .. ":assets serves the files of bee:files", ns .. ":db opens the database file /srv/bee.db", ns .. ":pg connects to the database server db.example",
         ns .. ":secret keeps a setting in bee:os",
-        ns .. ":service acts under the identity system:acme", ns .. ":service starts by itself"}
+        ns .. ":service acts under the identity system:acme", ns .. ":service starts by itself",
+        ns .. ":all can read the raw text of failures kept on this node", ns .. ":files can read the raw text of failures kept on this node",
+        ns .. ":main can read the raw text of failures kept on this node"}
     table.sort(statements)
     return {
         rule("one", {"funcs.call"}, {"bee.hub.service:worker"}), rule("own_action", {"bee.hub.execute"}, {ns .. ":main"}),

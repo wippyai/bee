@@ -78,9 +78,10 @@ local function define_tests()
             end
             local verbs = string.rep("acme.verb, ", 30) .. "acme.last on everything"
             local state = planned({{entry = "acme.lib:rules", kind = "security.policy", power = "allows", of = verbs},
-                {entry = "acme.lib:one", kind = "function.lua", power = "self_grant"}, {entry = "acme.lib:two", kind = "library.lua", power = "self_grant"}})
+                {entry = "acme.lib:one", kind = "function.lua", power = "self_grant"}, {entry = "acme.lib:two", kind = "library.lua", power = "self_grant"},
+                {entry = "acme.lib:one", kind = "function.lua", power = "causes"}})
             local text = tty.text.plain(table.concat(draw(100, 40, state, 0, "").rows, "")):gsub("%s+", "")
-            test.contains(text, "BROADAUTHORITYYOUAPPROVECangrantitselfanypermission(2parts)Isallowed" .. verbs:gsub("%s+", "") .. "(1rule)")
+            test.contains(text, "BROADAUTHORITYYOUAPPROVECangrantitselfanypermission(2parts)Canreadtherawtextoffailureskeptonthisnode(1part)Isallowed" .. verbs:gsub("%s+", "") .. "(1rule)")
             test.is_nil((text:find("acme.lib:", 1, true)))
             local named = tty.text.plain(table.concat(view.draw(100, 50, appearance.defaults(), state, 0, "", false, nil, nil,
                 {tabs = CHROME.tabs, active = CHROME.active, technical = true}).rows, "")):gsub("%s+", "")

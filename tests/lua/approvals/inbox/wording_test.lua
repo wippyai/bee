@@ -34,7 +34,8 @@ local function define_tests()
         test.it("shows broad authority on the opened card in plain groups, names each part in Details and decides it only there", function()
             local statement = string.rep("acme.verb, ", 30) .. "acme.last on everything"
             local items = {{entry = "acme.lib:rules", kind = "security.policy", power = "allows", of = statement},
-                {entry = "acme.lib:main", kind = "function.lua", power = "self_grant"}}
+                {entry = "acme.lib:main", kind = "function.lua", power = "self_grant"},
+                {entry = "acme.lib:main", kind = "function.lua", power = "causes"}}
             for ref, payload in pairs({["bee.hub:apply"] = {action = "install", component = "acme/lib", version = "1.0.0", permission_changes = {}},
                 ["bee.gov:establish-overlay"] = {title = "Notes", version = "1.0.0", source_workspace = "notes", migrations = {}}} :: {[string]: Object}) do
                 local state = new_state({"ws-1"})
@@ -55,11 +56,13 @@ local function define_tests()
                 test.is_false(quick, ref)
                 test.contains(text, "Broad authority you approve")
                 test.contains(text, "Can grant itself any permission (1 part)")
+                test.contains(text, "Can read the raw text of failures kept on this node (1 part)")
                 test.contains(text, "Is allowed " .. statement .. " (1 rule)")
                 test.is_nil((text:find("acme.lib:", 1, true)), ref)
                 text = shown(items, true)
                 test.contains(text, "acme.lib:rules is allowed " .. statement)
                 test.contains(text, "acme.lib:main can grant itself any permission")
+                test.contains(text, "acme.lib:main can read the raw text of failures kept on this node")
                 for _, malformed in ipairs({{count = 1}, {"acme.lib:main can grant itself any permission"}, {{entry = "acme.lib:main", kind = "function.lua", power = "unheard_of"}},
                     {{entry = "acme.lib:main", kind = "function.lua", power = "host"}}, {items[2], items[2]}} :: {unknown}) do
                     text, quick = shown(malformed)

@@ -16,6 +16,8 @@ type Power = {id: string, says: string}
 local POWERS: {Power} = {
     {id = "self_grant", says = "can grant itself any permission"},
     {id = "anything", says = "can do anything in this Bee"},
+    -- Stated beside any other power here that reaches the causes.
+    {id = "causes", says = "can read the raw text of failures kept on this node"},
     {id = "group", says = "has every permission of the group %s"},
     {id = "control", says = "can read and control this Bee"},
     {id = "registry", says = "can read and change Bee's registry"},

@@ -160,6 +160,23 @@ function M.diagnostics_authority(policy: Policy): string?
     return nil
 end
 
+-- covers reports whether a rule's list reaches name; an empty list is
+-- everything.
+local function covers(list: {string}, name: string): boolean
+    for _, value in ipairs(list) do
+        if value == "*" or named(value, {name}) then return true end
+    end
+    return #list == 0
+end
+
+-- reaches_causes reports whether a rule that names no diagnostics authority
+-- still lets its holder read the kept causes, so the person approving it is told.
+function M.reaches_causes(policy: Policy): boolean
+    if policy.effect == "deny" then return false end
+    return (covers(policy.actions, "fs.get") or covers(policy.actions, "bee.diagnostics.read"))
+        and covers(policy.resources, "bee:diagnostics_files")
+end
+
 local LAUNCH_TYPES: {[string]: boolean} = {["bee.launch_definition"] = true, ["bee.launch_policy"] = true}
 local RUNS: {[string]: string} = {["http.endpoint"] = "func", ["process.service"] = "process"}
 

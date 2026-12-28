@@ -115,13 +115,22 @@ local function awaited_subjects(operation: string, request: Object): {string}
     return subjects
 end
 
--- held runs a bounded await or join as the calling session's recorded wait,
--- from the call's start to its return, however the call ends.
+-- held runs a bounded await or join of a session. A call that would block on an
+-- admitted, unfinished subject is the session's recorded wait until it returns,
+-- however it ends; any other call records nothing.
 function M.held(operation: string, raw_request: unknown, method: (unknown) -> Reply): Reply
     local request = bounds.object(raw_request)
     local timeout = request and timeout_of(request)
     local who = access.sessions_principal()
     if not request or not timeout or timeout == 0 or not who or not who.id:match("^bs:") then return method(raw_request) end
+    -- The call read without waiting is what admits its arguments, resolves its
+    -- subjects and says whether it would block.
+    local probe: Object = {}
+    for name, value in pairs(request) do probe[name] = value end
+    probe.timeout_ms = 0
+    local read = method(probe)
+    local observed = read.ok and bounds.object(read.value)
+    if not observed or observed.tag ~= "pending" then return read end
     local operation_key = key(request.operation_key)
     local begun = replies.write(function(tx: sql.Transaction, caller: Principal): Result
         return session_store.begin_wait(tx, caller, operation, awaited_subjects(operation, request), timeout)

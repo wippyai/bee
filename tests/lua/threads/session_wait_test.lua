@@ -49,13 +49,15 @@ end
 
 -- recorded runs body and hands it the committed changes of the recorded waits,
 -- subscribed before body starts any call.
-local function recorded(body: (next_change: (string) -> ()) -> ())
+local function recorded(body: (next_change: (string) -> Object) -> ())
     local stream = assert(cdc.stream("bee:changes", {tables = {"bee_session_waits"}, ops = {"insert", "delete"}}))
     local changes = assert(stream:channel())
-    local function next_change(op: string)
+    local function next_change(op: string): Object
         local change, open = changes:receive()
         assert(open, "the change stream closed")
-        test.eq(assert(bounds.object(change)).op, op)
+        local found = assert(bounds.object(change))
+        test.eq(found.op, op)
+        return found
     end
     local ok, problem = pcall(body, next_change)
     stream:close()
@@ -79,6 +81,17 @@ local function accept(owner: harness.Client, session: string): string
     harness.value(owner:call("turn_accept", {turn = reserved.turn, claim = reserved.claim,
         input_digest = pulled.input_digest, checkpoint = {}, operation_key = harness.key()}))
     return tostring(reserved.turn)
+end
+
+-- finish settles the queued work of its session with a result.
+local function finish(owner: harness.Client, work: string)
+    local session = harness.value(owner:call("work_describe", {work = work})).session
+    local reserved = harness.value(owner:call("turn_reserve", {session = session, operation_key = harness.key()}))
+    local pulled = harness.value(owner:call("turn_pull", {turn = reserved.turn, claim = reserved.claim}))
+    harness.value(owner:call("turn_accept", {turn = reserved.turn, claim = reserved.claim,
+        input_digest = pulled.input_digest, checkpoint = {}, operation_key = harness.key()}))
+    harness.value(owner:call("work_settle", {turn = reserved.turn, claim = reserved.claim,
+        result = {state = "succeeded", schema = "bee:Text@1", value = {text = "done"}}, operation_key = harness.key()}))
 end
 
 local function execute(statement: string, params: {unknown})
@@ -177,13 +190,7 @@ local function define_tests()
                 local call = start(session, "await", {subject = work, timeout_ms = 20000})
                 next_change("insert")
                 shows(owner, session, "working", "reply")
-                local peer = harness.value(owner:call("work_describe", {work = work})).session
-                local reserved = harness.value(owner:call("turn_reserve", {session = peer, operation_key = harness.key()}))
-                local pulled = harness.value(owner:call("turn_pull", {turn = reserved.turn, claim = reserved.claim}))
-                harness.value(owner:call("turn_accept", {turn = reserved.turn, claim = reserved.claim,
-                    input_digest = pulled.input_digest, checkpoint = {}, operation_key = harness.key()}))
-                harness.value(owner:call("work_settle", {turn = reserved.turn, claim = reserved.claim,
-                    result = {state = "succeeded", schema = "bee:Text@1", value = {text = "done"}}, operation_key = harness.key()}))
+                finish(owner, work)
                 test.eq(value_of(returned(call)).tag, "ready")
                 next_change("delete")
             end)
@@ -248,17 +255,24 @@ local function define_tests()
             end)
         end)
 
-        test.it("clears the wait when the call is refused", function()
+        test.it("records no wait for a call that does not block on an unfinished subject", function()
             local owner = journal()
-            local session = new_session(owner, nil)
+            local session, turn, work = blocked(owner)
+            local fence, _, unfinished = blocked(owner)
+            local done = send(owner, new_session(owner, nil))
+            finish(owner, done)
             local missing = "bw:" .. assert(session:match("^bs:([^:]+):")) .. ":" .. WORKSPACE .. ":missing"
             recorded(function(next_change)
-                local reply = returned(start(session, "await", {subject = missing, timeout_ms = 20000}))
-                test.is_false(reply.ok)
-                next_change("insert")
+                for _, request in ipairs({{subject = missing}, {subject = done}, {subject = work, unknown = true}, {subject = "nonsense"}}) do
+                    returned(start(session, "await", request))
+                end
+                test.eq(value_of(returned(start(session, "join", {works = {done}, operation_key = harness.key()}))).tag, "ready")
+                test.is_false(returned(start(session, "join", {works = {missing}, operation_key = harness.key()})).ok)
+                returned(start(fence, "await", {subject = unfinished, timeout_ms = 1}))
+                test.eq(assert(bounds.object(next_change("insert").after)).session_ref, fence)
                 next_change("delete")
             end)
-            test.eq(waits(session), 0)
+            test.eq(describe(owner, session).active_turn and assert(bounds.object(describe(owner, session).active_turn)).turn, turn)
         end)
 
         test.it("clears the wait when the awaited call raises", function()

@@ -35,8 +35,9 @@ function M.run(plan: resolution.Plan, workspace: string, root_ref: string, subpa
     if not root then return "Folder consent requires an admitted working folder" end
     local native_executor, executor_error = resources.executor()
     if not native_executor then return executor_error end
+    local project_config = bounds.ids(mapping.project_config, true)
     local physical, physical_error = trust.admit(root .. (subpath ~= "" and ("/" .. subpath) or ""), {root}, native_executor,
-        mapping.repository_root == true, bounds.ids(mapping.project_config, true))
+        mapping.repository_root == true, project_config)
     if not physical then return physical_error end
     local reply, save_error = funcs.call("bee.harness.binding:call", {operation = "get", workspace_id = workspace, profile_id = plan.saved_profile_id})
     local answer = bounds.object(reply)

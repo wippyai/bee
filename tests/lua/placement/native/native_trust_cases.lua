@@ -185,7 +185,6 @@ function M.define()
         test.eq(assert(bounds.object(field.trust)).flag, "--trust-workspace")
     end)
 
-    local AGY = "bee.drivers.agy.binding:binding"
     local function mapping_of(driver: string): {[string]: unknown}
         local cli = assert(descriptors.load("bee.drivers." .. driver .. ".descriptor:cli"))
         local field = assert(bounds.object(assert(bounds.object(cli.options.fields)).folder_trust))
@@ -373,7 +372,7 @@ trust_level = "trusted"
     local function listed(case: {[string]: unknown}): string
         return [[grep -q '"]] .. assert(bounds.text(case.path, 4096)) .. [["' "$HOME/.gemini/antigravity-cli/settings.json"]]
     end
-    test.it("keeps the folder trusted for a second agy session while the first one ends", function()
+    test.it("keeps one of two agy sessions in a folder trusted while the other ends", function()
         local case = folder_case("agy", "agy-twice", true)
         local other = native_fixture.fresh("agy-second-session")
         local other_home = assert(homes.ensure_session(assert(homes.session_key(native_fixture.OWNER, other))))

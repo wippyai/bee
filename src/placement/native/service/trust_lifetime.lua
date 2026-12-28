@@ -65,8 +65,9 @@ function M.clear(db: sql.DB, attempt: string): string?
         if not file then return "Invalid recorded folder trust file" end
         local source, read_error = homes.read_isolated_configuration(trusted.home, file)
         if source or read_error then
-            -- The file is the CLI's to write: one Bee cannot read or decode
-            -- is replaced by the document Bee authors without trust.
+            -- The file is the CLI's to write. One Bee cannot read or decode
+            -- is replaced by the authored document without trust and without
+            -- delivery.
             local content: string? = nil
             if source then content = trust.render(trusted.mapping, nil, source) end
             if not content then

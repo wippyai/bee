@@ -2,6 +2,7 @@ package journeys
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -79,6 +80,25 @@ func either(a, b term.Predicate) term.Predicate {
 	}}
 }
 
+// statedOnce refuses a folder trust card that states its grant other than as
+// one that lasts until revoked.
+func statedOnce(card term.Snapshot) error {
+	w, ok := ui.Find(card, "Needs you")
+	if !ok {
+		return errors.New("Needs you is not on screen")
+	}
+	prose := w.Prose(card)
+	for _, wrong := range []string{"One action", "This action", "remembers your approval"} {
+		if strings.Contains(prose, wrong) {
+			return fmt.Errorf("the card says %q", wrong)
+		}
+	}
+	if n := strings.Count(strings.ToLower(prose), "until you revoke it"); n != 1 {
+		return fmt.Errorf("the card says how long the grant lasts %d times", n)
+	}
+	return nil
+}
+
 // A saved profile that trusts its folder asks the person before the first
 // start there: a refusal starts nothing, an approval is remembered.
 func TestFolderTrust(t *testing.T) {
@@ -99,7 +119,8 @@ func TestFolderTrust(t *testing.T) {
 
 	j.run.Record.Phase("deny")
 	question := []string{"Trust this folder for", savedProfile}
-	j.do(t, d, "F4 opens the question", key(d, "f4"), ui.WindowReads("Needs you", append(slices.Clone(question), "A Approve D Deny")...))
+	card := j.do(t, d, "F4 opens the question", key(d, "f4"), ui.WindowReads("Needs you", append(slices.Clone(question), "A Approve D Deny")...))
+	j.expect(t, "the card states the grant once", card, statedOnce(card))
 	j.deny(t, d)
 	j.see(t, d, "the refusal is told", term.HasText("Folder trust was not approved"))
 	j.do(t, d, "Esc leaves the failed start", key(d, "esc"), ui.WindowShows("Agents", "SESSIONS", "No sessions yet"))

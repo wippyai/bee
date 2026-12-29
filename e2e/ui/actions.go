@@ -117,3 +117,27 @@ func Labels(entries []MenuEntry) []string {
 	}
 	return labels
 }
+
+// Prose is the window's text with wrapped rows joined by one blank, for
+// sentences the window wraps.
+func (w Window) Prose(s term.Snapshot) string {
+	return strings.Join(strings.Fields(w.Body(s)), " ")
+}
+
+// WindowReads holds when the window titled title says every one of sentences,
+// however it wraps them.
+func WindowReads(title string, sentences ...string) term.Predicate {
+	return term.Predicate{Name: fmt.Sprintf("window %q reading %q", title, sentences), Check: func(s term.Snapshot) (bool, string) {
+		w, ok := Find(s, title)
+		if !ok {
+			return false, titles(s)
+		}
+		prose := w.Prose(s)
+		for _, sentence := range sentences {
+			if !strings.Contains(prose, sentence) {
+				return false, fmt.Sprintf("window %q does not read %q: %s", title, sentence, prose)
+			}
+		}
+		return true, "read"
+	}}
+}

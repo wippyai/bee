@@ -320,3 +320,13 @@ func Flow(s term.Snapshot) string {
 	}
 	return b.String()
 }
+
+// Locate is the first cell of text inside the window.
+func (w Window) Locate(s term.Snapshot, text string) (term.Point, bool) {
+	for _, at := range s.Find(text) {
+		if w.Rect.Contains(at) {
+			return at, true
+		}
+	}
+	return term.Point{}, false
+}

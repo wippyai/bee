@@ -43,6 +43,8 @@ type Run struct {
 
 	displays []*Display
 	nodes    []*Node
+	pairings []*Pairing
+	clients  []*Client
 	Record   *Recorder
 }
 
@@ -254,6 +256,12 @@ func (r *Run) Login() error {
 // remains and collects the logs.
 func (r *Run) Close(ctx context.Context) error {
 	var errs []error
+	for _, c := range r.clients {
+		c.Close()
+	}
+	for _, p := range r.pairings {
+		p.stop()
+	}
 	for _, d := range r.displays {
 		errs = append(errs, d.Close(ctx))
 	}

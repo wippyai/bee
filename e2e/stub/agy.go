@@ -245,6 +245,8 @@ func (a *agy) line(prompt string) (exit int, done bool) {
 		a.turn(prompt, func() string { return a.call(tool, arguments) })
 	case word == "propose":
 		a.turn(prompt, func() string { return a.propose(strings.Fields(rest)) })
+	case strings.Count(line, "\n") > 1:
+		a.turn(prompt, func() string { return Pasted("agy", line) })
 	default:
 		a.turn(prompt, func() string { return Reply("agy", prompt) })
 	}

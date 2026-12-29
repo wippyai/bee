@@ -12,6 +12,7 @@
 #   make e2e-self  vet and test the end-to-end harness in e2e/, without a binary
 #   make e2e BEE=<binary>  drive that binary through its screen: the journeys of
 #                  e2e/journeys, with frames under e2e/.runs
+#   make e2e-hub BEE=<binary>  the journeys that reach the Wippy Hub
 #   make build     pack the application, record its checksum, build dist/bee
 #   make install   install dist/bee as ~/.local/bin/bee (previous kept as bee.prev)
 #   make runtime-pin RUNTIME_VERSION=<commit>  pin the release build to one runtime commit
@@ -179,11 +180,16 @@ budgets: boot-check
 # binary in isolated run directories with stub agent CLIs and need git, sqlite3
 # and unprivileged user namespaces on the host.
 e2e-self:
-	cd e2e && go vet ./... && env -u BEE go test -count=1 ./...
+	cd e2e && go vet -tags hub ./... && env -u BEE go test -count=1 ./...
 
 e2e:
 	@test -n "$(BEE)" || { echo "set BEE=<bee binary>"; exit 2; }
 	cd e2e && BEE=$(abspath $(BEE)) go test -count=1 -v ./journeys
+
+# The Hub journeys install from the public Wippy Hub and need the network.
+e2e-hub:
+	@test -n "$(BEE)" || { echo "set BEE=<bee binary>"; exit 2; }
+	cd e2e && BEE=$(abspath $(BEE)) go test -tags hub -count=1 -v -run '^TestHub' ./journeys
 
 # The bee/drivers module's suites run in its standalone harness, drivers/test,
 # against drivers/src alone. Its lock pins the harness dependencies. The runner
@@ -296,5 +302,5 @@ release-package:
 
 .PHONY: builder-version test-prepare test-shard test-drivers test-native release-prepare release-compile ci-tools ci-tools-outputs ci-prepare ci-import ci-stamp ci-require ci-warm ci-gate ci-plan release-package release-rosetta release-verify release-publish
 
-.PHONY: e2e e2e-self
+.PHONY: e2e e2e-hub e2e-self
 .PHONY: hygiene fixture-install ci-profile ci-assemble ci-lint

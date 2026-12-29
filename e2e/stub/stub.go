@@ -36,6 +36,13 @@ func Ready(name string) string { return name + " stub ready" }
 // Reply is the line a stub answers input with.
 func Reply(name, line string) string { return name + " stub received: " + line }
 
+// Pasted is the line the agy stub answers a text of several lines with: what it
+// received, by count and both ends.
+func Pasted(name, text string) string {
+	lines := strings.Split(text, "\n")
+	return fmt.Sprintf("%s stub received %d lines from %q to %q", name, len(lines), lines[0], lines[len(lines)-1])
+}
+
 // Dispatch runs the stub and exits when the process was started as one:
 // binary -e2e-stub NAME FIXTURES [ARGS...]. It returns otherwise.
 func Dispatch() {

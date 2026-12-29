@@ -58,6 +58,9 @@ func atPrompt(texts ...string) term.Predicate {
 	}}
 }
 
+// atEcho holds when the focused window shows text the person sent it.
+func atEcho(text string) term.Predicate { return ui.FocusedPrints(text) }
+
 func lastLine(body string) string {
 	lines := strings.Split(strings.TrimRight(body, " \n"), "\n")
 	return strings.TrimSpace(lines[len(lines)-1])

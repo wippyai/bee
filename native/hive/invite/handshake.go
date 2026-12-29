@@ -73,6 +73,7 @@ type Admission struct {
 	Machines map[string]string `json:"machines,omitempty"`
 	// Seeds are gossip addresses of hive nodes, reachable from the joiner.
 	Seeds []string `json:"seeds"`
+	// Observed is the joiner IP the hive node saw.
 	Observed string `json:"observed,omitempty"`
 	// Reached is the joiner address dialed back, empty when none answered.
 	Reached string `json:"reached,omitempty"`

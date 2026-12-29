@@ -1,6 +1,7 @@
 // Package stub is the agent CLI Bee finds on PATH in a harness run. It answers
 // the version, help and login probes of a driver and, started in a window,
-// shows a prompt and replies to every line. It calls no model.
+// shows a prompt and replies to every line. The agy stub also reports its
+// state and calls Bee's tools, as agy.go describes. No stub calls a model.
 package stub
 
 import (
@@ -66,6 +67,9 @@ func run(name, fixtures string, args []string, in io.Reader, out io.Writer) int 
 	case "codex login status":
 		fmt.Fprintln(out, "Logged in")
 		return 0
+	}
+	if name == "agy" {
+		return newAgy(args, out).run(in)
 	}
 	fmt.Fprintln(out, Ready(name))
 	fmt.Fprint(out, "> ")

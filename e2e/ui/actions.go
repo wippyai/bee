@@ -150,3 +150,21 @@ func StartOffers(label string, offered bool) term.Predicate {
 		return open && len(entries) > 0 && slices.Contains(labels, label) == offered, fmt.Sprintf("open=%t entries=%q", open, labels)
 	}}
 }
+
+// RowShows holds when a row of the window titled title holds every one of
+// parts.
+func RowShows(title string, parts ...string) term.Predicate {
+	return term.Predicate{Name: fmt.Sprintf("a row of %q with %q", title, parts), Check: func(s term.Snapshot) (bool, string) {
+		w, ok := Find(s, title)
+		if !ok {
+			return false, titles(s)
+		}
+		body := w.Body(s)
+		for _, line := range strings.Split(body, "\n") {
+			if !slices.ContainsFunc(parts, func(part string) bool { return !strings.Contains(line, part) }) {
+				return true, "shown"
+			}
+		}
+		return false, fmt.Sprintf("window %q has no such row: %s", title, strings.Join(strings.Fields(body), " "))
+	}}
+}

@@ -104,7 +104,7 @@ func (j *journey) use(t *testing.T, d *bee.Display) {
 	j.closeWindow(t, d)
 }
 
-// onlyAdds refuses a card whose "Now also" group names what the installed
+// onlyAdds refuses an update card whose new access names what the installed
 // version already holds.
 func onlyAdds(card term.Snapshot, held string) error {
 	w, ok := ui.Find(card, "Needs you")

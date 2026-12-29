@@ -10,8 +10,9 @@ import tarfile
 import shutil
 
 if __package__:
-    from . import tools
+    from . import composition, tools
 else:
+    import composition
     import tools
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -36,9 +37,8 @@ PLATFORM_CACHE_VERSION = 2
 
 
 def application_key():
-    names = run('git', 'ls-files', 'src', 'tests/lua', 'tests/fixtures/memory', 'tests/fixtures/harness/host.yaml',
-                'tests/__init__.py', 'tests/runner/__init__.py', 'tests/runner/compose.py', 'tests/runner/locked.py', 'tests/.wippy.yaml',
-                'tests/wippy.lock', 'tests/requirements.txt', 'build/ci.py', 'build/prepare.py',
+    names = run('git', 'ls-files', *composition.SOURCES, 'tests/lua', 'tests/__init__.py', 'tests/runner/__init__.py', 'tests/runner/compose.py', 'tests/runner/locked.py', 'tests/.wippy.yaml',
+                'tests/wippy.lock', 'tests/requirements.txt', 'build/ci.py', 'build/composition.py', 'build/prepare.py',
                 'build/lua_seed.py', 'build/binary_identity.py', 'build/release_builder.py', 'build/tools.py', 'Makefile',
                 'wippy.yaml', 'wippy.lock', '.wippy.yaml').splitlines()
     paths = [ROOT / name for name in names if (ROOT / name).is_file()]

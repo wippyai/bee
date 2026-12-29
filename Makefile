@@ -287,7 +287,7 @@ ci-profile: tools
 ci-assemble: tools
 	python3 build/ci.py record-inputs
 	LUA_CACHE=$(LUA_CACHE) python3 build/ci.py merge-profiles
-	LUA_CACHE=$(LUA_CACHE) RELEASE_LUA_CACHE=$(LUA_CACHE) VERSION=$(VERSION) MANIFEST=$(MANIFEST) python3 build/prepare.py --assemble --fixtures --revision prepared
+	LUA_CACHE=$(LUA_CACHE) RELEASE_LUA_CACHE=$(LUA_CACHE) VERSION=$(VERSION) MANIFEST=$(MANIFEST) python3 build/prepare.py --assemble --revision prepared
 	LUA_CACHE=$(LUA_CACHE) python3 build/ci.py export
 
 ci-import:

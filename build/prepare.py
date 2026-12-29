@@ -140,7 +140,6 @@ def assemble(cache, fixtures):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--fixtures', action='store_true')
     parser.add_argument('--revision')
     parser.add_argument('--profile', choices=PROFILES)
     parser.add_argument('--assemble', action='store_true')
@@ -153,7 +152,7 @@ def main():
         subprocess.run(['make', '--no-print-directory', 'binary-identity'] +
                        (['REVISION=' + args.revision] if args.revision else []), cwd=ROOT, check=True)
         subprocess.run([str(ROOT / '.wippy/bin/wippy'), 'install'], cwd=ROOT, check=True)
-        needs_fixtures = args.fixtures or args.profile == 'fixtures'
+        needs_fixtures = args.assemble or args.profile == 'fixtures'
         if needs_fixtures:
             make('fixture-install')
         if shared is not None and (shared / 'v1/entries').is_dir():
@@ -165,13 +164,13 @@ def main():
             export_profile(args.profile, cache, fingerprint)
             return
         if not args.assemble:
-            profiles = ['strict', 'nonstrict'] + (['fixtures'] if args.fixtures else [])
+            profiles = ['strict', 'nonstrict']
             with ThreadPoolExecutor(max_workers=len(profiles)) as executor:
-                futures = [executor.submit(check_profile, name, checks[name], 2 if name == 'fixtures' else 1, cache) for name in profiles]
+                futures = [executor.submit(check_profile, name, checks[name], 1, cache) for name in profiles]
                 for future in futures:
                     future.result()
         check_profile('default', checks['default'], cache=cache)
-        assemble(cache, args.fixtures)
+        assemble(cache, args.assemble)
 
 
 if __name__ == '__main__':

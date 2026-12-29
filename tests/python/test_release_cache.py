@@ -297,7 +297,7 @@ class ReleaseCacheIsolationTests(unittest.TestCase):
                  patch.dict(os.environ, ci_env, clear=True), contextlib.redirect_stdout(io.StringIO()):
                 ci.merge_profiles()
 
-            seen = run_prepare(wt, ci_env, 'ci', ('--assemble', '--fixtures', '--revision', 'prepared'), fingerprint='ci-fp')
+            seen = run_prepare(wt, ci_env, 'ci', ('--assemble', '--revision', 'prepared'), fingerprint='ci-fp')
             self.assertEqual([(name, cache) for name, _, cache in seen], [('default', assemble_cache.resolve())])
 
             self.assertEqual(cache_entry_keys(wt / '.wippy/application-seed'), seed_keys('ci'))

@@ -1,22 +1,13 @@
--- MIT. Quick copy: the copyable tokens in a window's text, each with a hint
--- of one or two letters the person types to copy it. PATTERNS declares what
--- counts as a token; earlier patterns win where tokens overlap.
+-- MIT. Quick copy hints for copyable tokens; earlier PATTERNS win overlaps.
 local tty = require("tty")
 local text = tty.text
 
--- A token covers cells first to last (one-based, inclusive) of row y, or
--- rows y to finish for a code block; label shows over its first cells.
+-- Cells first to last (one-based) of row y, to finish for code blocks.
 type Token = {kind: string, y: integer, finish: integer, first: integer, last: integer, text: string, label: string}
 
--- A pattern finds tokens in one row: find is a Lua pattern whose captures
--- are the token's start position and its text; the row
--- is searched with one space around it, so a pattern may ask for a
--- separator on either side. trim
--- removes trailing punctuation that ends a sentence rather than the token;
--- min and max bound its length in bytes; any lists patterns of which the
--- token must match at least one, all those it must match each. bounded
--- says the match ends with the separator after the token, which may begin
--- the next one.
+-- find captures start and text over a space-padded row; trim drops trailing
+-- punctuation; min and max bound bytes; any: at least one match; all: each;
+-- bounded: the match ends with the separator, which may start the next.
 type Pattern = {kind: string, find: string, trim: string?, min: integer?, max: integer?, any: {string}?, all: {string}?,
     bounded: boolean?}
 
@@ -35,15 +26,14 @@ M.PATTERNS = {
     {kind = "quoted", find = "%W'()([^']+)'%W", bounded = true},
 } :: {Pattern}
 
--- ERRORS mark a whole line as an error line to copy.
+-- Patterns marking a whole error line.
 M.ERRORS = {"[Ee]rror", "ERROR", "[Ff]ailed", "FAIL", "[Pp]anic", "Traceback", "[Ee]xception"}
 
--- ALPHABET orders hint letters, home row first.
+-- Hint letters, home row first.
 M.ALPHABET = "asdfghjklqwertyuiopzxcvbnm"
 local LETTERS = #M.ALPHABET
 
--- labels returns count prefix-free hints: single letters while they last,
--- then two-letter hints whose first letters are the alphabet's last ones.
+-- Prefix-free hints: single letters, then pairs starting from the last letters.
 function M.labels(count: integer): {string}
     local found: {string} = {}
     local singles = count <= LETTERS and count or math.floor(math.max(0, (LETTERS * LETTERS - count) / (LETTERS - 1)))
@@ -82,7 +72,6 @@ local function overlaps(taken: {Token}, y: integer, first: integer, last: intege
     return false
 end
 
--- spans finds the pattern tokens of plain row y.
 local function spans(taken: {Token}, row: string, y: integer)
     local padded = " " .. row .. " "
     for _, pattern in ipairs(M.PATTERNS) do
@@ -107,8 +96,7 @@ end
 
 local function trim(value: string): string return (value:gsub("^%s+", ""):gsub("%s+$", "")) end
 
--- tokens finds the tokens of rows, plain text rows of one window: code
--- blocks between fences, pattern tokens, and error lines no token starts on.
+-- Fenced code blocks, pattern tokens and unclaimed error lines.
 function M.tokens(rows: {string}): {Token}
     local taken: {Token} = {}
     local open: integer? = nil
@@ -144,8 +132,7 @@ function M.tokens(rows: {string}): {Token}
             end
         end
     end
-    -- Hints go bottom first, where the latest output is; the same text keeps
-    -- one hint.
+    -- Bottom first, where recent output is; equal text shares one hint.
     table.sort(taken, function(a: Token, b: Token): boolean
         if a.y ~= b.y then return a.y > b.y end
         return a.first < b.first
@@ -170,8 +157,7 @@ function M.tokens(rows: {string}): {Token}
     return taken
 end
 
--- choose answers typed letters: the token whose hint they spell, and
--- whether they still begin a hint.
+-- The spelled token and whether letters still begin a hint.
 function M.choose(tokens: {Token}, typed: string): (Token?, boolean)
     local partial = false
     for _, token in ipairs(tokens) do

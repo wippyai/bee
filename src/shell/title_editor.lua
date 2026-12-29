@@ -1,4 +1,4 @@
--- MIT. A bounded modal line editor; committed window values live in the session.
+-- MIT. A bounded modal line editor.
 local tty = require("tty")
 local appearance = require("appearance")
 type State = {id: string, left: string, right: string, selected: boolean, focus: string, accent: string, error: string}

@@ -1,4 +1,4 @@
--- Compact application/status bar. Drawing and input share the returned hits.
+-- Application and status bar; drawing and input share the returned hits.
 local tty = require("tty")
 local model = require("model")
 local appearance = require("appearance")
@@ -54,9 +54,8 @@ local function fit_right(status: string, label: string, width: integer): (string
     return text, tty.text.width(text)
 end
 
--- draw paints the bar: the BEE menu, a tab per window, the full-pane window
--- controls and, at the right, the status or the desktop label, which opens
--- the workspace menu.
+-- Paints the BEE menu, window tabs, full-pane controls and the status or desktop
+-- label, which opens the workspace menu.
 function M.draw(scene: model.Scene, order: {string}, status: string, label: string,
     preferences: appearance.Preferences, opened: boolean, alert: Alert?, highlight: boolean?, failed: boolean?): Frame
     local width = scene.width
@@ -88,8 +87,7 @@ function M.draw(scene: model.Scene, order: {string}, status: string, label: stri
     elseif alert and alert.count > 0 then badge = " ! " .. tostring(alert.count) .. " Needs you " end
     local badge_w = badge ~= "" and tty.text.width(badge) or 0
     if origin + badge_w > width then badge, badge_w = "", 0 end
-    -- A service failure the person has not looked at: one notice, however
-    -- often services fail.
+    -- One notice however many services failed unseen.
     local notice = failed and " ! Failure " or ""
     local notice_w = notice ~= "" and tty.text.width(notice) or 0
     if origin + badge_w + notice_w > width then notice, notice_w = "", 0 end

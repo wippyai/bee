@@ -1,9 +1,6 @@
--- MIT. A folder picker over the roots the host admits: the roots first, then
--- one page of a folder's folders at a time through the workspace catalog's
--- roots and folders operations, and its table on the application frame.
--- The model is pure: it names the owner call to make and applies its reply.
--- Names and root references go back to the owner exactly as it sent them, so
--- any that is not a plain identifier or folder name is dropped.
+-- MIT. Folder picker over admitted roots through the workspace catalog. The pure
+-- model names owner calls and applies replies; identifiers go back verbatim and
+-- other names are dropped.
 local text = require("text")
 local reply = require("reply")
 local frame = require("frame")
@@ -13,7 +10,7 @@ type Access = "read" | "write"
 type Root = {root_ref: string, access: Access}
 type Folder = {name: string, workspace_id: string?}
 type Intent = {target: string, request: {[string]: unknown}}
--- held names the workspace that holds the folder shown, when one does.
+-- held names the holding workspace.
 type Picker = {roots: {Root}, root: Root?, path: string, held: string?, folders: {Folder}, cursor: string?,
     next_after: string?, back: {string}, selected: integer, error: string?}
 type Object = {[string]: unknown}
@@ -45,7 +42,6 @@ local function identifier(value: unknown): string?
     return id
 end
 
--- One folder name: no separator, no control character, never "." or "..".
 function M.name(value: unknown): string?
     if type(value) ~= "string" or value == "" or value == "." or value == ".." or #value > M.NAME_LIMIT
         or value:find("[%c/\\]") then return nil end
@@ -71,7 +67,7 @@ function M.join(path: string, child: string): string
     return path .. "/" .. child
 end
 
--- Where the picker stands, for people: the root and the folder inside it.
+-- Root and folder, for people.
 function M.location(picker: Picker): string
     local root = picker.root
     if not root then return "" end
@@ -112,7 +108,7 @@ function M.apply_roots(picker: Picker, reply: reply.Reply)
     picker.roots, picker.error, picker.selected = roots, nil, 1
 end
 
--- The page of folders the picker points at; nil while it lists the roots.
+-- nil while listing roots.
 function M.folders_intent(picker: Picker): Intent?
     local root = picker.root
     if not root then return nil end
@@ -121,7 +117,7 @@ function M.folders_intent(picker: Picker): Intent?
     return {target = M.CATALOG .. "folders", request = request}
 end
 
--- An answer for another root or folder than the one shown is ignored.
+-- Stale answers are ignored.
 function M.apply_folders(picker: Picker, reply: reply.Reply)
     local root = picker.root
     if not root then return end
@@ -206,7 +202,7 @@ function M.backward(picker: Picker): boolean
     return true
 end
 
--- Moving past either end of a page of folders asks for the neighbouring page.
+-- Past a page end asks for the neighbour page.
 function M.move(picker: Picker, step: integer): string?
     local count = picker.root and #picker.folders or #picker.roots
     local selected = picker.selected + step
@@ -221,8 +217,7 @@ function M.select(picker: Picker, index: integer)
     if index >= 1 and index <= count then picker.selected = index end
 end
 
--- Enter opens the selected root, or the selected folder of the one shown.
--- True when the picker needs that folder's first page.
+-- True when the first page is needed.
 function M.open(picker: Picker): boolean
     if not picker.root then
         local root = picker.roots[picker.selected]
@@ -238,8 +233,7 @@ function M.open(picker: Picker): boolean
     return true
 end
 
--- Up leaves the folder shown for its parent, and a root's top for the list
--- of roots. True when the picker needs the parent's first page.
+-- True when the parent's page is needed.
 function M.up(picker: Picker): boolean
     if not picker.root then return false end
     if picker.path == "" then
@@ -256,9 +250,7 @@ function M.up(picker: Picker): boolean
     return true
 end
 
--- The roots, then one page of the folders inside the folder shown, each
--- marked when a workspace holds it. use_hint names the key that takes the
--- folder shown.
+-- Held folders are marked; use_hint names the take key.
 function M.draw(painter: frame.Painter, rect: frame.Rect, picker: Picker, offset: integer, use_hint: string): frame.Window
     if picker.error then
         frame.empty(painter, rect.y, picker.root and "Could not read the folders" or "Could not read the admitted roots", picker.error, rect)

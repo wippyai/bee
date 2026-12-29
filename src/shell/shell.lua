@@ -1,23 +1,15 @@
--- MIT. The shell: one display of a node. It shows one of the node's desktops
--- at a time and places that desktop's apps as windows it owns: placement,
--- stacking, modes and names are this display's, so two displays can show the
--- same desktop differently or different desktops altogether. Apps run on the
--- node; each window is a mount of its app's viewport. Node calls run in
--- coroutines and report back on a channel, so the shell answers input and
--- cancellation while it waits.
+-- MIT. The shell: one display of a node, placing a desktop's apps as windows it
+-- owns; displays may differ. Apps run on the node and node calls run in
+-- coroutines.
 --
--- Keys: F1 Start menu, F3 workspaces, Alt+Tab next window, Ctrl+W close the
--- focused app, F11 full pane, Alt+F9 minimize, F12 reload, Ctrl+Q quit the
--- display (apps keep running). The mouse focuses, moves and resizes windows
--- by their frame, uses their controls, and opens context menus on a right
--- click on a window's frame, a tab or the desktop; a right click inside a
--- window goes to its app, and Shift+Right there opens the window's menu.
--- A left drag inside a window copies its text, Alt+Q labels the focused
--- window's tokens to copy and Alt+C opens copy mode over it.
+-- Keys: F1 Start, F3 workspaces, Alt+Tab next window, Ctrl+W close app, F11 full
+-- pane, Alt+F9 minimize, F12 reload, Ctrl+Q quit display (apps keep running).
+-- Mouse focuses, moves and resizes frames and opens context menus on right click
+-- of frames, tabs or desktop; in a window it goes to the app, Shift+Right opens
+-- the window menu. Left drag copies, Alt+Q labels tokens, Alt+C copy mode.
 --
--- The display follows the node's owner process and closes when it stops. The
--- shell is upgradable: on new code it hands its desktop and windows to the new
--- version, which reattaches their viewports and redraws.
+-- The display closes when the node owner stops. On upgrade it hands desktop and
+-- windows to the new code, which reattaches viewports.
 local tty = require("tty")
 local io = require("io")
 local system = require("system")
@@ -65,16 +57,13 @@ local function paint(state: State)
     for id, revision in pairs(state.revisions) do state.presented_revisions[id] = revision end
 end
 
--- display shows target's desktops on this terminal until Ctrl+Q. saved is
--- the handover of an upgraded predecessor.
+-- Until Ctrl+Q; saved is a predecessor's handover.
 local function display(target: string, saved: Saved?, launch: Launch?, requested_desktop: string?, own: boolean?): integer
     assert(process.set_options({upgradable = true}))
     local lifecycle = assert(process.events())
     local inputs = assert(tty.events())
     local node_events = assert(process.listen(client.EVENTS, {message = true}))
-    -- The Bees menu lists the hive's nodes that serve desktops. Membership
-    -- events arrive on one subscription, in the order the cluster sends them,
-    -- and the members are read only after it is open, so no join goes unseen.
+    -- Membership events subscribe before members are read, so joins are seen.
     local membership_events = assert(events.subscribe("cluster"))
     local cluster = membership_events:channel()
     assert(tty.start())
@@ -82,8 +71,7 @@ local function display(target: string, saved: Saved?, launch: Launch?, requested
     local surface = assert(tty.surface({alternate_screen = true, hide_cursor = true, synchronized_output = true}))
     local screen_width, screen_height = tty.screen_size()
     local state = display_state.new(target, saved, launch, surface, math.floor(screen_width), math.floor(screen_height), requested_desktop, own)
-    -- The node's own shell hears its services fail; a client display neither
-    -- hears it nor shows the causes.
+    -- The node's own shell hears service failures.
     local attention_events = own and assert(events.subscribe("bee.attention", "service.failed")) or nil
     local attention = attention_events and attention_events:channel() or nil
     local kept_events = own and assert(events.subscribe("bee.attention", "failure.kept")) or nil
@@ -115,7 +103,6 @@ local function display(target: string, saved: Saved?, launch: Launch?, requested
         return list
     end
 
-    -- handle applies one ready case and reports whether the display quits.
     local function handle(chosen: channel.SelectResult): boolean
         if chosen.channel == state.alert_fade then
             state.alert_fade = nil; state.alert_popup = false
@@ -133,7 +120,7 @@ local function display(target: string, saved: Saved?, launch: Launch?, requested
                 local kind = event.kind == process.event.EXIT and "exit" or "monitor_down"
                 local action = watch.lost(kind, from, {owner = state.owner, supervisor = state.supervisor, target = state.target, origin = state.origin})
                 if action == "home" then
-                    -- Another node went away: show this display's own node again.
+                    -- A departed node returns the display to its own.
                     local lost = state.target
                     actions.retarget(state, state.origin, true)
                     state.notice = display_state.node_name(state, lost) .. " stopped"
@@ -187,7 +174,7 @@ local function display(target: string, saved: Saved?, launch: Launch?, requested
         return false
     end
 
-    -- Each turn handles every ready case, then paints once.
+    -- Handles every ready case, then paints once.
     while not state.stopped and not quit_on_replay do
         local quit = handle(channel.select(cases()))
         while not quit and not state.stopped do
@@ -200,8 +187,7 @@ local function display(target: string, saved: Saved?, launch: Launch?, requested
     end
     if upgrading then
         seam.hold("bee.shell.shell.upgrading")
-        -- The surface lease belongs to this code; input and viewports stay
-        -- with the process for the new code to take over.
+        -- The surface lease belongs to this code; input and viewports stay with the process.
         local unhandled: {tty.TTYEvent} = {}
         while true do
             local ready = channel.select({inputs:case_receive()}, true)
@@ -232,9 +218,8 @@ local function display(target: string, saved: Saved?, launch: Launch?, requested
     return 0
 end
 
--- main is bee: the display of this folder's node, opening the app a command
--- names when bee runs with one (bee claude). After an upgrade it
--- receives its predecessor's handover instead of command arguments.
+-- bee: a display of this folder's node, opening the command's app; after upgrade
+-- it receives a handover.
 local function main(...: unknown): integer
     local first: unknown = ...
     local handover = saved_handover(first)
@@ -261,8 +246,7 @@ local function main(...: unknown): integer
     return display(node, nil, given, nil, true)
 end
 
--- hive_node waits for a node of the hive whose owner serves desktops: the
--- first one serving, else the first to serve after nodes join.
+-- The first serving node, waiting for joins.
 local function hive_node(): string?
     local subscription, subscribe_error = events.subscribe("cluster", "node.joined")
     if not subscription then
@@ -300,10 +284,8 @@ local function desktop_id(value: unknown): string?
     return value
 end
 
--- client is a display run by an in-memory client node: of the node it is
--- given (the one running in this folder or --node NAME), optionally strictly
--- showing --desktop ID, or opening the app command given after it, else of a
--- node of the hive; the workspace menu moves it to any other.
+-- A client node's display of the given node (--desktop or a command), else any
+-- hive node.
 local function client_display(...: unknown): integer
     local first: unknown = ...
     local handover = saved_handover(first)
@@ -313,7 +295,6 @@ local function client_display(...: unknown): integer
             io.print("bee client: usage: bee client [--node NAME] [--desktop ID]")
             return 2
         end
-        -- Either an explicit --desktop ID, or the app command bee was run with.
         local name: unknown = select(2, ...)
         if name == "--desktop" then
             if select("#", ...) ~= 3 then

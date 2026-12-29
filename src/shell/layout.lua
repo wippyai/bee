@@ -1,4 +1,4 @@
--- Shared geometry for painting and pointer routing. No terminal handles or IO.
+-- Geometry shared by painting and pointer routing.
 local model = require("model")
 type Capture = {id: string, x: integer, y: integer, bounds: model.Rect, edge: string}
 local M = {}

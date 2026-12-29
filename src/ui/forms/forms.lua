@@ -1,9 +1,5 @@
--- MIT. The input/forms kit on the frame: text, number, multi-line and
--- choice widgets, and a form container that owns focus order, validation,
--- dirty tracking and a disabled state. Pure: every function reads and
--- writes only the typed state the caller passes in; it performs no calls,
--- opens no store, and grants nothing. The caller owns every record, routes
--- key and mouse events to it explicitly, and redraws after any change.
+-- MIT. Pure form kit over caller-owned state: widgets and a form owning focus,
+-- validation, dirtiness and disabled state. The caller routes events and redraws.
 local tty = require("tty")
 local frame = require("frame")
 local appearance = require("appearance")
@@ -28,25 +24,20 @@ type Checkbox = {checked: boolean}
 type Radio = {options: {Option}, selected: integer}
 type Toggle = {on: boolean}
 type FieldKind = "text" | "number" | "textarea" | "select" | "checkbox" | "radio" | "toggle"
--- One form field: exactly one of the typed widgets below is set, matching
--- kind. error is the message from the last validate; baseline is the value
--- string at construction or the last reset, compared by dirty.
+-- error: last validation message; baseline: value compared by dirty.
 type Field = {key: string, label: string, kind: FieldKind, required: boolean, disabled: boolean, hint: string,
     text: TextField?, number: NumberField?, area: TextArea?, select: Select?, checkbox: Checkbox?, radio: Radio?, toggle: Toggle?,
     error: string?, baseline: string, rows: integer, validate: ((Field) -> string?)?}
--- focus is the one-based index of the focused field in fields, or 0 when
--- every field is disabled. disabled locks the whole form (for example while
--- a submit is in flight): key and click then do nothing.
+-- focus is 1-based, 0 when all disabled; disabled ignores input.
 type Form = {fields: {Field}, focus: integer, disabled: boolean}
 type FieldOptions = {required: boolean?, disabled: boolean?, hint: string?, validate: ((Field) -> string?)?,
     placeholder: string?, max_length: integer?, masked: boolean?,
     min: number?, max: number?, step: number?, rows: integer?}
 
--- Truncates text to a display width with no ellipsis, on a grapheme boundary.
+-- Cuts at a grapheme boundary.
 local function pop(text: string): string
     return tty.text.truncate(text, maximum(0, tty.text.width(text) - 1), "")
 end
--- The first display character of text and the rest.
 local function shift(text: string): (string, string)
     for width = 1, tty.text.width(text) do
         local first = tty.text.truncate(text, width, "")
@@ -54,7 +45,6 @@ local function shift(text: string): (string, string)
     end
     return text, ""
 end
--- The number of UTF-8 characters (lead bytes) in value.
 local function count(value: string): integer
     local n = 0
     for i = 1, #value do
@@ -64,14 +54,12 @@ local function count(value: string): integer
     return n
 end
 local function mask(value: string): string return string.rep("•", count(value)) end
--- The byte cursor one word back from cursor in value, skipping trailing space.
 local function word_back(value: string, cursor: integer): integer
     local left = value:sub(1, cursor)
     local trimmed = left:gsub("%s+$", "")
     local cut = trimmed:find("%s[^%s]*$")
     return cut or 0
 end
--- The byte cursor one word forward from cursor in value, skipping leading space.
 local function word_forward(value: string, cursor: integer): integer
     local right = value:sub(cursor + 1)
     local spaces = right:match("^%s*") or ""
@@ -82,13 +70,11 @@ local function strip_control(text: string): string
     return (text:gsub("[%z\1-\8\11\12\14-\31\127]", ""))
 end
 
--- A single-line text field: value, empty, cursor at the end.
 function M.text_new(value: string, placeholder: string, max_length: integer, masked: boolean): TextField
     local clean = strip_control((value or ""):gsub("\n", ""))
     local bound = utf8_text.cut(clean, max_length)
     return {value = bound, cursor = #bound, selected = false, placeholder = placeholder or "", max_length = max_length, masked = masked}
 end
--- Replaces the value programmatically (for example on reset); cursor moves to the end.
 function M.text_set(field: TextField, value: string)
     local clean = utf8_text.cut(strip_control((value or ""):gsub("\n", "")), field.max_length)
     field.value, field.cursor, field.selected = clean, #clean, false
@@ -106,9 +92,7 @@ local function text_insert(field: TextField, text: string): boolean
     field.selected = false
     return true
 end
--- Applies one key or paste event: cursor and word motions, backspace/delete
--- (forward and by word), Home/End, Ctrl+A select-all, and insertion. Returns
--- true when the field changed.
+-- Returns true when changed; Ctrl+A selects all.
 function M.text_key(field: TextField, event: unknown): boolean
     if type(event) ~= "table" then return false end
     if event.type == "paste" then
@@ -162,9 +146,7 @@ function M.text_key(field: TextField, event: unknown): boolean
     end
     return false
 end
--- Draws the value (or the placeholder, muted, when empty and unfocused)
--- scrolled to keep the cursor visible; masked shows one bullet per character.
--- The whole value is drawn in the selection colors when select-all is set.
+-- Scrolls to the cursor; placeholder when empty and unfocused.
 function M.text_draw(painter: frame.Painter, x: integer, y: integer, width: integer, field: TextField, focused: boolean, hit_index: integer?)
     if hit_index then frame.add_hit(painter, "field", hit_index, "", x, y, width, 1) end
     local theme = painter.theme
@@ -189,8 +171,7 @@ function M.text_draw(painter: frame.Painter, x: integer, y: integer, width: inte
     end
 end
 
--- A bounded numeric field, stored as its own digit buffer so an in-progress
--- "-" or "." is never coerced; min, max and step are optional bounds.
+-- A digit buffer keeps partial "-" or "." input.
 function M.number_new(value: number?, min: number?, max: number?, step: number?): NumberField
     local text = value and tostring(value) or ""
     return {value = text, cursor = #text, selected = false, min = min, max = max, step = step or 1}
@@ -208,12 +189,11 @@ local function number_parse(value: string): number?
     if parsed == math.huge or parsed == -math.huge then return nil end
     return parsed
 end
--- The parsed number, or nil when the buffer is empty or not a number.
 function M.number_value(field: NumberField): number?
     if field.value == "" then return nil end
     return number_parse(field.value)
 end
--- True when buffer is a well-formed in-progress decimal or exponent number.
+-- A partial decimal or exponent number.
 local function number_allowed(buffer: string): boolean
     local index = 1
     if buffer:sub(1, 1) == "-" then index = 2 end
@@ -270,8 +250,7 @@ local function number_step(field: NumberField, delta: number)
     field.value = number_format(next_value)
     field.cursor, field.selected = #field.value, false
 end
--- Cursor, selection and digit-composing insertion, plus Up/Down to step by
--- the field's step, clamped to min/max.
+-- Up/Down step within min and max.
 function M.number_key(field: NumberField, event: unknown): boolean
     if type(event) ~= "table" then return false end
     if event.type == "paste" then
@@ -317,8 +296,7 @@ function M.number_key(field: NumberField, event: unknown): boolean
     end
     return false
 end
--- Draws the digit buffer, scrolled to keep the cursor visible, in error role
--- when out of bounds.
+-- Out of bounds draws in error role.
 function M.number_draw(painter: frame.Painter, x: integer, y: integer, width: integer, field: NumberField, focused: boolean, hit_index: integer?)
     if hit_index then frame.add_hit(painter, "field", hit_index, "", x, y, width, 1) end
     local theme = painter.theme
@@ -345,8 +323,6 @@ function M.number_draw(painter: frame.Painter, x: integer, y: integer, width: in
     end
 end
 
--- Every line of value and, for each, the one-based byte offset (in value)
--- of its first character.
 local function area_scan(value: string): ({string}, {integer})
     local lines: {string} = {}
     local starts: {integer} = {}
@@ -360,7 +336,7 @@ local function area_scan(value: string): ({string}, {integer})
     end
     return lines, starts
 end
--- The one-based line and the zero-based column of cursor within it.
+-- One-based line, zero-based column.
 local function area_position(value: string, cursor: integer): (integer, integer)
     local line, start = 1, 1
     for i = 1, cursor do
@@ -376,8 +352,6 @@ local function area_move_line(area: TextArea, delta: integer)
     area.cursor = starts[target] - 1 + #tty.text.truncate(lines[target] or "", wanted, "")
     area.selected = false
 end
--- The byte cursor one character before cursor: a newline is one character,
--- and any other character is found within its own line.
 local function area_previous(value: string, cursor: integer): integer
     if cursor <= 0 then return 0 end
     if value:byte(cursor) == 10 then return cursor - 1 end
@@ -385,7 +359,6 @@ local function area_previous(value: string, cursor: integer): integer
     local start = cursor - column
     return start + #pop(value:sub(start + 1, cursor))
 end
--- The byte cursor one character after cursor, treating a newline as one character.
 local function area_next(value: string, cursor: integer): integer
     if cursor >= #value then return #value end
     if value:byte(cursor + 1) == 10 then return cursor + 1 end
@@ -404,7 +377,7 @@ local function area_line_end(area: TextArea)
     area.cursor, area.selected = starts[line] - 1 + #(lines[line] or ""), false
 end
 
--- A multi-line text area: value with embedded "\n", cursor at the end.
+-- Cursor at the end.
 function M.area_new(value: string, max_length: integer): TextArea
     local clean = utf8_text.cut(strip_control(value or ""), max_length)
     return {value = clean, cursor = #clean, selected = false, max_length = max_length, scroll = 0}
@@ -426,9 +399,6 @@ local function area_insert(field: TextArea, text: string): boolean
     field.selected = false
     return true
 end
--- Cursor, word and line motions, backspace/delete, Enter for a newline,
--- Up/Down/PgUp/PgDown to move by line, Home/End for the line and
--- Ctrl+Home/Ctrl+End for the whole value.
 function M.area_key(field: TextArea, event: unknown): boolean
     if type(event) ~= "table" then return false end
     if event.type == "paste" then
@@ -493,8 +463,7 @@ function M.area_key(field: TextArea, event: unknown): boolean
     end
     return false
 end
--- Draws the lines visible in rect, scrolled with frame.window to keep the
--- cursor's line in view, with a caret on the focused cursor's line.
+-- Keeps the cursor line in view.
 function M.area_draw(painter: frame.Painter, rect: frame.Rect, field: TextArea, focused: boolean, hit_index: integer?): frame.Window
     if hit_index then frame.add_hit(painter, "field", hit_index, "", rect.x, rect.y, rect.width, rect.height) end
     local theme = painter.theme
@@ -516,14 +485,11 @@ function M.area_draw(painter: frame.Painter, rect: frame.Rect, field: TextArea, 
     return window
 end
 
--- A single-choice dropdown: one option is selected, closed by default;
--- open shows the option list, highlighted is the option Up/Down moves.
 function M.select_new(options: {Option}, value: string): Select
     local selected = #options > 0 and 1 or 0
     for index, option in ipairs(options) do if option.value == value then selected = index end end
     return {options = options, selected = selected, open = false, highlighted = maximum(1, selected), scroll = 0}
 end
--- The value of the selected option, or nil when none is selected.
 function M.select_value(field: Select): string?
     local option = field.options[field.selected]
     return option and option.value or nil
@@ -533,9 +499,7 @@ function M.select_set(field: Select, value: string)
         if option.value == value then field.selected, field.highlighted, field.open = index, index, false; return end
     end
 end
--- Closed: Enter/Space/Down opens with the current option highlighted. Open:
--- Up/Down move the highlight, Enter selects it and closes, Esc closes
--- without changing the selection.
+-- Enter, Space or Down open; Enter picks, Esc keeps the selection.
 function M.select_key(field: Select, event: unknown): boolean
     if type(event) ~= "table" or event.type ~= "key" or event.action == "release" then return false end
     local key = event.key_type
@@ -563,9 +527,7 @@ function M.select_key(field: Select, event: unknown): boolean
     if key == "esc" or key == "escape" then field.open = false; return true end
     return false
 end
--- The collapsed row (label's selected option, or a placeholder, with a
--- disclosure marker) and, when open, the scrolled option list below it.
--- Returns the number of rows drawn.
+-- Returns rows drawn.
 function M.select_draw(painter: frame.Painter, rect: frame.Rect, field: Select, focused: boolean, hit_index: integer?): integer
     local theme = painter.theme
     if rect.width <= 0 or rect.height <= 0 then return 0 end
@@ -595,7 +557,6 @@ function M.select_draw(painter: frame.Painter, rect: frame.Rect, field: Select, 
 end
 
 function M.checkbox_new(checked: boolean): Checkbox return {checked = checked} end
--- Space or Enter toggles.
 function M.checkbox_key(field: Checkbox, event: unknown): boolean
     if type(event) ~= "table" or event.type ~= "key" or event.action == "release" then return false end
     local key = event.key_type
@@ -611,8 +572,7 @@ function M.checkbox_draw(painter: frame.Painter, x: integer, y: integer, width: 
     if hit_index then frame.add_hit(painter, "field", hit_index, "", x, y, width, 1) end
 end
 
--- A single-choice group of options rendered as one row each; selected holds
--- the chosen option's index (0 when options is empty).
+-- selected is 0 without options.
 function M.radio_new(options: {Option}, value: string): Radio
     local selected = #options > 0 and 1 or 0
     for index, option in ipairs(options) do if option.value == value then selected = index end end
@@ -625,7 +585,6 @@ end
 function M.radio_set(field: Radio, value: string)
     for index, option in ipairs(field.options) do if option.value == value then field.selected = index; return end end
 end
--- Up/Left moves the selection to the previous option, Down/Right to the next.
 function M.radio_key(field: Radio, event: unknown): boolean
     if type(event) ~= "table" or event.type ~= "key" or event.action == "release" then return false end
     local key = event.key_type
@@ -650,7 +609,6 @@ function M.radio_draw(painter: frame.Painter, rect: frame.Rect, field: Radio, fo
 end
 
 function M.toggle_new(on: boolean): Toggle return {on = on} end
--- Space, Enter, Left or Right flips the state.
 function M.toggle_key(field: Toggle, event: unknown): boolean
     if type(event) ~= "table" or event.type ~= "key" or event.action == "release" then return false end
     local key = event.key_type
@@ -666,8 +624,6 @@ function M.toggle_draw(painter: frame.Painter, x: integer, y: integer, width: in
     if hit_index then frame.add_hit(painter, "field", hit_index, "", x, y, width, 1) end
 end
 
--- The current value of any field kind as one comparable string: the text,
--- number buffer or area value, the selected option's value, or "true"/"false".
 function M.value(field: Field): string
     if field.kind == "text" and field.text then return field.text.value end
     if field.kind == "number" and field.number then return field.number.value end
@@ -678,13 +634,11 @@ function M.value(field: Field): string
     if field.kind == "toggle" and field.toggle then return tostring(field.toggle.on) end
     return ""
 end
--- True when the field's value has changed since construction or the last reset.
 function M.dirty(field: Field): boolean return M.value(field) ~= field.baseline end
 function M.form_dirty(form: Form): boolean
     for _, item in ipairs(form.fields) do if M.dirty(item) then return true end end
     return false
 end
--- Restores one field to its baseline value and clears its error.
 function M.reset_field(field: Field)
     local text, number, area = field.text, field.number, field.area
     local select, checkbox, radio, toggle = field.select, field.checkbox, field.radio, field.toggle
@@ -699,8 +653,7 @@ function M.reset_field(field: Field)
 end
 function M.reset(form: Form) for _, field in ipairs(form.fields) do M.reset_field(field) end end
 
--- The field with its baseline taken from the value its widget holds, so a
--- widget that normalizes its initial value starts clean.
+-- Takes the baseline from the widget's normalized value.
 local function baselined(field: Field): Field
     field.baseline = M.value(field)
     return field
@@ -712,8 +665,7 @@ local function field_text(key: string, label: string, value: string, settings: F
         text = M.text_new(value, settings.placeholder or "", settings.max_length or M.TEXT_MAX_LENGTH, settings.masked == true),
         number = nil, area = nil, select = nil, checkbox = nil, radio = nil, toggle = nil})
 end
--- A single-line text field. opts: required, disabled, hint, validate,
--- placeholder, max_length, masked.
+-- opts: required, disabled, hint, validate, placeholder, max_length, masked.
 function M.field_text(key: string, label: string, value: string, opts: FieldOptions?): Field return field_text(key, label, value, opts or {}) end
 
 local function field_number(key: string, label: string, value: number?, settings: FieldOptions): Field
@@ -723,7 +675,7 @@ local function field_number(key: string, label: string, value: number?, settings
         number = M.number_new(value, settings.min, settings.max, settings.step),
         text = nil, area = nil, select = nil, checkbox = nil, radio = nil, toggle = nil})
 end
--- A bounded numeric field. opts: required, disabled, hint, validate, min, max, step.
+-- opts: required, disabled, hint, validate, min, max, step.
 function M.field_number(key: string, label: string, value: number?, opts: FieldOptions?): Field return field_number(key, label, value, opts or {}) end
 
 local function field_textarea(key: string, label: string, value: string, settings: FieldOptions): Field
@@ -732,8 +684,8 @@ local function field_textarea(key: string, label: string, value: string, setting
         area = M.area_new(value, settings.max_length or M.AREA_MAX_LENGTH),
         text = nil, number = nil, select = nil, checkbox = nil, radio = nil, toggle = nil})
 end
--- A multi-line text area. rows is the field's total drawn height, label
--- included (default 5). opts: required, disabled, hint, validate, max_length, rows.
+-- rows includes the label (default 5). opts: required, disabled, hint, validate,
+-- max_length, rows.
 function M.field_textarea(key: string, label: string, value: string, opts: FieldOptions?): Field return field_textarea(key, label, value, opts or {}) end
 
 local function field_select(key: string, label: string, options: {Option}, value: string, settings: FieldOptions): Field
@@ -742,7 +694,7 @@ local function field_select(key: string, label: string, options: {Option}, value
         select = M.select_new(options, value),
         text = nil, number = nil, area = nil, checkbox = nil, radio = nil, toggle = nil})
 end
--- A single-choice dropdown. opts: required, disabled, hint, validate.
+-- opts: required, disabled, hint, validate.
 function M.field_select(key: string, label: string, options: {Option}, value: string, opts: FieldOptions?): Field
     return field_select(key, label, options, value, opts or {})
 end
@@ -753,8 +705,7 @@ local function field_checkbox(key: string, label: string, checked: boolean, sett
         checkbox = M.checkbox_new(checked),
         text = nil, number = nil, area = nil, select = nil, radio = nil, toggle = nil})
 end
--- required on a checkbox means it must be checked to submit (for example
--- "I agree"). opts: required, disabled, hint, validate.
+-- required means checked. opts: required, disabled, hint, validate.
 function M.field_checkbox(key: string, label: string, checked: boolean, opts: FieldOptions?): Field return field_checkbox(key, label, checked, opts or {}) end
 
 local function field_radio(key: string, label: string, options: {Option}, value: string, settings: FieldOptions): Field
@@ -763,7 +714,7 @@ local function field_radio(key: string, label: string, options: {Option}, value:
         radio = M.radio_new(options, value),
         text = nil, number = nil, area = nil, select = nil, checkbox = nil, toggle = nil})
 end
--- A single-choice group drawn as one row per option. opts: required, disabled, hint, validate.
+-- opts: required, disabled, hint, validate.
 function M.field_radio(key: string, label: string, options: {Option}, value: string, opts: FieldOptions?): Field
     return field_radio(key, label, options, value, opts or {})
 end
@@ -777,8 +728,7 @@ end
 -- opts: required, disabled, hint, validate.
 function M.field_toggle(key: string, label: string, on: boolean, opts: FieldOptions?): Field return field_toggle(key, label, on, opts or {}) end
 
--- A form over an ordered list of fields; focus starts at the first enabled
--- field, or 0 when every field is disabled.
+-- Focus starts at the first enabled field.
 function M.form_new(fields: {Field}): Form
     local form: Form = {fields = fields, focus = 0, disabled = false}
     for index, field in ipairs(fields) do
@@ -792,7 +742,6 @@ local function close_selects(form: Form)
         if field.kind == "select" and field.select then field.select.open = false end
     end
 end
--- Moves focus to the next enabled field, wrapping; closes any open dropdown.
 function M.focus_next(form: Form)
     close_selects(form)
     local total = #form.fields
@@ -803,7 +752,6 @@ function M.focus_next(form: Form)
         if not form.fields[index].disabled then form.focus = index; return end
     end
 end
--- Moves focus to the previous enabled field, wrapping; closes any open dropdown.
 function M.focus_previous(form: Form)
     close_selects(form)
     local total = #form.fields
@@ -815,8 +763,7 @@ function M.focus_previous(form: Form)
         if not form.fields[index].disabled then form.focus = index; return end
     end
 end
--- Focuses the field at index directly (for a mouse click); false when it is
--- out of range or disabled.
+-- False when out of range or disabled.
 function M.focus_at(form: Form, index: integer): boolean
     local field = form.fields[index]
     if not field or field.disabled then return false end
@@ -825,9 +772,7 @@ function M.focus_at(form: Form, index: integer): boolean
     return true
 end
 
--- Routes one key event: Tab/Shift+Tab move focus, everything else goes to
--- the focused field's own key handler. Clears that field's error on change.
--- Returns true when the event changed the form.
+-- Tab moves focus, other keys go to the field and clear its error.
 function M.key(form: Form, event: unknown): boolean
     if form.disabled or type(event) ~= "table" then return false end
     if event.type == "key" and event.action ~= "release" and event.key_type == "tab" then
@@ -847,9 +792,7 @@ function M.key(form: Form, event: unknown): boolean
     if changed then field.error = nil end
     return changed
 end
--- Routes one resolved frame.hit from frame.hit(hits, x, y): kind "field"
--- focuses (and toggles a checkbox, toggle or open dropdown); kind "option"
--- picks a select or radio option by its value. Returns true on a change.
+-- "field" hits focus or toggle; "option" hits pick.
 function M.click(form: Form, hit: frame.Hit): boolean
     if form.disabled then return false end
     local index = hit.index
@@ -881,8 +824,7 @@ function M.click(form: Form, hit: frame.Hit): boolean
     end
     return false
 end
--- Routes a wheel step to the focused field: scrolls a text area, or moves
--- the highlight of an open dropdown. Returns true when it did something.
+-- Scrolls a text area or an open dropdown.
 function M.scroll(form: Form, delta: integer): boolean
     if form.disabled then return false end
     local field = form.fields[form.focus]
@@ -896,8 +838,7 @@ function M.scroll(form: Form, delta: integer): boolean
     return false
 end
 
--- The built-in checks (required, and a number's bounds) plus the field's own
--- validate, or nil when the field passes. Disabled fields always pass.
+-- Built-in and custom checks; disabled fields pass.
 function M.validate_field(field: Field): string?
     if field.disabled then return nil end
     if field.required then
@@ -922,8 +863,7 @@ function M.validate_field(field: Field): string?
     return nil
 end
 local function store_error(field: Field, message: string?) field.error = message end
--- Validates every enabled field, storing each field's message on .error.
--- Returns true when every field passed.
+-- Stores each error.
 function M.validate(form: Form): boolean
     local ok = true
     for _, field in ipairs(form.fields) do
@@ -933,8 +873,7 @@ function M.validate(form: Form): boolean
     end
     return ok
 end
--- True when the form is enabled and every field currently validates, without
--- storing errors; use to gate a submit button's enabled state.
+-- Validates without storing errors.
 function M.can_submit(form: Form): boolean
     if form.disabled then return false end
     for _, field in ipairs(form.fields) do
@@ -952,16 +891,12 @@ local function base_rows(field: Field): integer
     end
     return 1
 end
--- The rows a field needs at its current state (open dropdown, radio option
--- count, a shown error), for sizing a frame.stack of field rectangles.
+-- For sizing stacked field rectangles.
 function M.rows(field: Field): integer
     local extra = (field.error and field.error ~= "") and 1 or 0
     return base_rows(field) + extra
 end
--- Draws one field of form at its position in form.fields, inside rect
--- (sized at least M.rows(field) tall). Single-row kinds draw the label and
--- the value on one row; textarea and radio draw an uppercase label row above
--- their body. A shown error goes on the row after the widget's own rows.
+-- rect holds at least M.rows(field) rows; textarea and radio put the label above.
 function M.draw(painter: frame.Painter, rect: frame.Rect, form: Form, index: integer)
     local field = form.fields[index]
     if not field or rect.width <= 0 or rect.height <= 0 then return end

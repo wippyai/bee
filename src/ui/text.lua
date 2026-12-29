@@ -1,5 +1,4 @@
--- MIT. Display text from another authority: every control character
--- replaced, the length bounded on a character boundary. Grants nothing.
+-- MIT. Foreign display text: control characters replaced, length bounded.
 local utf8_text = require("utf8_text")
 local M = {}
 function M.bound(value: unknown, limit: integer): string

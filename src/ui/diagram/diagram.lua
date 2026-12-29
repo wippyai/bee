@@ -1,32 +1,22 @@
--- MIT. Layout diagrams that are not time series or a layered flow: a mesh of
--- nodes at arbitrary positions with braille-routed edges, a proportional
--- treemap of sized items and an icicle (flame) chart of a value tree. Pure:
--- every drawing function paints inside the rectangle it is given through the
--- application frame, reads colors from semantic roles and keeps no state
--- between frames. `bee.ui.viz:viz` still owns the layered node-edge
--- graph (`viz.graph`); this module is for the diagrams that graph does not
--- shape, sharing its node and edge vocabulary where they overlap.
+-- MIT. Pure layout diagrams drawn through the application frame: a mesh with
+-- braille edges, a treemap and an icicle chart; layered graphs live in viz.graph.
 local tty = require("tty")
 local appearance = require("appearance")
 local frame = require("frame")
 local viz = require("viz")
 local M = {}
 
--- The most nodes and edges one mesh lays out; the rest are not drawn.
+-- Larger meshes are truncated.
 M.MESH_NODES = 48
 M.MESH_EDGES = 128
--- The most items one treemap lays out; the rest are not drawn.
+-- Larger treemaps are truncated.
 M.TREEMAP_ITEMS = 48
 
 type Rect = frame.Rect
--- A mesh node. x and y are fractions of the rect (0 left/top, 1 right/
--- bottom); a node without them is placed evenly on a ring around the rect's
--- center, in input order.
+-- x and y are rect fractions; unset nodes ring the center in input order.
 type MeshNode = {id: string, label: string, role: string?, note: string?, x: number?, y: number?}
 type MeshEdge = {from: string, to: string, role: string?}
--- One value tree node for an icicle chart: value is this frame's own share
--- of its parent's width; children need not sum to it, the remainder stays
--- blank (self time, or an unaccounted remainder).
+-- value is the frame's share of its parent; the remainder stays blank.
 type Frame = {label: string, value: number, role: string?, children: {Frame}?}
 
 local function maximum(a: integer, b: integer): integer if a > b then return a end; return b end
@@ -39,19 +29,14 @@ end
 
 local STACK_ROLES: {string} = {"accent", "text", "muted", "border"}
 
--- Braille dot bits for (column 0..1, row 0..3 from the top), as in viz.
+-- Braille dot bits for columns 0-1 and rows 0-3.
 local DOTS: {{integer}} = {{0x01, 0x02, 0x04, 0x40}, {0x08, 0x10, 0x20, 0x80}}
 local function braille(bits: integer): string
     return string.char(0xE2, 0xA0 + bits // 64, 0x80 + bits % 64)
 end
 
--- A network or mesh map: each node is "● label" at its given fractional
--- position, or spread evenly on a ring when it has none, with an optional
--- muted note on the row below when the node's own row and the one under it
--- are both free of other nodes. Edges are undirected braille dot lines in
--- their role (default border) between node centers, routed straight and
--- never drawn over a node's own cell. Nodes record "node" hits of their
--- index and id. Returns the number of nodes drawn.
+-- Nodes as "● label" at fractional positions or on a ring, notes where free,
+-- braille edges routed around node cells, "node" hits. Returns the count drawn.
 function M.mesh(painter: frame.Painter, rect: Rect, nodes: {MeshNode}, edges: {MeshEdge}): integer
     if rect.width <= 0 or rect.height <= 0 then return 0 end
     local count = minimum(#nodes, M.MESH_NODES)
@@ -153,12 +138,8 @@ local function worst(row: {number}, side: number): number
     return a > b and a or b
 end
 
--- A squarified treemap: each item's area is its share of value over the sum
--- of positive values, tiled to keep rectangles close to square. Each tile is
--- filled with its role mixed into the surface, the label at its top-left and
--- the formatted value at its bottom-right when they fit, and records a
--- "tile" hit of its index. Non-positive values are skipped. Returns the
--- number of tiles drawn.
+-- Squarified treemap of positive values with labels, values and "tile" hits.
+-- Returns the count drawn.
 function M.treemap(painter: frame.Painter, rect: Rect, items: {viz.Bar}, unit: string?): integer
     if rect.width <= 0 or rect.height <= 0 or #items == 0 then return 0 end
     local order: {integer} = {}
@@ -234,13 +215,8 @@ function M.treemap(painter: frame.Painter, rect: Rect, items: {viz.Bar}, unit: s
     return drawn
 end
 
--- An icicle (flame) chart of a value tree: root spans rect's full width on
--- its first row, each child's width is its own value's share of its
--- parent's width (an unaccounted remainder stays blank, drawn as self time),
--- one row deeper per level, colored by depth unless role is set, the label
--- baked into the bar when it fits. Nodes past the rect's rows are not drawn.
--- Each drawn node records a "frame" hit of a running index and its label.
--- Returns the number of nodes drawn.
+-- Icicle chart: child width is its share of the parent, colored by depth or role,
+-- "frame" hits. Returns the count drawn.
 function M.flame(painter: frame.Painter, rect: Rect, root: Frame): integer
     if rect.width <= 0 or rect.height <= 0 then return 0 end
     local theme = painter.theme

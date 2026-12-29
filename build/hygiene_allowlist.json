@@ -15,16 +15,6 @@
     "reason": "Describes an immutable bound, scope, role or host-selected value."
   },
   {
-    "path": "src/ui/appearance.lua",
-    "text": "-- A theme is a palette over fixed roles. Themes are registry entries of type",
-    "reason": "Describes an immutable bound, scope, role or host-selected value."
-  },
-  {
-    "path": "src/ui/viz/viz.lua",
-    "text": "-- optional muted \"\u2502\" at now, and the from and to labels on the last row.",
-    "reason": "Names the current-time marker on the timeline."
-  },
-  {
     "path": "tests/fixtures/harness/gateway_client.go",
     "text": "// machine can take longer than any fixed transport cutoff. Long-polling",
     "reason": "Explains why long polling follows the remote state machine duration."

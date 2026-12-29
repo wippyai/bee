@@ -1,10 +1,5 @@
--- MIT. The shared application frame, the toolkit every Bee application draws
--- with: one header, tabs, one action and key-hint footer, scrolling rows,
--- tables, trees, inspectors and logs, layout regions, documents, cards and an
--- empty or error state, all drawn from semantic appearance roles, plus the
--- More, Help and row-action overlay an app routes its input through. This is
--- the toolkit's public surface; bee.ui.frame:paint draws the frame,
--- bee.ui.frame:lists the data views and bee.ui.frame:overlay the overlay.
+-- MIT. The shared application frame toolkit, its public surface: frame:paint
+-- draws, frame:lists shows data and frame:overlay the overlay.
 local paint = require("paint")
 local lists = require("lists")
 local overlay = require("overlay")

@@ -341,6 +341,7 @@ make e2e-hub BEE=dist/bee   # the journeys that install from the Wippy Hub
 make e2e-upgrade BEE=dist/bee BEE_OLD=/path/to/previous/bee
 make e2e-docker BEE=dist/bee
 make e2e-live BEE=dist/bee BEE_E2E_LIVE=/path/to/live.toml
+make e2e-live-stub BEE=dist/bee   # the live journey against the agy stub
 ```
 
 The release workflow runs `make e2e`. The other tiers run by hand:

@@ -44,6 +44,7 @@ type agy struct {
 	calls        int
 	known        map[string]string
 	busy, asking bool
+	script       script
 }
 
 type agySettings struct {
@@ -80,6 +81,7 @@ func newAgy(args []string, out io.Writer) *agy {
 		_, _ = rand.Read(raw[:])
 		a.conversation = fmt.Sprintf("%x-%x-%x-%x-%x", raw[:4], raw[4:6], raw[6:8], raw[8:10], raw[10:])
 	}
+	readJSON(filepath.Join(a.cwd, scriptFile), &a.script)
 	var settings agySettings
 	readJSON(filepath.Join(a.home, ".gemini/antigravity-cli/settings.json"), &settings)
 	a.status = settings.StatusLine.Command
@@ -216,7 +218,10 @@ func instruction(prompt string) string {
 func (a *agy) line(prompt string) (exit int, done bool) {
 	line := instruction(prompt)
 	word, rest, _ := strings.Cut(line, " ")
+	scripted, isScripted := a.match(prompt)
 	switch {
+	case isScripted:
+		a.turn(prompt, func() string { return a.perform(scripted) })
 	case a.asking:
 		a.asking = false
 		a.report("working", false)
@@ -265,11 +270,14 @@ func (a *agy) run(in io.Reader) int {
 	quietControlEcho()
 	a.report("initializing", false)
 	fmt.Fprint(a.out, pasteOn)
+	if a.script.Banner != "" {
+		fmt.Fprintln(a.out, a.script.Banner)
+	}
 	// A brief is the first prompt of the conversation.
 	if a.brief != "" {
 		fmt.Fprintln(a.out, Ready("agy"))
 		fmt.Fprintln(a.out, "> "+a.brief)
-		a.turn(a.brief, func() string { return Reply("agy", a.brief) })
+		a.line(a.brief)
 	} else {
 		a.say(Ready("agy"))
 		a.report("idle", false)

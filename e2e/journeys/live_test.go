@@ -30,13 +30,22 @@ const (
 const (
 	liveProfile = "Antigravity CLI · local"
 	liveTitle   = "agy · " + liveProfile
-	// liveStep bounds one step that waits for a model.
-	liveStep = 8 * time.Minute
 )
+
+// liveStep bounds one step that waits for a model.
+func liveStep() time.Duration {
+	if stubbed() {
+		return stepBound
+	}
+	return 8 * time.Minute
+}
 
 // The live tier names the configured program and account, which the namespace
 // binds: the program alone, and the one account folder agents log in from.
 func init() {
+	if stubbed() {
+		return
+	}
 	config, err := bee.ReadLiveConfig(os.Getenv("BEE_E2E_LIVE"))
 	if err != nil {
 		return
@@ -78,7 +87,7 @@ func (l *live) spend(turns int, what string) {
 // own, which fails the step.
 func (l *live) await(action string, want term.Predicate, send ...func() (term.Mark, error)) term.Snapshot {
 	l.t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), liveStep)
+	ctx, cancel := context.WithTimeout(context.Background(), liveStep())
 	defer cancel()
 	asked := func(s term.Snapshot) string {
 		for _, prompt := range prompts {
@@ -146,6 +155,18 @@ func idle(texts ...string) term.Predicate {
 	}}
 }
 
+// framed holds when the agy window is or is not drawn with a frame: maximized
+// it fills the screen under the bar.
+func framed(want bool) term.Predicate {
+	at := idle()
+	return term.Predicate{Name: fmt.Sprintf("%s, framed: %t", at.Name, want), Check: func(s term.Snapshot) (bool, string) {
+		if _, ok := ui.Find(s, liveTitle); ok != want {
+			return false, fmt.Sprintf("framed: %t", ok)
+		}
+		return at.Check(s)
+	}}
+}
+
 // prompt types a turn into the agy window and waits for its answer. The answer
 // holds words that the prompt does not spell.
 func (l *live) prompt(action, text, end string, answer ...string) term.Snapshot {
@@ -197,20 +218,14 @@ func noAddress(artifacts string) error {
 // idle and busy, opens a peer, builds an application that the person only
 // approves, and resumes its conversation after Bee restarts.
 func TestLiveGoal(t *testing.T) {
-	config, err := bee.ReadLiveConfig(os.Getenv("BEE_E2E_LIVE"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	program := os.Getenv(agyBind)
-	if program == "" {
-		t.Fatal("the harness namespace binds no agy: set BEE and BEE_E2E_LIVE")
-	}
+	config, program := liveSetup(t)
 	term.HidePattern(atSign)
 	var run *bee.Run
 	// Registered before the run, so that it follows the run's close: what agy
 	// wrote about the account goes, the redacted artifacts stay.
 	t.Cleanup(func() {
-		if run == nil {
+		// A stub holds no account: its run stays for reading.
+		if run == nil || stubbed() {
 			return
 		}
 		for _, dir := range []string{run.Home, run.Project} {
@@ -225,16 +240,7 @@ func TestLiveGoal(t *testing.T) {
 	j := start(t, "live-goal")
 	run = j.run
 	run.Record.AllowForeignGlyphs()
-	if err := run.UseCLI("agy", program); err != nil {
-		t.Fatal(err)
-	}
-	found, ok := run.Resolve("agy")
-	resolved, err := filepath.EvalSymlinks(found)
-	want, wantErr := filepath.EvalSymlinks(program)
-	if !ok || err != nil || wantErr != nil || resolved != want {
-		t.Fatalf("agy resolves to %q, not the configured program %q: %v %v", resolved, want, err, wantErr)
-	}
-	run.Extra = append(run.Extra, "BEE_USER_HOME="+userHome, "agy="+found)
+	placeAgy(t, run, config, program)
 	guard := run.Guard(bee.Limits{Agent: program, Model: config.Model, Agents: 2,
 		MinAvailable: 20 << 30, MaxResident: 6 << 30})
 	t.Cleanup(func() {
@@ -273,7 +279,7 @@ func TestLiveGoal(t *testing.T) {
 	j.approve(t, d)
 	l.await("agy reaches its prompt with no trust prompt", idle())
 	l.confirm("the agent runs the live model", 1)
-	j.do(t, d, "F11 maximizes the window", key(d, "f11"), idle())
+	j.do(t, d, "F11 maximizes the window", key(d, "f11"), framed(false))
 
 	run.Record.Phase("idle")
 	listed := j.sessionRefs(t, d, client)
@@ -286,7 +292,7 @@ func TestLiveGoal(t *testing.T) {
 
 	run.Record.Phase("tools")
 	l.prompt("two Bee tools need no prompt of agy", "Call the Bee MCP tool capabilities, then the Bee MCP tool session_list. "+
-		"Then reply with the words TOOLS and DONE joined by a hyphen.", "joined by a hyphen.", "TOOLS-DONE")
+		"Then reply with the words TOOLS and DONE joined by a hyphen.", "TOOLS and DONE joined by a hyphen.", "TOOLS-DONE")
 
 	run.Record.Phase("busy")
 	l.send(client, session, "busy-1", "Write forty words about a lighthouse, then the words MARK and ONE joined by a hyphen.")
@@ -303,9 +309,10 @@ func TestLiveGoal(t *testing.T) {
 
 	run.Record.Phase("peer")
 	l.spend(1, "the peer's turn")
-	l.prompt("the agent opens a peer and exchanges a message", "Use Bee's session tools: open a second agy session with the same profile as yours, "+
-		"passing your current working folder explicitly as its working folder. Send it the message: reply with the words PEER and PONG joined by a hyphen. "+
-		"Await its answer. Then reply with that answer, followed by the words PEER and DONE joined by a hyphen.", "joined by a hyphen.", "PEER-PONG", "PEER-DONE")
+	l.prompt("the agent opens a peer and exchanges a message", "Use Bee's session tools. Find your saved profile with the profile tool, operation list. "+
+		"Open a second agy session with that profile as spec.profile, so that it runs your account and model, "+
+		"passing your current working folder explicitly as spec.workdir. Send it the message: reply with the words PEER and PONG joined by a hyphen. "+
+		"Await its answer. Then reply with that answer, followed by the words PEER and DONE joined by a hyphen.", "PEER and DONE joined by a hyphen.", "PEER-PONG", "PEER-DONE")
 	l.confirm("the peer runs the live model", 2)
 	needs := d.Screen()
 	var asked error
@@ -313,7 +320,7 @@ func TestLiveGoal(t *testing.T) {
 		asked = errors.New("opening the peer asks the person again")
 	}
 	l.expect(t, "the peer starts without a new question", needs, asked)
-	j.do(t, d, "F11 restores the window", key(d, "f11"), idle())
+	j.do(t, d, "F11 restores the window", key(d, "f11"), framed(true))
 
 	run.Record.Phase("build")
 	l.spend(1, "building the application")
@@ -340,7 +347,7 @@ func TestLiveGoal(t *testing.T) {
 	j.quit(t, d)
 	d = j.display(t, term.Size{Cols: 170, Rows: 50})
 	l.d = d
-	l.send(client, session, "resume", "Reply with the second word of your first reply in this conversation, joined by a hyphen to the word RESUMED.")
+	l.send(client, session, "resume", "Reply with the second word of your first reply in this conversation, joined by a hyphen to the word RESUMED, and nothing else.")
 	j.openApp(t, d, "Agents", "2 sessions")
 	// The row of the session shows its last reply.
 	l.await("the message resumes the session, which answers from the same conversation", ui.RowShows("Agents", "IDLE-RESUMED"))

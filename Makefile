@@ -68,7 +68,7 @@ LINT_FLAGS := --memory-limit 1G --set lua.cache.dir=$(LUA_CACHE) --set lua.cache
 	runtime-pin native-pin drivers-release hub-publish \
 	lint hygiene agent-corpus-local agent-corpus-check fixture-install fixture-lint \
 	check test test-shard test-prepare test-python test-native test-drivers boot-check budgets \
-	e2e e2e-hub e2e-upgrade e2e-docker e2e-live e2e-self \
+	e2e e2e-hub e2e-upgrade e2e-docker e2e-live e2e-live-stub e2e-self \
 	ci-tools ci-tools-outputs ci-profile ci-assemble ci-import ci-lint ci-stamp ci-require ci-warm ci-plan ci-gate \
 	release-package release-rosetta release-verify release-publish
 
@@ -296,6 +296,12 @@ e2e-docker:
 	@test -n "$(BEE)" || { echo "set BEE=<bee binary>"; exit 2; }
 	cd e2e && BEE=$(abspath $(BEE)) BEE_E2E_DOCKER=daemon go test -tags docker -count=1 -v -run '^TestDocker(Agent|RefusedImage)$$' ./journeys
 	cd e2e && BEE=$(abspath $(BEE)) BEE_E2E_DOCKER=unreachable go test -tags docker -count=1 -v -run '^TestDockerUnreachable$$' ./journeys
+
+# The live journey with the harness's agy stub standing in for agy and its
+# model: it finds faults of the journey without spending turns.
+e2e-live-stub:
+	@test -n "$(BEE)" || { echo "set BEE=<bee binary>"; exit 2; }
+	cd e2e && BEE=$(abspath $(BEE)) BEE_E2E_LIVE_STUB=1 go test -tags live -count=1 -v -run '^TestLive' ./journeys
 
 # BEE_E2E_LIVE names a file outside the repository with agy, account, model
 # (gemini-helium-high) and turn_budget.

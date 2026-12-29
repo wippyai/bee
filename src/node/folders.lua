@@ -137,13 +137,18 @@ function M.place(root_ref: string, subpath: string, name: string, access: Access
         local holding: string? = nil
         local held = 0
         local admitted: {string}, unprovided: {string} = {}, {}
+        local listed_directories: {[string]: boolean} = {}
         for candidate in pairs(roots) do
             if not store_root(candidate) then
                 -- A root without directory holds no folder.
                 local directory, directory_error = M.directory(candidate)
                 if not directory then unprovided[#unprovided + 1] = tostring(directory_error)
                 else
-                    admitted[#admitted + 1] = directory
+                    -- Roots may name one directory.
+                    if not listed_directories[directory] then
+                        listed_directories[directory] = true
+                        admitted[#admitted + 1] = directory
+                    end
                     local prefix = directory == "/" and "/" or directory .. "/"
                     local below = chosen == directory and "" or chosen:sub(1, #prefix) == prefix and chosen:sub(#prefix + 1) or nil
                     if below and (#directory > held or (#directory == held and candidate < tostring(holding))) then

@@ -156,8 +156,7 @@ def run(toolchain, fault, damaged=None):
     assert len(entries) == 4
     for entry in entries:
         shutil.copy2(REPO / "tests/lua/node" / entry["source"].removeprefix("file://"), source)
-        # The display boot case runs only in this fresh runtime; it must not
-        # claim a desktop in the shared application suites' node.
+        # The display boot case claims a desktop, so it runs in this fresh runtime.
         entry["meta"]["type"] = "test"
         if fault and entry["name"] == "boot_residency_test":
             entry["method"] = "run_fault"
@@ -166,8 +165,8 @@ def run(toolchain, fault, damaged=None):
     entries.append({"name": "dependency", "kind": "ns.dependency", "component": "bee/bee", "version": "*"})
     (source / "_index.yaml").write_text(yaml.safe_dump(
         {"version": "1.0", "namespace": "bee.tests.node", "entries": entries}, sort_keys=False))
-    # The restarted-attachment check binds the application's seams to the
-    # suites' binding over the node points; every other boot runs unbound.
+    # The restarted-attachment check binds the application's seams to the suites'
+    # binding; other boots run unbound.
     support = yaml.safe_load((REPO / "tests/lua/support/_index.yaml").read_text())
     support["entries"] = [entry for entry in support["entries"] if entry["name"] in ("seam", "controllers", "boot_seam_areas")]
     assert len(support["entries"]) == 3

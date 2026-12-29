@@ -23,7 +23,7 @@
 
 Bee is a persistent workspace your coding agents extend, built on the
 [Wippy runtime](https://github.com/wippyai/runtime). Claude Code, Codex,
-Antigravity, Grok, Muse and OpenCode run as sessions with their own live
+Antigravity, Grok, Muse, OpenCode and Pi run as sessions with their own live
 terminal windows, next to a shell, your applications and **Needs you**, where
 every decision waits for you. Agents drive other agents and build applications
 that you and they both use, and bees on all your machines join one hive.
@@ -33,7 +33,7 @@ that you and they both use, and bees on all your machines join one hive.
 
 ## Features
 
-- **Every coding agent in one workspace:** Claude Code, Codex, Antigravity, Grok, Muse and OpenCode run as sessions with live terminal windows; close a window and the agent keeps working.
+- **Every coding agent in one workspace:** Claude Code, Codex, Antigravity, Grok, Muse, OpenCode and Pi run as sessions with live terminal windows; close a window and the agent keeps working.
 - **Agents drive agents:** a scoped MCP server lets any agent open other agents' sessions, send them work, wait for results and talk on durable threads.
 - **Bring your own MCP client:** in the folder of a running Bee in this machine's hive (`bee hive init`), `bee mcp connect --name "Terminal Claude"` pairs a client through **Needs you** and prints Claude Code and Codex stdio configuration once (`bee mcp serve` bridges the client to the folder's node, so the configuration names no port); **Agents → MCP clients → Revoke** cuts access.
 - **Apps built on demand:** ask in plain words and an agent builds a real Wippy application: a terminal UI for you, tools for agents, its own SQLite database with migrations, and Lua tests it runs inside Bee.
@@ -84,6 +84,16 @@ bee agy
 bee grok
 bee muse
 bee opencode
+bee pi
+```
+
+`--resume ID` continues a provider session. `--account NAME` runs under another
+account of the agent; accounts are available for Antigravity (`agy`):
+
+```sh
+bee agy --account c --resume ID
+bee account list agy
+bee account login agy NAME
 ```
 
 Desktop keys: **Alt+Tab** switches windows, **Alt+F9** minimizes, **F11**
@@ -92,7 +102,10 @@ maximizes, **Ctrl+W** closes the focused app, **Ctrl+Q** leaves the desktop.
 | Command | What it does |
 | --- | --- |
 | `bee` | Open this folder's desktop |
-| `bee NAME` | Open an app by its command name, such as `bee claude` |
+| `bee NAME [--account NAME] [--resume ID]` | Open an app by its command name, such as `bee claude` |
+| `bee account list [agy]` | List the host accounts and Bee accounts |
+| `bee account login agy NAME [--no-browser]` | Sign in to an extra isolated Bee account |
+| `bee account logout agy NAME` | Sign out of an isolated Bee account |
 | `bee client [--node NAME] [--desktop ID]` | Display a running node's desktops (with `--desktop`, attach strictly to that desktop id; with `--node`, target that trusted Hive node) |
 | `bee node` | Run this folder's node without a display |
 | `bee hive init` | Join every Bee node on this machine into one hive |
@@ -101,6 +114,8 @@ maximizes, **Ctrl+W** closes the focused app, **Ctrl+Q** leaves the desktop.
 | `bee hive rename NAME` | Name this machine in its hive; it starts as the host name, a taken name gets a `-2` suffix, and the Bees window renames it with `M` |
 | `bee help` | Show the commands |
 | `bee gov revert OWNER` | Restore an installed application's previous version from the command line |
+| `bee mcp connect [--name NAME] [--workspace ID]` | Pair an external MCP client through **Needs you** |
+| `bee mcp serve --action ACTION` | Bridge an MCP client on stdio to this folder's node, with the token in `BEE_MCP_TOKEN` |
 
 For a headless central node (`bee node`), the operator may set
 `BEE_PROJECT_ROOT` at startup to one existing canonical absolute directory
@@ -177,7 +192,9 @@ read [application contracts](src/corpus/docs/application_contracts.md),
 | `tests/lua/` | Suites under the source namespace they exercise, with `bee.tests.<path>` IDs; shared fixtures in `support/` |
 | `tests/fixtures/` | External executables, composed resources and historical-ID fixtures |
 | `tests/runner/`, `tests/python/` | Python test harness and its unit tests; measured budgets and shard costs in `tests/runner/data/` |
+| `drivers/` | The published `bee/drivers` module and its suites |
 | `native/` | Go host integration, Hive handshake, hook posting and OS facts |
+| `e2e/` | End-to-end journeys through the built binary's screen, and `beeui` |
 | `build/` | Pinned toolchains, packing, release and CI tooling |
 | `.github/` | CI workflows and setup action |
 | `assets/` | README artwork |
@@ -199,6 +216,8 @@ the authored and generated content they serve, and is not a registry namespace.
 | `gov`, `hub` | Governed activation and grants; package inspection, lifecycle and publication |
 | `hive`, `sync` | Distributed routing, exposure, distribution and replica persistence |
 | `node`, `shell`, `ui` | Application instances and workspace settings; desktop shell; shared terminal widgets |
+| `diagnostics` | The bounded list of raw failure causes and who may record and read it |
+| `mcp` | The trait sets an external MCP client is granted |
 | `persist`, `values` | SQL helpers and startup state compatibility; shared bounds, canonicalization, replies and clocks |
 
 Within a feature, `app` owns its UI, `binding` its entry adapters, `service`
@@ -273,9 +292,7 @@ SHARDS=8 SHARD=<1..8>` runs one partition of the eight-shard plan.
 `make hygiene` scans tracked working-tree files and reports `file:line` findings
 for editorial comments, commented Lua statements, private references and file
 size limits (65,536 bytes for Lua/Python/Go source; 1,000,000 bytes otherwise).
-Only `assets/bee.gif` is exempt from the general file limit. Oversized approval
-files have explicit `source-size` entries with reason `approvals lane in flight`
-until that lane completes; no other source-size exceptions are accepted. Domain exceptions
+Only `assets/bee.gif` is exempt from the general file limit. Domain exceptions
 in `build/hygiene_allowlist.json` require a literal path, exact comment or line,
 and a one-line reason; unused entries fail the check. Lua comment statements
 are parsed without execution in one batch by a Go helper using the toolchain's
@@ -311,6 +328,37 @@ within the existing deadline limits. `make budgets RUNS=n` measures `n` runs
 under the declared ceilings and appends each passing shard's costs to
 `tests/runner/data/budgets.json`, which the runner reads to balance shards and
 set deadlines.
+
+## End-to-end journeys
+
+`e2e/` drives a built Bee through its screen with stub agent CLIs. It needs
+Linux with git, sqlite3 and unprivileged user namespaces.
+
+```sh
+make e2e-self               # vet and test the harness itself, without a binary
+make e2e BEE=dist/bee       # run the journeys on a binary
+make e2e-hub BEE=dist/bee   # the journeys that install from the Wippy Hub
+```
+
+A run writes its screen frames, contact sheets and `manifest.json` under
+`e2e/.runs/<journey>/<run>/artifacts/`.
+
+To step through a session by hand, use `beeui`:
+
+```sh
+(cd e2e && go build -o ../.wippy/bin/beeui ./cmd/beeui)
+export BEEUI_SESSION=$(.wippy/bin/beeui start --bee dist/bee --size 150x42)
+.wippy/bin/beeui wait --text Start
+.wippy/bin/beeui click --text Start
+.wippy/bin/beeui key esc
+.wippy/bin/beeui screen
+.wippy/bin/beeui shot --annotate
+.wippy/bin/beeui stop
+```
+
+The other commands are `type`, `paste`, `resize COLSxROWS`, `diff`, and, after
+`start --hive`, `pair`, `tools` and `call` for an outside MCP client. `shot`
+prints the paths of the PNG, ANSI and text files it writes.
 
 ## Release
 

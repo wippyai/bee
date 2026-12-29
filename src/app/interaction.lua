@@ -1,4 +1,4 @@
--- MIT. Bounded interaction values; identity checks belong to the receiving owner.
+-- MIT. Bounded interaction values; the receiving owner checks identity.
 type Kind = "confirm" | "text"
 type Spec = {request_id: string, id: string, instance_id: string, kind: Kind,
     title: string, message: string, accept: string, initial: string, restoration: boolean?, target: {[string]: unknown}?}

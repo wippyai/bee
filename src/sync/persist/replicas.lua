@@ -1,5 +1,4 @@
--- MIT. Source-qualified, resumable immutable-content replicas. This cache has
--- no operation that selects, executes, republishes, or activates content.
+-- MIT. Source-qualified resumable immutable replicas, a cache that stores and serves.
 local sql = require("sql")
 local json = require("json")
 local hash = require("hash")
@@ -59,8 +58,7 @@ function M.open(): (Store?, string?)
     return {db = db, closed = false}, nil
 end
 
--- The stored cursor marks a fully processed discovery range. A transfer's
--- source_cursor is provenance only and is never enough to move this checkpoint.
+-- The cursor marks a processed discovery range; transfer source_cursor is provenance.
 function M.cursor(store: Store, raw_source: Source): Result
     if store.closed then return fail("CLOSED", "replica store is closed") end
     local selected, source_error = source(raw_source.source_owner, raw_source.feed)
@@ -75,9 +73,8 @@ function M.cursor(store: Store, raw_source: Source): Result
     end)
 end
 
--- Catch-up code commits a discovery range only after it has handled every
--- descriptor in that range. The expected value fences concurrent catch-up
--- attempts; individual blob completion never invokes this operation.
+-- Advances after every descriptor in a range is handled; expected fences
+-- concurrent catch-up.
 function M.advance_cursor(store: Store, raw_checkpoint: CursorCheckpoint): Result
     if store.closed then return fail("CLOSED", "replica store is closed") end
     local selected, source_error = source(raw_checkpoint.source_owner, raw_checkpoint.feed)
@@ -103,8 +100,7 @@ function M.advance_cursor(store: Store, raw_checkpoint: CursorCheckpoint): Resul
     end)
 end
 
--- source_cursor is retained on the transfer as discovery provenance. It is not
--- the durable catch-up checkpoint and finish() must not advance that checkpoint.
+-- source_cursor is discovery provenance on the transfer.
 function M.begin(store: Store, raw: unknown, cursor_raw: unknown): Result
     if store.closed then return fail("CLOSED", "replica store is closed") end
     local item, decode_error = version.decode(raw)
@@ -211,9 +207,7 @@ local function transfer_status(row: {[string]: unknown}, selected: Key): (Status
         state = state, received_bytes = received_bytes, total_bytes = total_bytes}, nil
 end
 
--- Status is a read-only reconciliation point for callers that received an
--- uncertain begin/put/finish reply. It reports durable transfer state only;
--- availability still has no selection or activation meaning.
+-- Reconciles uncertain begin, put or finish replies with durable transfer state.
 function M.status(store: Store, raw_key: Key): Result
     local selected, key_error = check_key(store, raw_key)
     if not selected then return key_error or fail("INVALID", "replica identity is invalid") end
@@ -249,10 +243,7 @@ function M.finish(store: Store, raw_key: Key): Result
     end)
 end
 
--- Read returns one verified immutable version.  Availability is a durable
--- receiver state; it is not a selection or activation decision.  Keep the
--- descriptor and content checks in one read transaction so callers receive a
--- matching snapshot of both halves of the replica.
+-- One verified immutable version; descriptor and content are checked in one transaction.
 function M.read(store: Store, raw_key: Key): Result
     local selected, key_error = check_key(store, raw_key)
     if not selected then return key_error or fail("INVALID", "replica identity is invalid") end
@@ -268,9 +259,7 @@ function M.read(store: Store, raw_key: Key): Result
             return fail("INTERNAL", "replica transfer size is corrupt")
         end
 
-        -- The available-version row is the durable descriptor record.  The
-        -- transfer retains the same descriptor for the resumable lifecycle;
-        -- requiring both rows keeps a substituted half from being accepted.
+        -- Both the available row and the transfer descriptor must match.
         local available, available_error = one(tx, "SELECT descriptor_digest, descriptor_json FROM bee_sync_replica_versions WHERE source_owner = ? AND feed = ? AND version_key = ?", {selected.source_owner, selected.feed, selected.version_key}, "available replica")
         if available_error then return available_error end
         if not available then return fail("INTERNAL", "available replica descriptor is missing") end
@@ -316,8 +305,7 @@ function M.content(store: Store, raw_key: Key): (string?, Result?)
     return value.content, nil
 end
 
--- Names, in order, the source owners that have made at least one version of
--- one feed available here. Discovery metadata only, like available().
+-- Sources with available versions of a feed.
 function M.sources(store: Store, feed_raw: unknown, limit_raw: unknown): Result
     if store.closed then return fail("CLOSED", "replica store is closed") end
     local feed = bounds.id(feed_raw)
@@ -341,9 +329,7 @@ LIMIT ?]], {feed, limit})
     end)
 end
 
--- Lists the immutable descriptors already made available for one exact source
--- feed. This is discovery metadata only: callers still use read() to verify a
--- descriptor and its bytes together before staging anything.
+-- Descriptors of one source feed; read() verifies them.
 function M.available(store: Store, source_owner_raw: unknown, feed_raw: unknown, limit_raw: unknown): Result
     if store.closed then return fail("CLOSED", "replica store is closed") end
     local selected, source_error = source(source_owner_raw, feed_raw)
@@ -377,9 +363,8 @@ LIMIT ?]], {selected.source_owner, selected.feed, limit})
     end)
 end
 
--- slot names the version keys this store holds from one source and feed for
--- one object at one version, in any transfer state, so a publisher can keep a
--- version's bytes immutable.
+-- Version keys held for one object version in any transfer state, so publishers
+-- keep bytes immutable.
 function M.slot(store: Store, source_owner_raw: unknown, feed_raw: unknown, object_id_raw: unknown, version_id_raw: unknown): Result
     if store.closed then return fail("CLOSED", "replica store is closed") end
     local selected, source_error = source(source_owner_raw, feed_raw)

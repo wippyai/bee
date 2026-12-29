@@ -1,16 +1,15 @@
 -- SPDX-License-Identifier: MIT
--- How a producer hands the raw text of a failure to the person's ring.
+-- How producers hand raw failure text to the person's ring.
 local funcs = require("funcs")
 local logger = require("logger")
 local registry = require("registry")
 local bounds = require("bounds")
 local utf8_text = require("utf8_text")
 local M = {}
--- announced says the producer raises the notice of this failure itself.
+-- announced: the producer raises its own notice.
 type Failure = {kind: string, id: string, stage: string, label: string, reason: string, cause: unknown, announced: boolean?}
 
--- keep records one failure and reports whether the ring holds it. The answer
--- carries no text of the cause.
+-- Reports whether the ring holds it, without cause text.
 function M.keep(failure: Failure): boolean
     local label = utf8_text.cut((failure.label:gsub("%c", " ")), 160)
     local reply, call_error = funcs.call("bee.diagnostics:record", {kind = failure.kind, id = failure.id, stage = failure.stage,
@@ -18,9 +17,7 @@ function M.keep(failure: Failure): boolean
     local kept = bounds.object(reply)
     return not call_error and kept ~= nil and kept.ok == true
 end
--- service keeps the text of an error Bee did not write under the service it
--- concerns, named by its declared title, and answers the reason Bee wrote,
--- which is all that leaves the node.
+-- Keeps foreign error text under the named service; only Bee's reason leaves the node.
 function M.service(id: string, stage: string, reason: string, cause: unknown): string
     local entry = registry.get(id)
     local meta = entry and bounds.object(entry.meta)

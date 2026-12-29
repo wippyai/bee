@@ -1,8 +1,5 @@
--- MIT. Generic distribution of immutable Sync feeds over Hive.
--- Domain adapters publish measured descriptors and select exported feeds
--- with registry entries of type EXPORTS; receivers are Hive routes marked
--- meta.sync = RECEIVER. This library owns paging and durable destination
--- cursors only; the distribution worker decides when to run it.
+-- MIT. Distributes immutable feeds over Hive: EXPORTS entries select feeds and
+-- meta.sync = RECEIVER routes receive. Owns paging and destination cursors.
 local registry = require("registry")
 local bounds = require("bounds")
 local version = require("version")
@@ -56,7 +53,6 @@ function M.configuration(raw: unknown): ({Export}?, string?)
     return result, nil
 end
 
--- key names a destination's distribution cursors.
 function M.key(destination: Destination): string
     return destination.node .. "/" .. destination.route
 end
@@ -103,7 +99,6 @@ local function snapshot(feed_store: sync.Store, replica_store: replicas.Store, d
     end
 end
 
--- distribute brings destination up to the head of source's exported feed.
 function M.distribute(source: string, destination: Destination, export: Export): Result
     local feed_store, feed_error = sync.open({owner = source})
     if not feed_store then return transaction.failure("UNAVAILABLE", feed_error or "open Sync export feed") end
@@ -152,7 +147,6 @@ function M.distribute(source: string, destination: Destination, export: Export):
     return outcome
 end
 
--- exports reads the exported feeds of every EXPORTS registry entry.
 function M.exports(find: Find?): ({Export}?, string?)
     local found: {Export} = {}
     local feeds: {[string]: boolean} = {}
@@ -170,7 +164,6 @@ function M.exports(find: Find?): ({Export}?, string?)
     return found, nil
 end
 
--- receivers lists the receiver routes.
 function M.receivers(find: Find?): ({Receiver}?, string?)
     local found: {Receiver} = {}
     local entries, problem = (find or registry.find)({["meta.type"] = "bee.hive.route", ["meta.sync"] = M.RECEIVER})

@@ -1,9 +1,6 @@
--- MIT. The loop every background worker runs: it optionally holds a wake
--- name, runs one pass at start and on every wake, and retries a pass that
--- asked for it with doubling backoff, until the worker is cancelled. A worker
--- whose work becomes due at a known instant names it, and the loop wakes it
--- once at that instant. Each worker keeps its own declared service, actor and
--- policies.
+-- MIT. The background worker loop: optional wake name, a pass at start and per
+-- wake, retry with doubling backoff, and one wake at a known due instant. Each
+-- worker declares its service, actor and policies.
 local process = require("process")
 local channel = require("channel")
 local time = require("time")
@@ -14,27 +11,21 @@ local M = {}
 M.RETRY_FIRST_MS = 1000
 M.RETRY_LAST_MS = 30000
 
--- Pass runs the worker's work once; false asks for a retry with backoff.
+-- false asks for a backoff retry.
 type Pass = () -> boolean
 type Options = {
-    -- name is registered so wakes and owners can find the worker.
     name: string?,
-    -- wake is the message topic that triggers a pass.
     wake: string?,
-    -- due reads the delay in milliseconds after which stored work next
-    -- becomes due, measured by the clock that stored it, or nil when none is;
-    -- the loop arms one wake for it after each pass. The delay is at least
-    -- one: a pass has settled all work that was due.
+    -- Delay in ms until work falls due, by the storing clock, at least 1, or nil.
     due: (() -> integer?)?,
     pass: Pass,
     demand: boolean?,
     active: (() -> boolean)?,
-    -- changes names the tables whose committed rows are the worker's work.
+    -- Tables whose committed rows are the work.
     changes: {string}?,
-    -- change_ops limits them to these operations; without it inserted and
-    -- updated rows are.
+    -- Operations watched; default inserts and updates.
     change_ops: {string}?,
-    -- exits runs a pass when a process the worker monitors exits.
+    -- Also pass on a monitored exit.
     exits: boolean?,
 }
 
@@ -60,14 +51,12 @@ function M.run(options: Options)
         local delay = options.due()
         due_wake = nil
         if delay then
-            -- A pass settles everything due when it starts; work still due
-            -- after it is a defect of the worker, not a reason to wake again.
+            -- A pass settles all due work, so remaining due work is a defect.
             if delay < 1 then error("worker " .. tostring(options.name) .. ": work is still due after its pass") end
             due_wake = seam.after("bee.process.worker.due", tostring(delay) .. "ms", {name = options.name})
         end
     end
-    -- Subscribed before the pass that reads the tables, so no commit falls
-    -- between the two.
+    -- Subscribes before reading so no commit is missed.
     local tables = options.changes
     local stream = tables and follow(tables, options.change_ops) or nil
     local committed = stream and stream:channel() or nil
@@ -92,8 +81,7 @@ function M.run(options: Options)
         if retrying then cases[#cases + 1] = time.after(tostring(retry_ms) .. "ms"):case_receive() end
         local selected = channel.select(cases)
         if selected.channel == committed and (not selected.ok or type(selected.value) ~= "table") then
-            -- A stream ends when a busy pass lets more commits pile up than it
-            -- holds. The pass below reads what they left in the tables.
+            -- An overflowed stream ends; the pass reads the tables.
             if stream then stream:close() end
             stream = tables and follow(tables, options.change_ops) or nil
             committed = stream and stream:channel() or nil

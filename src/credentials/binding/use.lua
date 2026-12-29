@@ -1,5 +1,5 @@
--- MIT. The credentials an attempt was given: checked by what its own record
--- names, delivered while it starts, and a login file it refreshed taken back.
+-- MIT. Credentials given to an attempt: checked against its record, delivered at
+-- start, refreshed logins written back.
 local sql = require("sql")
 local hash = require("hash")
 local security = require("security")
@@ -30,8 +30,7 @@ local actor = part_configuration.actor
 local open = part_configuration.open
 local read_source_file = part_configuration.read_source_file
 
--- holds is the one check of a credential: the source it was selected from is
--- still the one its name has, and the host still says the same of it.
+-- The source is still the one named and the host's statement matches.
 local function holds(db: store.Reader, admitted: sources.SourceSet, secret: Secret, audience: string): (Measured?, Reply?)
     local source, read_error = store.source(db, secret.workspace_id, secret.name)
     if read_error then return nil, fail("STORAGE", read_error) end
@@ -45,7 +44,6 @@ local function holds(db: store.Reader, admitted: sources.SourceSet, secret: Secr
     end
     return measured, nil
 end
--- select names the credential a start gives its attempt.
 function M.select(value: unknown): Reply
     local request = bounds.object(value)
     if not request or bounds.fields(request, {"workspace_id", "name", "require_value"}) then return fail("INVALID", "credential selection is malformed") end
@@ -87,8 +85,7 @@ function M.select(value: unknown): Reply
     db:release()
     return reply
 end
--- given reads the credentials the attempt's record names, for a caller that
--- holds action in each of their workspaces.
+-- For a holder of action in each workspace.
 local function given(db: store.Reader, attempt_id: string, action: string): ({Used}?, Reply?)
     local row, read_error = attempts.row(db, attempt_id)
     if not row then return nil, read_error and fail("STORAGE", read_error) or fail("NOT_FOUND", "attempt is not recorded") end
@@ -101,14 +98,12 @@ local function given(db: store.Reader, attempt_id: string, action: string): ({Us
     end
     return used, nil
 end
--- one finds a named credential among those of the attempt.
 local function one(db: store.Reader, attempt_id: string, name: string, action: string): (Used?, Reply?)
     local used, refused = given(db, attempt_id, action)
     if not used then return nil, refused end
     for _, item in ipairs(used) do if item.secret.name == name then return item, nil end end
     return nil, fail("DENIED", "the attempt was not given credential " .. name)
 end
--- check answers whether every credential an attempt was given still holds.
 function M.check(value: unknown): Reply
     local request = bounds.object(value)
     local attempt_id = request and not bounds.fields(request, {"attempt_id"}) and bounds.id(request.attempt_id) or nil
@@ -162,8 +157,7 @@ local function entered(db: store.Reader, secret: Secret, measured: Measured): Re
     if value:find("[%z\r\n]") then return fail("INVALID", "source " .. ref .. " holds bytes an environment value cannot carry") end
     return succeed({format = measured.format, value = value, write_back = false})
 end
--- login reads a provider's login file, with the setup file the host admits
--- beside it and the provider's own configuration files the driver asked for.
+-- Reads a login with admitted setup and requested provider config files.
 local function login(admitted: sources.SourceSet, secret: Secret, measured: Measured, audience: string, provider_files: {ProviderFile}): Reply
     local path, file = measured.path, measured.format.file
     if not path or not file then return fail("CONFLICT", "credential format has no file") end
@@ -177,9 +171,7 @@ local function login(admitted: sources.SourceSet, secret: Secret, measured: Meas
         local content, status, setup_error = read_source_file(volume, setup.path, setup.content_format, setup.content_format == "json" and 4096 or 65536, "setup file")
         if status == "PRESENT" and content then add(setup.destination, content, setup.path)
         elseif status == "MISSING" and setup.content_format == "opaque" and setup.initialize_empty then
-            -- An absent opaque setup is a measured empty base. Returning its
-            -- admitted destination lets placement authorize an empty
-            -- first-use composition without reading another retained file.
+            -- An absent setup is a measured empty base, authorizing first use.
             add(setup.destination, "", setup.path)
         elseif status ~= "MISSING" then return fail(status or "UNAVAILABLE", setup_error or "source setup file unavailable") end
     end
@@ -198,8 +190,7 @@ local function login(admitted: sources.SourceSet, secret: Secret, measured: Meas
             local format, refused = sources.additional_file(admitted, secret.source_ref, secret.workspace_id, secret.provider, audience, requested.source_path, requested.path)
             if not format then return fail("FORBIDDEN", refused or "provider configuration file is not admitted") end
             local content, status, read_error = read_source_file(volume, requested.source_path, format, MAX_FILE_BYTES, "provider configuration file")
-            -- Optional provider settings may not exist on a machine that has
-            -- only the provider's login file.
+            -- Optional provider settings may be absent.
             if status == "PRESENT" and content then add(requested.path, content, requested.source_path)
             elseif status ~= "MISSING" or not requested.optional then
                 return fail(status or "UNAVAILABLE", read_error or "provider configuration file unavailable")
@@ -208,9 +199,8 @@ local function login(admitted: sources.SourceSet, secret: Secret, measured: Meas
     end
     local resolved, format_error = formats.decode(measured.format)
     if not resolved then return fail("CONFLICT", format_error or "credential setup format is invalid") end
-    -- Login formats belong to the harness. Do not guess OS-keyring locations
-    -- or reinterpret provider fields; only an actual admitted file is
-    -- delivered. Its bytes remain outside persisted state.
+    -- Only an admitted file is delivered, without guessing keyrings; bytes stay
+    -- outside persisted state.
     local content, status, content_error = read_source_file(volume, path, file.content_format, MAX_FILE_BYTES, "login file")
     if status == "MISSING" and secret.optional then return succeed({format = resolved, source_path = path, write_back = measured.write_back}) end
     if status ~= "PRESENT" or not content then return fail(status == "MISSING" and "UNAVAILABLE" or status or "UNAVAILABLE", content_error or "source login file unavailable") end
@@ -218,11 +208,8 @@ local function login(admitted: sources.SourceSet, secret: Secret, measured: Meas
     if not source_digest then return fail("UNAVAILABLE", "login source could not be measured") end
     return succeed({format = resolved, value = content, source_path = path, source_digest = source_digest, write_back = measured.write_back})
 end
--- materialize delivers one credential to the attempt that is starting with it.
--- An entered value is read in the transaction that checks it. A login file is
--- read with no transaction open, since a file may be slow, and the credential
--- is checked again after it: one replaced meanwhile is not delivered. The
--- runner asks for the attempt's own state before it writes anything.
+-- Delivers one credential to a starting attempt. Entered values are read with the
+-- check; login files are read outside transactions and rechecked.
 function M.materialize(value: unknown): Reply
     local request = bounds.object(value)
     if not request or bounds.fields(request, {"attempt_id", "name", "provider_files"}) then return fail("INVALID", "credential delivery request is malformed") end
@@ -262,8 +249,7 @@ function M.materialize(value: unknown): Reply
     local _, _, replaced = standing(false)
     return replaced or reply
 end
--- write_back returns a login file the attempt's provider refreshed to the
--- source it was read from, while that source is what the attempt was given.
+-- Returns a refreshed login to its source while it is still the given one.
 function M.write_back(value: unknown): Reply
     local request = bounds.object(value)
     if not request or bounds.fields(request, {"attempt_id", "name", "source_digest", "value"}) then return fail("INVALID", "provider token write-back is malformed") end

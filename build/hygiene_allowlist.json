@@ -1,20 +1,5 @@
 [
   {
-    "path": "src/capability/model.lua",
-    "text": "-- absolute path or a bare name the host resolves on its PATH, then the fixed",
-    "reason": "Describes an immutable bound, scope, role or host-selected value."
-  },
-  {
-    "path": "src/docs/binding/call.lua",
-    "text": "-- The corpus is measured once per call; it is a fixed snapshot, so a call",
-    "reason": "Describes an immutable bound, scope, role or host-selected value."
-  },
-  {
-    "path": "src/sync/persist/store.lua",
-    "text": "-- MIT. Owner-local ordered feed and projection.  The owner is fixed when a",
-    "reason": "Describes an immutable bound, scope, role or host-selected value."
-  },
-  {
     "path": "tests/fixtures/harness/gateway_client.go",
     "text": "// machine can take longer than any fixed transport cutoff. Long-polling",
     "reason": "Explains why long polling follows the remote state machine duration."

@@ -8,8 +8,7 @@ type Object = {[string]: unknown}
 type Changes = ask.Changes
 type Base = {path: string, content: string, digest: string}
 type Status = {needs_setup: boolean, path: string}
--- IO.check returns why the launch refuses the measured file; setup reports
--- it instead of asking the person to approve a file that cannot launch.
+-- check returns why the launch refuses the file, before asking the person.
 type IO = {measure: () -> (Base?, string?), admitted: (Base) -> (boolean?, string?), check: (Base) -> string?,
     call: (string, Object) -> (unknown, unknown), changes: () -> (Changes?, string?)}
 local function measure(io: IO): (Base?, string?)
@@ -26,7 +25,6 @@ function M.status(io: IO): (Status?, string?)
     if admitted == nil then return nil, admission_error end
     return {needs_setup = not admitted, path = base.path}, nil
 end
--- decision asks the person about the measured file and waits for the answer.
 local function decision(io: IO, workspace: string, provider: string, attempt: string?, base_path: string, base: Base): (Object?, string?)
     local proposal: Object = {kind = "operation", ref = "bee.credentials.binding:configuration_setup", revision = "1",
         input_digest = base.digest, payload = {workspace_id = workspace, provider = provider, path = base.path, digest = base.digest, base_path = base_path}}
@@ -59,8 +57,7 @@ function M.ensure(io: IO, workspace: string, provider: string, attempt: string?,
     if not current_admitted then return nil, current_error or "The configuration file changed while awaiting approval. Choose Setup in Agents to approve the current file." end
     return current, nil
 end
--- decided records the file the person approved: the exact path and digest the
--- request showed. A launch measures the file again before it uses it.
+-- Records the approved path and digest; launch measures again.
 type ConsentRows = {admit: (workspace: string, provider: string, base_path: string, path: string, digest: string, approval: string) -> string?}
 function M.decided(rows: ConsentRows, request: ended.Ended): string?
     if request.outcome ~= "approved" then return nil end

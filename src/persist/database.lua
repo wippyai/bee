@@ -1,5 +1,4 @@
--- MIT. Opens the node database. wippy/migration applies every component's
--- migration entries that target it at boot.
+-- MIT. Opens the node database; wippy/migration applies component migrations at boot.
 local sql = require("sql")
 local M = {}
 M.RESOURCE = "bee:db"

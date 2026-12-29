@@ -1,8 +1,5 @@
--- MIT. An app's declaration: the meta.application record on a process.lua
--- entry of meta.type bee.application. It names the app's title, icon, group and role,
--- whether one instance or many run, how a kept instance comes back, the menus
--- it is placed in, whether it runs a terminal page, and whether it takes left
--- drags inside its window, which otherwise select the window's text.
+-- MIT. The meta.application record of a bee.application process entry: title,
+-- icon, group, role, instances, restore, menus, terminal page and drags.
 local M = {}
 
 M.TYPE = "bee.application"
@@ -33,8 +30,7 @@ local function menus(value: unknown): {string}?
     return found
 end
 
--- problem names the first field of meta.application that keeps value from
--- declaring an app, with the value it expects; nil when value declares one.
+-- The first invalid field with its expected value, or nil.
 function M.problem(value: unknown): string?
     if type(value) ~= "table" then return "meta.application must be an object" end
     if value.api_version ~= 1 then return "meta.application.api_version must be 1" end
@@ -64,8 +60,7 @@ function M.problem(value: unknown): string?
     return nil
 end
 
--- decode returns the descriptor process entry id declares in value, its
--- meta.application, or nil when the record is not a valid declaration.
+-- nil for an invalid declaration.
 function M.decode(id: string, value: unknown): Descriptor?
     if M.problem(value) then return nil end
     local declared = value :: {[string]: unknown}

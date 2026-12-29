@@ -1,5 +1,4 @@
--- MIT. What an attempt records of a credential it was given, and the owner's
--- reply that delivers it.
+-- MIT. The recorded credential of an attempt and the owner's delivery reply.
 local bounds = require("bounds")
 local formats = require("formats")
 local M = {}
@@ -10,9 +9,7 @@ type Fault = {code: string, message: string}
 type Reply = {ok: boolean, error: Fault?, value: unknown}
 
 type Form = "environment" | "file"
--- One credential as the start selected it: the named source at one revision
--- and where its value goes. path is a login file's place in the home, present
--- whether the source had one. It never holds the value.
+-- The source revision and destination; path is a login file's home place.
 type Secret = {workspace_id: string, name: string, revision: integer, provider: string, form: Form, source_ref: string,
     destination: string, optional: boolean, path: string?, present: boolean?}
 type Delivery = {format: formats.Format, value: string?, source_path: string?, source_digest: string?, write_back: boolean}
@@ -40,8 +37,7 @@ function M.secret(value: unknown): (Secret?, string?)
     return secret, nil
 end
 
--- delivery decodes the bytes of one credential; without a value an optional
--- one is absent.
+-- Without a value an optional one is absent.
 function M.delivery(value: unknown, secret: Secret): (Delivery?, string?)
     local object = bounds.object(value)
     if not object then return nil, "credential delivery must be an object" end

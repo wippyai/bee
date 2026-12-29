@@ -155,7 +155,9 @@ local function option_refusal(choice: Choice): string?
         if preferences.instructions ~= "" then values.system_prompt_append = preferences.instructions end
     end
     local _, invalid = effective_schema.compile(descriptor, choice.policy_data, probed.result and probed.result.capabilities or {}, values, nil, nil, nil, choice.placement)
-    return invalid
+    -- Without capability evidence the option check fails for the probe's reason.
+    if invalid then return readiness.unready(probed) or invalid end
+    return nil
 end
 -- Launch lines name only admitted gateway tools; session is the gateway's
 -- reserved control tool.

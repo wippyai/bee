@@ -14,6 +14,14 @@ function M.new_cache(): Cache
     return {}
 end
 
+-- Why the probe holds no evidence of the CLI's capabilities.
+function M.unready(probe: Probe): string?
+    if probe.error then return probe.error end
+    local result = probe.result
+    if result and not result.capabilities then return result.reason end
+    return nil
+end
+
 function M.probe(binding_ref: string, profile_id: string, cache: Cache, placement_profile_ref: string?, policy_ref: string?): Probe
     local key = binding_ref .. "\n" .. profile_id .. "\n" .. (placement_profile_ref or "") .. "\n" .. (policy_ref or "")
     local existing = cache[key]

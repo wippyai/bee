@@ -85,14 +85,6 @@
     0.582,
     18.33
   ],
-  "bee.tests.approvals:effect_lifecycle_test": [
-    1.427,
-    0.364,
-    0.329,
-    0.324,
-    0.386,
-    0.36
-  ],
   "bee.tests.approvals:forget_session_test": [
     2.473,
     0.187,
@@ -115,14 +107,6 @@
     0.233,
     0.254,
     0.292
-  ],
-  "bee.tests.approvals:lease_flow_test": [
-    1.011,
-    0.18,
-    0.161,
-    0.128,
-    0.135,
-    0.141
   ],
   "bee.tests.approvals:migration_test": [
     0.93,
@@ -172,9 +156,6 @@
     0.37,
     4.704,
     16.644
-  ],
-  "bee.tests.approvals:service_test": [
-    6.146
   ],
   "bee.tests.approvals:service_worker_test": [
     0.795,
@@ -276,14 +257,6 @@
     0.095,
     0.089,
     0.122
-  ],
-  "bee.tests.apps.library:names_test": [
-    0.878,
-    0.087,
-    0.078,
-    0.075,
-    0.09,
-    0.204
   ],
   "bee.tests.apps.library:revert_test": [
     0.834,
@@ -412,16 +385,6 @@
     0.216,
     0.205,
     0.873
-  ],
-  "bee.tests.credentials:format_migration_test": [
-    0.106,
-    0.11,
-    0.092,
-    0.136,
-    0.232
-  ],
-  "bee.tests.credentials:formats_test": [
-    0.864
   ],
   "bee.tests.credentials:sources_test": [
     0.884,
@@ -765,61 +728,6 @@
     9.587,
     13.257
   ],
-  "bee.tests.gov.binding:application_admissions_dependencies_test": [
-    0.099,
-    0.072,
-    0.067,
-    0.226,
-    0.075
-  ],
-  "bee.tests.gov:activation_drain_test": [
-    0.86,
-    0.089,
-    0.071,
-    0.068,
-    0.418,
-    0.082
-  ],
-  "bee.tests.gov:activation_measure_test": [
-    0.932,
-    0.107,
-    0.087,
-    0.087,
-    0.345,
-    0.1
-  ],
-  "bee.tests.gov:activation_owner_admission_test": [
-    1.238,
-    0.323,
-    0.254,
-    0.225,
-    1.399,
-    0.676
-  ],
-  "bee.tests.gov:activation_owner_migration_test": [
-    0.969,
-    0.139,
-    0.122,
-    0.116,
-    0.535,
-    0.227
-  ],
-  "bee.tests.gov:activation_owner_recovery_test": [
-    1.258,
-    0.361,
-    0.332,
-    0.345,
-    0.333,
-    1.55
-  ],
-  "bee.tests.gov:activation_owner_test": [
-    1.4,
-    0.548,
-    0.466,
-    0.529,
-    0.547,
-    4.312
-  ],
   "bee.tests.gov:activation_profiles_test": [
     0.907,
     0.093,
@@ -827,37 +735,6 @@
     0.082,
     0.084,
     0.127
-  ],
-  "bee.tests.gov:activation_store_test": [
-    1.093,
-    0.223,
-    0.218,
-    0.204,
-    1.116,
-    0.56
-  ],
-  "bee.tests.gov:activation_uninstall_test": [
-    0.909,
-    0.123,
-    0.111,
-    0.11,
-    0.112,
-    0.35
-  ],
-  "bee.tests.gov:activation_worker_test": [
-    0.855,
-    0.083,
-    0.075,
-    0.072,
-    0.08,
-    0.141
-  ],
-  "bee.tests.gov:admission_generation_migration_test": [
-    0.128,
-    0.088,
-    0.093,
-    1.518,
-    0.315
   ],
   "bee.tests.gov:app_database_test": [
     131.983,
@@ -913,22 +790,6 @@
     0.104,
     0.123,
     0.141
-  ],
-  "bee.tests.gov:author_test": [
-    0.877,
-    0.09,
-    0.069,
-    0.072,
-    0.084,
-    0.081
-  ],
-  "bee.tests.gov:candidate_test": [
-    0.862,
-    0.083,
-    0.077,
-    0.08,
-    0.09,
-    0.088
   ],
   "bee.tests.gov:capability_files_test": [
     0.835,
@@ -994,30 +855,6 @@
     0.081,
     0.08
   ],
-  "bee.tests.gov:destination_public_test": [
-    0.921,
-    0.157,
-    0.114,
-    0.129,
-    0.126,
-    0.129
-  ],
-  "bee.tests.gov:destination_service_test": [
-    1.094,
-    0.238,
-    0.234,
-    0.168,
-    0.387,
-    0.576
-  ],
-  "bee.tests.gov:destination_test": [
-    1.082,
-    0.159,
-    0.156,
-    0.172,
-    0.329,
-    0.141
-  ],
   "bee.tests.gov:driver_link_test": [
     1.254,
     0.462,
@@ -1026,22 +863,6 @@
     1.079,
     0.564
   ],
-  "bee.tests.gov:follow_source_test": [
-    1.34,
-    0.383,
-    0.296,
-    0.307,
-    0.288,
-    0.303
-  ],
-  "bee.tests.gov:follow_store_test": [
-    0.928,
-    0.108,
-    0.108,
-    0.096,
-    0.167,
-    0.103
-  ],
   "bee.tests.gov:gateway_test": [
     3.141,
     1.751,
@@ -1049,14 +870,6 @@
     1.399,
     1.582,
     1.554
-  ],
-  "bee.tests.gov:grant_migration_test": [
-    0.931,
-    0.161,
-    0.147,
-    0.125,
-    0.16,
-    0.128
   ],
   "bee.tests.gov:guide_test": [
     0.85,
@@ -1106,14 +919,6 @@
     5.841,
     5.69
   ],
-  "bee.tests.gov:hub_resolver_test": [
-    0.94,
-    0.133,
-    0.145,
-    0.13,
-    0.174,
-    0.135
-  ],
   "bee.tests.gov:hub_ui_test": [
     29.68,
     5.672,
@@ -1122,30 +927,6 @@
     7.046,
     9.868
   ],
-  "bee.tests.gov:lease_grants_test": [
-    0.911,
-    0.185,
-    0.141,
-    0.082,
-    0.096,
-    0.139
-  ],
-  "bee.tests.gov:lease_model_test": [
-    0.842,
-    0.089,
-    0.068,
-    0.07,
-    0.072,
-    0.079
-  ],
-  "bee.tests.gov:lease_store_test": [
-    0.984,
-    0.166,
-    0.143,
-    0.122,
-    0.123,
-    0.128
-  ],
   "bee.tests.gov:materializer_test": [
     1.15,
     0.205,
@@ -1153,38 +934,6 @@
     0.197,
     0.226,
     0.316
-  ],
-  "bee.tests.gov:migration_work_test": [
-    0.937,
-    0.115,
-    0.109,
-    0.112,
-    0.114,
-    0.141
-  ],
-  "bee.tests.gov:overlay_resolver_test": [
-    1.234,
-    0.256,
-    0.208,
-    0.202,
-    0.217,
-    0.22
-  ],
-  "bee.tests.gov:plan_protocol_test": [
-    0.868,
-    0.081,
-    0.079,
-    0.073,
-    0.086,
-    0.086
-  ],
-  "bee.tests.gov:plan_store_test": [
-    0.867,
-    0.11,
-    0.109,
-    0.089,
-    0.118,
-    0.103
   ],
   "bee.tests.gov:preflight_test": [
     0.986,
@@ -1209,30 +958,6 @@
     0.527,
     0.469
   ],
-  "bee.tests.gov:publication_profiles_test": [
-    0.866,
-    0.146,
-    0.119,
-    0.131,
-    0.152,
-    0.13
-  ],
-  "bee.tests.gov:publication_service_test": [
-    0.89,
-    0.08,
-    0.069,
-    0.075,
-    0.072,
-    0.075
-  ],
-  "bee.tests.gov:publisher_test": [
-    0.995,
-    0.155,
-    0.144,
-    0.144,
-    0.493,
-    0.181
-  ],
   "bee.tests.gov:source_test": [
     0.889,
     0.078,
@@ -1248,23 +973,6 @@
     5.669,
     6.155
   ],
-  "bee.tests.gov:stored_capabilities_recovery_test": [
-    6.149,
-    6.073,
-    6.215,
-    10.31,
-    7.572
-  ],
-  "bee.tests.gov:stored_rules_recovery_test": [
-    6.637,
-    5.739,
-    5.742,
-    5.834,
-    7.384,
-    29.035,
-    29.366,
-    24.361
-  ],
   "bee.tests.gov:super_edit_test": [
     0.964,
     0.923,
@@ -1272,14 +980,6 @@
     0.879,
     0.858,
     0.951
-  ],
-  "bee.tests.gov:uninstall_pin_test": [
-    0.875,
-    0.092,
-    0.078,
-    0.079,
-    0.092,
-    0.107
   ],
   "bee.tests.gov:watch_grant_test": [
     0.195,
@@ -1376,13 +1076,6 @@
     0.427,
     0.143
   ],
-  "bee.tests.harness.carrier:machine_schema_test": [
-    0.201,
-    0.536,
-    0.168,
-    0.171,
-    0.177
-  ],
   "bee.tests.harness.catalog:selected_catalog_test": [
     0.096,
     0.111,
@@ -1472,21 +1165,6 @@
     6.451,
     11.049,
     7.338
-  ],
-  "bee.tests.harness.profiles:grants_migration_test": [
-    1.329,
-    0.688,
-    0.581,
-    0.573,
-    0.666,
-    0.617
-  ],
-  "bee.tests.harness.profiles:names_migration_test": [
-    0.113,
-    0.094,
-    0.094,
-    0.084,
-    0.101
   ],
   "bee.tests.harness.profiles:observations_test": [
     2.74,
@@ -1741,13 +1419,6 @@
     0.66,
     0.667,
     0.639
-  ],
-  "bee.tests.harness:driver_bindings_migration_test": [
-    0.11,
-    0.084,
-    0.116,
-    0.936,
-    0.135
   ],
   "bee.tests.harness:exits_test": [
     0.867,
@@ -2316,14 +1987,6 @@
     0.078,
     0.08
   ],
-  "bee.tests.node:names_test": [
-    11.052,
-    10.086,
-    10.075,
-    10.08,
-    10.077,
-    10.077
-  ],
   "bee.tests.node:node_test": [
     2.645,
     2.401,
@@ -2379,14 +2042,6 @@
     2.712,
     0.248,
     0.246
-  ],
-  "bee.tests.placement.docker.service:demand_dispatch_test": [
-    0.876,
-    0.087,
-    0.071,
-    0.08,
-    0.079,
-    0.08
   ],
   "bee.tests.placement.docker.service:docker_owner_test": [
     0.855,
@@ -2775,14 +2430,6 @@
     0.085,
     0.082
   ],
-  "bee.tests.placement.native:request_test": [
-    0.911,
-    0.09,
-    0.11,
-    0.081,
-    0.089,
-    0.079
-  ],
   "bee.tests.placement.native:retirement_test": [
     0.857,
     0.076,
@@ -2806,13 +2453,6 @@
     1.132,
     1.189,
     1.119
-  ],
-  "bee.tests.placement.native:writable_roots_migration_test": [
-    0.127,
-    0.135,
-    0.128,
-    0.13,
-    0.122
   ],
   "bee.tests.process:demand_model_absent_deferred_test": [
     13.902,
@@ -2893,14 +2533,6 @@
     2.093,
     2.086,
     2.075
-  ],
-  "bee.tests.resources:authority_test": [
-    1.033,
-    0.244,
-    0.217,
-    0.251,
-    0.198,
-    0.213
   ],
   "bee.tests.shell:attention_alert_test": [
     0.891,

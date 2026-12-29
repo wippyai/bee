@@ -56,10 +56,8 @@ local function verify_hooks(db: sql.DB, binding: Binding, loaded: LoadedSurface)
     if unsupported then return nil, unsupported end
     return open()
 end
--- admit_on admits one call of name against current, checking live binding
--- authority and surface consistency inside one SERIALIZABLE transaction. A
--- surface changed since current was read is reloaded once; reread marks the
--- second attempt. Always releases db before returning.
+-- Admits one call inside a SERIALIZABLE transaction, reloading a changed surface
+-- once. Releases db before returning.
 local function admit_on(db: sql.DB, binding: Binding, current: BoundSurface, name: string, reread: boolean,
     loader: trait_access.Loader?, want_runtime: boolean, loaded: LoadedSurface?): (Admitted?, Reply?)
     local available = current.tools or catalog.select(current.configuration.catalog, current.configuration.ceiling,
@@ -93,7 +91,7 @@ local function admit_on(db: sql.DB, binding: Binding, current: BoundSurface, nam
     if authority_error then return abort("DENIED", authority_error.message) end
     if id then
         local grant, read_error = grant_store.read(tx, id)
-        if not grant or read_error or grant.workspace_id ~= (binding.workspace_id or "legacy:unscoped") or grant_store.state(grant, now) ~= "active" then
+        if not grant or read_error or grant.workspace_id ~= binding.workspace_id or grant_store.state(grant, now) ~= "active" then
             return abort("DENIED", "consent grant no longer admits calls")
         end
         local effect = assert(uuid.v7())
@@ -140,9 +138,8 @@ function M.external_name(binding_id: string): string?
     local row = rows and #rows == 1 and bounds.object(rows[1])
     return row and bounds.line(row.name, 80) or nil
 end
--- authorize_mcp runs bearer authentication, drain check, surface resolution,
--- and per-call admission on one database connection and releases it before any
--- external tool or session RPC runs.
+-- Bearer authentication, drain check, surface resolution and admission on one
+-- connection, released before external RPC.
 function M.authorize_mcp(token: string, action_id: string, host: string,
     read_call: () -> (mcp.Call?, number?, integer?, string?)): (AuthorizeResult?, HttpFault?)
     local db, binding, _, auth_err = part_credentials.admit_transport_on(token, action_id, "tool", host)

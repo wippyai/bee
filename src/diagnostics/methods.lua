@@ -10,8 +10,7 @@ type Reply = {ok: boolean, code: string?, entries: unknown?, unseen: boolean?}
 local READ = "bee.diagnostics.read"
 local RECORD = "bee.diagnostics.record"
 
--- record is the ring's one writer: it keeps a cause, or notes how far the
--- person has been shown the list. Its entry runs it on a single worker.
+-- The ring's single writer, on one worker.
 function M.record(value: unknown): Reply
     local request = bounds.object(value)
     if request and request.opened ~= nil then
@@ -33,8 +32,7 @@ function M.record(value: unknown): Reply
     if not store.append(subject, {stage = stage, label = label, reason = reason, cause = cause}) then
         return {ok = false, code = "STORAGE"}
     end
-    -- The node's own shell raises its notice. A producer that announces the
-    -- failure itself says so.
+    -- The node shell raises notices for unannounced failures.
     if request.announced ~= true then
         local sent = events.send("bee.attention", "failure.kept", subject.id, {subject = subject.id})
         if not sent then logger:error("A kept failure raised no notice", {kind = subject.kind, id = subject.id}) end
@@ -42,8 +40,7 @@ function M.record(value: unknown): Reply
     return {ok = true}
 end
 
--- recent answers the kept failures. With summary it answers only whether any
--- is new to the person; with seen the person has opened the list.
+-- summary: whether anything is new; seen: the person opened the list.
 function M.recent(value: unknown): Reply
     if not security.can(READ, store.RESOURCE) then return {ok = false, code = "DENIED"} end
     local request = bounds.object(value)
@@ -54,8 +51,7 @@ function M.recent(value: unknown): Reply
     end
     local entries, newest, problem = store.recent()
     if problem then return {ok = false, code = "STORAGE"} end
-    -- A mark that cannot be written leaves the list readable and its notice
-    -- due.
+    -- A failed mark leaves the list readable and the notice due.
     if request and request.seen == true and newest and newest > 0 then
         local reply, call_error = funcs.call("bee.diagnostics:record", {opened = newest})
         local marked = bounds.object(reply)

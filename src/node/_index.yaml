@@ -77,7 +77,7 @@ entries:
   kind: process.lua
   source: file://headless.lua
   method: main
-  modules: [io, system, process, channel]
+  modules: [io, system, process, channel, machinename]
   meta:
     command:
       name: node
@@ -85,7 +85,7 @@ entries:
       short: Run this folder's node without a display
       security:
         actor: {id: bee.node.headless}
-        policies: [bee.node.security:identity]
+        policies: [bee.node.security:identity, bee.node.security:machine_read]
 - name: principal
   kind: library.lua
   source: file://principal.lua

@@ -1,4 +1,4 @@
--- MIT. Pointer gestures the shared frame recognizes.
+-- MIT.
 local test = require("test")
 local frame = require("frame")
 local paint = require("paint")
@@ -103,8 +103,6 @@ local function define_tests()
     end)
     test.describe("Row actions", function()
         local prefs = appearance.defaults()
-        -- A list of three sessions, each offering its own actions; the third
-        -- cannot be closed.
         local function listing(selected: integer): frame.View
             local painter = frame.new(60, 14, prefs)
             for index = 1, 3 do

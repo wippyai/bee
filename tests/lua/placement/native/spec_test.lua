@@ -1,7 +1,4 @@
--- MIT. A driver's launch reply decodes exactly or not at all; what it
--- declares must be supplied; a spec's digest follows its content and its
--- stored form answers only for its own attempt; the state machines move only
--- along recorded edges.
+-- MIT.
 local test = require("test")
 local bounds = require("bounds")
 local driver_reply = require("driver_reply")
@@ -241,7 +238,6 @@ local function define_tests()
             test.eq(restored.launch.argv[2], "hello world")
             test.eq(restored.environment.ANTHROPIC_BASE_URL, "http://127.0.0.1:9")
             test.eq(assert(restored.delivery).arguments[1], "--flag")
-            -- What renders the delivery is not kept beside it.
             test.is_nil(restored.configuration)
             original.configuration = nil
             test.eq(spec_codec.digest(restored), spec_codec.digest(original))

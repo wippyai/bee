@@ -1,4 +1,4 @@
--- MIT. Attempt context substitution from inside the actual restricted caller.
+-- MIT.
 local funcs = require("funcs")
 local M = {}
 function M.handle(): {blocked: boolean}

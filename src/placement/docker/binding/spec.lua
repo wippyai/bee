@@ -7,14 +7,13 @@ local json = require("json")
 local M = {}
 M.BINDING = "bee.placement.docker.binding:binding"
 M.HOME = "/home/bee"
--- The node's own executable, mounted read-only, is the hook command inside a
--- container; hook_source is its host path.
+-- The node's executable, mounted read-only as the hook command; hook_source is
+-- its host path.
 M.HOOK_COMMAND = "/opt/bee/bin/bee"
--- HOOK_GATEWAY names the variable that tells the hook command inside a
--- container the one gateway address it may post to.
+-- Names the one gateway address the container's hook command may post to.
 M.HOOK_GATEWAY = "BEE_HOOK_GATEWAY"
--- MASKS names the variable that lists the container paths the launch covered
--- with an empty read-only folder; inspection requires each of them.
+-- Names the container paths covered by an empty read-only folder; inspection
+-- requires each.
 M.MASKS = "BEE_MASKS"
 type Spec = {profile_ref: string, profile_digest: string, image: string, user: string, network: string, limits: profiles.Limits,
     home_volume: string?, hook_source: string?, mounts: {profiles.Mount}, interactive_route_ref: string?, attempt_id: string}
@@ -34,8 +33,7 @@ function M.admit(profile: profiles.Resolved, request: types.Spec): string?
     end
     return nil
 end
--- container_user is the user a container runs as: the declared uid:gid, or
--- for a host-user profile the node's own uid and gid, which must not be root.
+-- The declared uid:gid, or for host-user the node's own, which must not be root.
 function M.container_user(declared: string, uid: number?, gid: number?): (string?, string?)
     if declared ~= profiles.HOST_USER then return declared, nil end
     local user, group = bounds.integer(uid), bounds.integer(gid)
@@ -44,7 +42,6 @@ function M.container_user(declared: string, uid: number?, gid: number?): (string
     return tostring(user) .. ":" .. tostring(group), nil
 end
 
--- user is the user a profile's containers run as on this node.
 function M.user(declared: string): (string?, string?)
     if declared ~= profiles.HOST_USER then return M.container_user(declared, nil, nil) end
     local uid, uid_error = system.process.uid()
@@ -61,7 +58,7 @@ function M.build(profile: profiles.Resolved, request: types.Spec, resolved_image
     return {profile_ref = profile.ref, profile_digest = profile.digest, image = value.image_ref or assert(resolved_image), user = user, network = assert(value.network),
         limits = assert(value.limits), mounts = value.mounts, attempt_id = request.attempt_id, interactive_route_ref = value.interactive_route_ref or resolved_route}, nil
 end
--- The stored specification is placement's own record of one attempt.
+-- Placement's record of one attempt.
 function M.decode(encoded: unknown, attempt_id: string): (Spec?, string?)
     if type(encoded) ~= "string" then return nil, "attempt has no frozen Docker specification" end
     local raw = bounds.object(json.decode(encoded))
@@ -69,7 +66,7 @@ function M.decode(encoded: unknown, attempt_id: string): (Spec?, string?)
     if raw.attempt_id ~= attempt_id then return nil, "stored Docker attempt has another identity" end
     return raw :: Spec, nil
 end
--- hook_gateway is the host of the gateway endpoint a container reaches.
+-- The host of the gateway endpoint a container reaches.
 function M.hook_gateway(endpoint: string): string?
     local host = endpoint:match("^(%d+%.%d+%.%d+%.%d+):%d+$")
     return host
@@ -95,7 +92,6 @@ function M.attempt(value: unknown): (string?, string?)
     end
     return found, nil
 end
--- masked lists the container paths the launch covered.
 function M.masked(value: unknown): ({string}?, string?)
     local raw = bounds.object(value)
     local config = raw and bounds.object(raw.Config) or nil
@@ -118,8 +114,8 @@ function M.masked(value: unknown): ({string}?, string?)
     end
     return listed or {}, nil
 end
--- inspect judges a container against its admitted specification. mask_source
--- is the launch's empty folder, which every mask it lists is bound to.
+-- Judges a container against its admitted spec; every listed mask binds
+-- mask_source.
 function M.inspect(value: unknown, spec: Spec, home_source: string, image_id: string, mask_source: string?): (Observation?, string?)
     local raw = bounds.object(value)
     local config = raw and bounds.object(raw.Config) or nil

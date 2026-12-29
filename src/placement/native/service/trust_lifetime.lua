@@ -1,6 +1,5 @@
--- MIT. The folder trust one attempt was given: recorded with the attempt
--- before it is published, published only while the person's consent stands,
--- and removed from the provider's home when the attempt ended.
+-- MIT. An attempt's folder trust: recorded before publication, published while
+-- consent stands and removed when the attempt ends.
 local sql = require("sql")
 local json = require("json")
 local bounds = require("bounds")
@@ -31,17 +30,15 @@ local function recorded(row: store.Row): (Trust?, string?)
     end
     return {mapping = mapping, home = home, grant_id = grant_id, document = document, published = published}, nil
 end
--- marked is the record with whether the trust may be in the provider's file.
+-- The record with whether the trust may be in the provider file.
 local function marked(row: store.Row, published: boolean): string?
     local value = bounds.object((json.decode(tostring(row.trust_json))))
     if not value then return nil end
     value.published = published
     return (json.encode(value))
 end
--- bind records what the attempt trusts while the consent stands: a revoke
--- before it refuses the trust, one after it finds it on the attempt. document
--- is the trust file as authored without the trust, which ending the trust
--- writes back.
+-- Records trust while consent stands. document is the trust file without it,
+-- written back on end.
 function M.bind(db: sql.DB, attempt: string, consent: grants.Grant, home: string, mapping: Object, document: string?): string?
     if document and #document > types.MAX_COMPOSED_CONFIGURATION_BYTES then return "The authored configuration exceeds its bound" end
     local parameters = bounds.object(consent.scope.parameters)
@@ -54,8 +51,6 @@ function M.bind(db: sql.DB, attempt: string, consent: grants.Grant, home: string
     end)
     return not bound.ok and (bound.message or "Record folder trust") or nil
 end
--- attempted reads the record of an attempt that still starts on a consent
--- that still stands; its change holds the attempt until the transaction ends.
 local function attempted(tx: sql.Transaction, attempt: string): (store.Row?, Trust?)
     local held = store.change(tx, attempt, {change = "trust", evidence = {kind = "trust.publishing", detail = "folder trust"}})
     local row = held.ok and store.row(tx, attempt) or nil
@@ -71,10 +66,8 @@ local function mark(tx: sql.Transaction | sql.DB, attempt: string, row: store.Ro
         evidence = {kind = published and "trust.may_publish" or "trust.unpublished", detail = "folder trust"}})
 end
 local ENDED = "Folder trust attempt or person consent is no longer active"
--- publish writes the trusted configuration while the attempt still starts
--- and the consent stands; a revoke waits for it or stops it. The record says
--- the file may hold the trust before the write, and says otherwise again when
--- the write left the file as it was.
+-- Writes trusted config while the attempt starts and consent stands; the record
+-- says the file may hold trust before the write and corrects it after.
 function M.publish(db: sql.DB, attempt: string, content: string, created: {[string]: boolean}): (string?, string?, boolean?)
     local intended = transaction.write(db, "folder trust", function(tx: sql.Transaction): transaction.Result
         local row = attempted(tx, attempt)
@@ -105,8 +98,7 @@ function M.publish(db: sql.DB, attempt: string, content: string, created: {[stri
     if not committed or commit_error then tx:rollback(); return nil, "Commit folder trust publication: " .. tostring(commit_error), true end
     return written, nil, false
 end
--- clear takes the trust out of the provider's configuration, then off the
--- attempt; a crash between the two clears it again.
+-- Removes trust from the config, then the attempt; a crash repeats it.
 function M.clear(db: sql.DB, attempt: string): string?
     local row, row_error = store.row(db, attempt)
     if not row then return row_error or "attempt is not recorded" end
@@ -117,8 +109,7 @@ function M.clear(db: sql.DB, attempt: string): string?
         if not file then return "Invalid recorded folder trust file" end
         local source, read_error = homes.read_isolated_configuration(trusted.home, file)
         if source or read_error then
-            -- The file is the CLI's to write, so none of it is kept. An attempt
-            -- recorded without its authored document gets the empty one.
+            -- The CLI writes the file, so only the authored document, or an empty one, is kept.
             local content = trusted.document
             if not content then
                 local authored, render_error = trust.render(trusted.mapping, nil, nil)

@@ -1,5 +1,4 @@
--- MIT. Verifies the fresh Hive baseline schema and plain refusal of
--- a database that holds Hive tables without modifying or deleting them.
+-- MIT.
 local test = require("test")
 local sql = require("sql")
 local funcs = require("funcs")

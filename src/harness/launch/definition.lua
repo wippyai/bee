@@ -1,6 +1,5 @@
--- MIT. Launch definitions: registry entries of type bee.launch_definition
--- that name a driver profile, a launch policy, defaults and the overrides a
--- caller may make. Decoded exactly, measured by digest, never executed here.
+-- MIT. Launch definitions (bee.launch_definition): driver profile, policy,
+-- defaults and permitted overrides, decoded exactly and digested.
 local hash = require("hash")
 local registry = require("registry")
 local bounds = require("bounds")
@@ -33,17 +32,12 @@ type Definition = {
     session_resource: string?,
     credentials: {string},
     private_credentials: {string}?,
-    -- A Docker placement projects these in place of credentials: the
-    -- container shares no home with the host CLI login.
+    -- Credentials a Docker placement projects, since its home is separate from the host's.
     docker_credentials: {string}?,
     presentation: {start_menu: boolean, fullscreen: boolean, reuse: string},
-    -- The host explicitly admits this definition's gateway tools even where
-    -- they exceed the launching parent's policy; without it a child launch is
-    -- refused when its tools are not a subset of the parent's.
+    -- Admits gateway tools beyond the launching parent's policy.
     allow_wider_tools: boolean,
-    -- The host records that this definition's CLI runs without a usable
-    -- workdir confinement: no sandbox or permission flag Bee can select
-    -- restricts it.
+    -- The host records that the CLI has no usable workdir confinement.
     unconfined: boolean,
     options: placement_types.WorkdirOptions?,
 }
@@ -120,8 +114,7 @@ function M.decode(ref: string, entry: {[string]: unknown}): (Definition?, string
     if not workdir then return nil, ref .. ": " .. tostring(workdir_error) end
     local thread, thread_error = decode_thread(data.thread_policy)
     if not thread then return nil, ref .. ": " .. tostring(thread_error) end
-    -- A window retains its session; the host's session resource holds it
-    -- unless the definition names another.
+    -- A window retains its session in the host's session resource unless named otherwise.
     local session_resource: string? = mode == "window" and M.SESSION_RESOURCE or nil
     if data.session_resource ~= nil then
         session_resource = bounds.id(data.session_resource)
@@ -192,9 +185,7 @@ function M.allows(definition: Definition, override: string): boolean
     end
     return false
 end
--- policy_admits: whether a launch policy's allowed_overrides, as declared,
--- keep an override its definition allows. A policy that lists none leaves the
--- definition's overrides in force; a list restricts them to its members.
+-- Without allowed_overrides the definition's apply.
 function M.policy_admits(allowed_overrides: unknown, override: string): boolean
     if allowed_overrides == nil then return true end
     return bounds.member(override, bounds.ids(allowed_overrides, true) or {}) ~= nil
@@ -231,8 +222,7 @@ end
 function M.contains_path(base: string, target: string): boolean
     return path_inside(base, target) ~= nil
 end
--- Resolve a workspace's authoritative registered directory via the node
--- workspace catalog owner. Missing or unauthorized workspaces fail closed.
+-- Reads the directory from the workspace catalog; missing or unauthorized fails closed.
 function M.workspace_folder(workspace_id: string,
     read_workspace: (string) -> (unknown, string?),
     directory_of: (string) -> (string?, string?)): (string?, string?)

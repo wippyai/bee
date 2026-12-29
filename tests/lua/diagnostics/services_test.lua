@@ -22,8 +22,6 @@ local function start(id: string)
     assert(events.send("supervisor", "service.start", id))
 end
 
--- ended waits for the supervisor to report that a started service ran to its
--- end.
 local function ended(id: string)
     local subscription = assert(events.subscribe("supervisor", "service.update"))
     local updates = subscription:channel()

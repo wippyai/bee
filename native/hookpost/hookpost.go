@@ -20,10 +20,8 @@ import (
 	"time"
 )
 
-// MaxPayloadBytes bounds one hook payload and one gateway answer. It is the
-// gateway's transport ceiling for one hook submission (hooks.MAX_PAYLOAD_BYTES):
-// a PostToolUse carries the tool's whole result and a PreToolUse answer may
-// carry the tool's whole changed input.
+// MaxPayloadBytes is the gateway's hook ceiling (hooks.MAX_PAYLOAD_BYTES), as
+// tool results and inputs travel whole.
 const (
 	MaxPayloadBytes   = 4 << 20
 	MaxActionBytes    = 128
@@ -59,14 +57,12 @@ var knownEvents = map[string]struct{}{
 // renders the command's stdout: the command writes none for it.
 const statusEvent = "Status"
 
-// Run validates the command values, reads stdin within its bound, and submits
-// it once. stdin must be closeable so cancellation can interrupt a blocked
-// read (os.Stdin satisfies this contract).
+// Run reads stdin within bounds and submits once; a closeable stdin lets cancel
+// interrupt the read.
 func Run(ctx context.Context, stdin io.ReadCloser, endpoint, actionID, tokenSource, event string) error {
 	return RunTo(ctx, stdin, io.Discard, endpoint, actionID, tokenSource, event)
 }
 
-// RunTo writes the gateway's answer to the hook caller.
 func RunTo(ctx context.Context, stdin io.ReadCloser, stdout io.Writer, endpoint, actionID, tokenSource, event string) error {
 	if ctx == nil {
 		return errors.New("hook-post: context is required")
@@ -118,8 +114,7 @@ func RunTo(ctx context.Context, stdin io.ReadCloser, stdout io.Writer, endpoint,
 				Timeout: 1 * time.Second,
 			}).DialContext,
 		},
-		// Keep a redirect response at the original endpoint. Hook delivery is
-		// one request and must never be redirected to another authority.
+		// Hook delivery is one request to one authority.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 	response, err := client.Do(request)
@@ -178,8 +173,7 @@ func resolveToken(source string) (string, error) {
 		}
 		token, err := readTokenFile(path)
 		if err != nil {
-			// The path, filesystem error and document contents are deliberately
-			// omitted: this source contains a credential and is host-selected.
+			// Errors omit path and content, since the file holds a credential.
 			return "", errors.New("hook-post: hook token is unavailable")
 		}
 		return token, nil
@@ -266,9 +260,7 @@ func decodeTokenFile(data []byte) (string, error) {
 // address its gateway listens on.
 const GatewayEnv = "BEE_HOOK_GATEWAY"
 
-// validateEndpoint admits the gateway where Bee binds it: host loopback for a
-// native agent, or exactly the bridge address the container placement set in
-// GatewayEnv.
+// validateEndpoint admits host loopback or the container's GatewayEnv address.
 func validateEndpoint(endpoint string) error {
 	if len(endpoint) == 0 || len(endpoint) > MaxEndpointBytes {
 		return errors.New("hook-post: invalid endpoint")
@@ -358,8 +350,7 @@ func readBounded(ctx context.Context, stdin io.ReadCloser) ([]byte, error) {
 		}
 		return result.data, nil
 	case <-ctx.Done():
-		// Closing the owner is what interrupts a pipe/file read. The read
-		// goroutine owns no state and its buffered result cannot block return.
+		// Closing the owner interrupts the read; the buffered goroutine always returns.
 		_ = stdin.Close()
 		return nil, ctx.Err()
 	}

@@ -13,7 +13,7 @@ local M = {}
 M.MAX_WORKSPACE_TEXT_BYTES = 65536
 M.MAX_WORKSPACE_BASE64_BYTES = 87384
 type Object = {[string]: unknown}
--- Tool arguments are bounded before they reach an owner operation.
+-- Bounds arguments before an owner operation.
 function M.read_arguments(params: Object): (Object?, string?)
     local arguments: Object = {}
     if params.arguments ~= nil then
@@ -42,10 +42,9 @@ function M.read_arguments(params: Object): (Object?, string?)
     end
     return request, nil
 end
--- Note arguments are the public message shape without sender, thread or
--- lifecycle context. A note names no recipients: it is recorded on the bound
--- thread and schedules nothing. The full message decoder remains the
--- authority for content and kind invariants.
+-- A note is a message without sender, thread or lifecycle context: it is recorded
+-- on the bound thread and schedules nothing. message.decode validates content and
+-- kind.
 function M.message_arguments(params: Object): (Object?, string?)
     local arguments = bounds.object(params.arguments)
     if not arguments then return nil, "arguments must be an object" end
@@ -55,15 +54,14 @@ function M.message_arguments(params: Object): (Object?, string?)
     if not key then return nil, "idempotency_key is required and must be an identifier" end
     local kind = bounds.member(arguments.message_kind, {"progress", "notification"})
     if not kind then return nil, "message_kind is not progress or notification" end
-    -- message.decode requires a sender; the endpoint strips this sentinel
-    -- before calling the owner, which supplies the authenticated actor.
+    -- message.decode requires a sender; the endpoint strips this sentinel so the
+    -- owner supplies the authenticated actor.
     local decoded, decode_error = message.decode({message_id = arguments.message_id, message_kind = kind,
         recipient_ids = {}, content = arguments.content, sender_id = "gateway-mcp-subject"})
     if not decoded then return nil, "message: " .. tostring(decode_error) end
     local body: Object = {message_id = decoded.message_id, message_kind = decoded.message_kind, recipient_ids = decoded.recipient_ids, content = decoded.content}
     return {idempotency_key = key, body = body}, nil
 end
--- The fields each operation of a tool that takes an operation names.
 local OPERATION_FIELDS: {[string]: {[string]: {string}}} = {
     profile = {get = {"profile_id"}, list = {"after_key", "expected_cursor", "limit", "definition_ref", "query", "sort"},
         put = {"profile_id", "expected_revision", "idempotency_key", "profile", "approval_id"},
@@ -78,8 +76,7 @@ local OPERATION_FIELDS: {[string]: {[string]: {string}}} = {
         window_close = {"window", "node"}},
 }
 M.OPERATION_FIELDS = OPERATION_FIELDS
--- operation_arguments: the operation a call names and the arguments without
--- it, refusing a field the operation does not take.
+-- The operation and remaining arguments, refusing fields the operation lacks.
 function M.operation_arguments(tool: string, params: Object): (string?, Object?, string?)
     local arguments = bounds.object(params.arguments)
     if not arguments then return nil, nil, "arguments must be an object" end
@@ -97,9 +94,8 @@ function M.operation_arguments(tool: string, params: Object): (string?, Object?,
     end
     return operation, rest, nil
 end
--- An elevation request names one catalog capability with its parameters
--- and an optional TTL; the endpoint supplies the binding. Status polls
--- the request by approval id.
+-- Elevation names one catalog capability with parameters and optional TTL; status
+-- polls by approval id.
 local function capability_arguments(params: Object): (Object?, string?)
     local arguments = bounds.object(params.arguments)
     if not arguments then return nil, "arguments must be an object" end
@@ -140,8 +136,7 @@ function M.elevation_arguments(params: Object): (Object?, string?)
         return id_field_arguments(body, "approval_id")
     end)
 end
--- A held elevation's tools name the approval they exercise; the gateway
--- reads everything else from that approval.
+-- A held elevation's tools name their approval; the gateway reads the rest from it.
 local function held_approval(arguments: Object): (string?, string?)
     local approval_id = bounds.id(arguments.approval_id)
     if not approval_id then return nil, "approval_id is required and must be an identifier" end
@@ -184,7 +179,6 @@ function M.http_request_arguments(params: Object): (Object?, string?)
     if arguments.timeout ~= nil then request.timeout = arguments.timeout end
     return request, nil
 end
--- Installation requests name a package; the host resolves everything else.
 local function install_arguments(params: Object, uninstall: boolean): (Object?, string?)
     local arguments = bounds.object(params.arguments)
     if not arguments then return nil, "arguments must be an object" end
@@ -207,8 +201,8 @@ local function install_arguments(params: Object, uninstall: boolean): (Object?, 
     end
     return request, nil
 end
--- Publication requests name the exact package version, its visibility and
--- the admitted locked source tree; the worker seals the tree into one pack.
+-- Exact package version, visibility and locked source tree; the worker seals it
+-- into one pack.
 local function publish_request_arguments(params: Object): (Object?, string?)
     local arguments = bounds.object(params.arguments)
     if not arguments then return nil, "arguments must be an object" end
@@ -236,7 +230,6 @@ function M.hub_publish_arguments(params: Object): (Object?, string?)
         return id_field_arguments(body, "request_id")
     end)
 end
--- The capability report takes no arguments: the binding selects the surface.
 function M.capabilities_arguments(params: Object): (Object?, string?)
     local arguments: Object = {}
     if params.arguments ~= nil then
@@ -248,10 +241,8 @@ function M.capabilities_arguments(params: Object): (Object?, string?)
     if unknown_field then return nil, unknown_field end
     return {}, nil
 end
--- Delivery arguments use the governance delivery protocol's own allow-list;
--- the publish tool admits only its three identity fields, and the facade
--- supplies the operation so a caller cannot smuggle one through. An omitted
--- workspace_id is the binding's own workspace, the only one a subject names.
+-- Publish admits three identity fields and the facade supplies the operation. An
+-- omitted workspace_id is the binding's workspace.
 local function with_workspace(arguments: Object, workspace_id: string?): Object
     local result: Object = {}
     for key, value in pairs(arguments) do result[key] = value end
@@ -264,8 +255,7 @@ function M.delivery_arguments(params: Object, workspace_id: string?): (Object?, 
     local arguments = with_workspace(supplied, workspace_id)
     local _, decode_error = author.decode_delivery(arguments)
     if decode_error then return nil, decode_error end
-    -- The public delivery facade owns the public-to-private translation.
-    -- Preserve its source_overlay_id payload instead of decoding it twice.
+    -- Keeps source_overlay_id as is; the public delivery facade translates it.
     return arguments, nil
 end
 function M.publish_arguments(params: Object, workspace_id: string?): (Object?, string?)
@@ -280,9 +270,7 @@ function M.publish_arguments(params: Object, workspace_id: string?): (Object?, s
     if decode_error then return nil, decode_error end
     return request, nil
 end
--- Delivery and publication name the destination workspace. The gateway
--- derives a subject's workspace only from its binding, so a request may name
--- no workspace other than the binding's, and a binding without one names none.
+-- A subject's workspace comes from its binding, so a request names only that one.
 function M.bound_workspace(arguments: Object, workspace_id: string?): string?
     if not workspace_id then return "this binding names no workspace" end
     if arguments.workspace_id ~= workspace_id then return "workspace_id must be this binding's workspace " .. workspace_id end
@@ -302,8 +290,7 @@ function M.open_arguments(params: Object): (Object?, string?)
     return {definition_id = definition_id, arguments = literal, idempotency_key = idempotency_key}, nil
 end
 
--- The tests tool shares the node runner's own request decoder, so the schema
--- the tool advertises and the fields it accepts cannot drift apart.
+-- Shares the test runner's request decoder, so schema and accepted fields agree.
 function M.app_tools_arguments(params: Object): (Object?, string?)
     return app_requests.decode(params.arguments)
 end
@@ -317,13 +304,10 @@ function M.tests_arguments(params: Object): (Object?, string?)
     return decoded, nil
 end
 
--- The docs tool shares the corpus request decoder, so the schema the tool
--- advertises and the fields it accepts cannot drift apart.
+-- Shares the corpus request decoder, so schema and accepted fields agree.
 function M.docs_arguments(params: Object): (Object?, string?)
     local arguments = bounds.object(params.arguments)
     if not arguments then return nil, "arguments must be an object" end
-    -- The docs decoders own the schema; this copies their bounded fields into
-    -- the plain object the endpoint passes to the facade.
     local request: Object = {}
     local web, web_error = docs_protocol.web(arguments)
     if web_error then return nil, web_error end
@@ -343,9 +327,8 @@ function M.docs_arguments(params: Object): (Object?, string?)
     return request, nil
 end
 
--- Governance owns the complete operation-specific schema. Keeping its decoder
--- here avoids a second, looser MCP dialect and converts canonical base64 to the
--- exact bytes accepted by the authoring store.
+-- Governance owns the operation schema; its decoder converts canonical base64 to
+-- the bytes the authoring store accepts.
 function M.overlay_arguments(params: Object): (Object?, string?)
     local arguments = bounds.object(params.arguments)
     if not arguments then return nil, "arguments must be an object" end
@@ -360,13 +343,12 @@ function M.overlay_arguments(params: Object): (Object?, string?)
     if type(decoded.content) == "string" and #decoded.content > M.MAX_WORKSPACE_TEXT_BYTES then
         return nil, "decoded content exceeds the MCP file bound"
     end
-    -- Validation may decode base64 and translate overlay_id for its private
-    -- model, but dispatch still targets the public overlay facade.
+    -- Dispatch targets the public overlay facade after validation.
     return arguments, nil
 end
 
--- The managed-agent component explorer is narrower than the private Hub
--- facade. Keep planning, apply and receipt operations out of this MCP path.
+-- The managed-agent explorer covers reads only; planning, apply and receipts stay
+-- on the private Hub facade.
 function M.components_arguments(params: Object): (Object?, string?)
     local arguments = bounds.object(params.arguments)
     if not arguments then return nil, "arguments must be an object" end
@@ -375,8 +357,7 @@ function M.components_arguments(params: Object): (Object?, string?)
     local operation = bounds.member(arguments.operation, {"catalog", "details", "inspect", "state", "files", "read_file", "installed", "installed_source", "plan"})
     if not operation then return nil, "components operation is read-only" end
     if arguments.request ~= nil and not bounds.object(arguments.request) then return nil, "request must be an object" end
-    -- installed takes no request body at the Hub facade; an empty envelope
-    -- object is the same call, so it is dropped here rather than refused there.
+    -- The Hub facade takes no body for installed.
     if operation == "installed" then
         local body = bounds.object(arguments.request or {})
         if not body then return nil, "request must be an object" end

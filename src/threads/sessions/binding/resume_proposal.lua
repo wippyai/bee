@@ -1,5 +1,5 @@
--- MIT. An autonomous MCP caller resumes an existing host conversation only
--- after the person approved that exact conversation in Needs you.
+-- MIT. An autonomous MCP caller resumes a host conversation only after the
+-- person approved it in Needs you.
 local sql = require("sql")
 local funcs = require("funcs")
 local hash = require("hash")
@@ -44,7 +44,7 @@ function M.prompt(target: Target): string
     if target.account then parts[#parts + 1] = "Account: " .. target.account end
     return table.concat(parts, "\n")
 end
--- propose asks as the caller itself; the same payload asks once.
+-- Asks as the caller; the same payload asks once.
 local function propose(workspace_id: string, ref: string, payload: Object, text: string, origin: Object?): (string?, string?, string?)
     local digest, digest_error = canonical.digest({ref = ref, payload = payload})
     if not digest then return nil, "INVALID", tostring(digest_error) end
@@ -55,8 +55,7 @@ local function propose(workspace_id: string, ref: string, payload: Object, text:
     if not approval_id then return nil, code or "UNAVAILABLE", err or "approval authority omitted approval_id" end
     return approval_id, nil, nil
 end
--- spend uses the person's approval of this exact payload for one operation;
--- the same operation spends it once.
+-- Spends the approval of this exact payload once per operation.
 local function spend(workspace_id: string, requester: string, ref: string, payload: Object, approval_id: string, operation_key: string): (boolean, string?, string?)
     local db, open_error = database.open()
     if not db then return false, "UNAVAILABLE", open_error end
@@ -82,8 +81,7 @@ end
 function M.consume(target: Target, approval_id: string, operation_key: string): (boolean, string?, string?)
     return spend(target.workspace_id, target.requester, M.REF, payload_of(target), approval_id, operation_key)
 end
--- A Wider restart is a session that starts again and may then do more than
--- its last approved start: more is what the person reads.
+-- A wider restart may do more than the last approved start; the person reads more.
 M.WIDER = "bee.threads.sessions:wider_restart"
 M.MAX_LISTED = 20
 type Wider = {workspace_id: string, requester: string, session: string, attempt_id: string, title: string, more: {string}}

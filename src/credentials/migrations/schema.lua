@@ -1,8 +1,6 @@
--- MIT. Schema of the credential store: the workspace's named credential
--- sources, the values a person entered, sealed by the node encryption key, and
--- the configuration files a person admitted. No table holds a secret in the
--- clear.
--- TABLES lists them in drop order.
+-- MIT. Credential store schema: named sources, entered values sealed by the node
+-- key and admitted config files; secrets are stored sealed. TABLES lists them in
+-- drop order.
 local M = {}
 local STATEMENTS: {string} = {
     [[CREATE TABLE bee_secret_sources (

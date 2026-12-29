@@ -1,9 +1,7 @@
 -- SPDX-License-Identifier: MIT
--- Pi reads its model providers from <agent dir>/models.json and its MCP
--- servers from <agent dir>/mcp.json. The endpoint provider template projects
--- either the Anthropic base URL override or one OpenAI-compatible custom
--- provider into models.json; the gateway projects Bee's MCP server into
--- mcp.json. Keys and tokens stay in the environment and are referenced by name.
+-- Pi reads providers from models.json and MCP from mcp.json: the endpoint becomes
+-- an Anthropic base URL override or an OpenAI-compatible provider, and keys stay
+-- in the environment by name.
 local configure_protocol = require("configure_protocol")
 local shared = require("shared")
 local universal = require("universal")
@@ -33,8 +31,7 @@ local function key_environment(value: unknown): string?
     return nil
 end
 
--- models renders the selected endpoint provider and the arguments that
--- select it.
+-- The endpoint provider and its selecting arguments.
 local function models(request: configure_protocol.Request): ({string}?, configure_protocol.Configuration?, string?)
     local options = request.option_values or {}
     local entry = bounds.object(request.provider)

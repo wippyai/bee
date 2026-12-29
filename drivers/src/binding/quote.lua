@@ -1,7 +1,5 @@
--- MIT. POSIX shell quoting for argv rendered as a line. The runtime executor
--- takes one command line and splits it with shell-like quoting, so placement
--- renders argv through this and nothing else; the same line serves display
--- and fixtures.
+-- MIT. POSIX quoting for argv rendered as the executor's one command line, also
+-- used for display and fixtures.
 local M = {}
 function M.posix(argument: string): string
     if #argument > 0 and not argument:find("[^%w%._/:=@%-]") then return argument end

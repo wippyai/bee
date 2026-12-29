@@ -1,5 +1,4 @@
--- MIT. Activation declarations are deliberately narrow: they select from a
--- host-pinned catalog but confer no publication, launch or process authority.
+-- MIT.
 local test = require("test")
 local bounds = require("bounds")
 local activation = require("activation")

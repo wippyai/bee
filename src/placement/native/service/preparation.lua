@@ -1,7 +1,5 @@
--- MIT. Records one attempt from the spec its launch resolved: the grants,
--- credentials and gateway binding it holds, what this runtime can promise,
--- and the driver configuration rendered for its home. Only the entry that
--- starts an agent calls it; every later step names the attempt.
+-- MIT. Records an attempt from its resolved spec: grants, credentials, gateway
+-- binding, capability and rendered configuration. Only the start entry calls it.
 local configuration_types = require("configuration_types")
 local funcs = require("funcs")
 local bounds = require("bounds")
@@ -24,9 +22,7 @@ local lifecycle = require("lifecycle")
 local sql = require("sql")
 local transaction = require("transaction")
 local M = {}
--- A local placement renders its delivery with its own home directory and, when
--- the host selects a hook command, with that command as it exists inside the
--- placement.
+-- Local placements render with their home and hook command.
 type LocalPreparation = {binding: string, host_json: string, home_directory: string, hook_command: string?, capability: types.Capability, exit_observation: types.ExitObservation, stdin_close: boolean}
 type Fault = {code: string, message: string}
 type Reply = {ok: boolean, error: Fault?, value: unknown}
@@ -47,9 +43,7 @@ local function transition(attempt_id: string, update: store.Update): Reply
     if not result.ok then return fail(result.code or "STORAGE", result.message or "transition failed") end
     return succeed(result.attempt)
 end
--- file_secret finds the login file an attempt was given. One is meaningful
--- only in a home its agent keeps for itself, and only for the provider that
--- home belongs to.
+-- A login file is meaningful only in an agent's own home for its provider.
 local function file_secret(spec: types.Spec): (credential_protocol.Secret?, string?)
     local found: credential_protocol.Secret? = nil
     local home = spec.launch.provider_home
@@ -65,8 +59,7 @@ local function file_secret(spec: types.Spec): (credential_protocol.Secret?, stri
     end
     return found, nil
 end
--- Checks the gateway binding an attempt holds under its attached carrier
--- epoch; bindings, never bytes.
+-- The binding of the attempt under its carrier epoch.
 local function check_gateway(row: store.Row, request: types.Spec): Reply?
     local carrier_epoch = bounds.count(row.attachment_generation)
     if not carrier_epoch then return fail("STORAGE", "attempt attachment generation is corrupt") end
@@ -81,8 +74,8 @@ local function check_gateway(row: store.Row, request: types.Spec): Reply?
     if not checked.valid then return fail("DENIED", "gateway binding: " .. tostring(checked.reason or "binding is invalid")) end
     return nil
 end
--- Rechecks every recorded grant, credential and gateway binding of an
--- attempt; nil means all still hold. The second value names what failed.
+-- Rechecks grants, credentials and binding; nil means all hold, the second value
+-- names the failure.
 function M.check_grants(row: store.Row, request: types.Spec): (Reply?, string?)
     local db, open_error = store.open()
     if not db then return fail("STORAGE", open_error or "open placement store"), "grant" end
@@ -103,18 +96,15 @@ function M.check_grants(row: store.Row, request: types.Spec): (Reply?, string?)
     end
     return nil, nil
 end
--- Authorizes one concrete execution path after its recorded grants have been
--- rechecked.  Both the ordinary runner and the native window use this seam;
--- callers never supply a gateway materialization key as authority.
+-- Authorizes one execution path after rechecking grants, for runner and window.
 function M.authorize_materialization(attempt: types.Attempt, row: store.Row, request: types.Spec, gateway_binding: string?): (string?, Reply?)
     local refused, subject = M.check_grants(row, request)
     if refused then
         transition(attempt.attempt_id, {change = "note", evidence = {kind = tostring(subject) .. ".refused", detail = "at start: " .. tostring(refused.error and refused.error.code) .. ": " .. tostring(refused.error and refused.error.message)}})
         return nil, refused
     end
-    -- Materialization is authorized here, for this start, with a one-time
-    -- key the execution owner alone receives. The carrier-recorded binding
-    -- must be the one the attempt holds under its attached carrier epoch.
+    -- Materialization gets a one-time key held by the execution owner, for the
+    -- carrier's recorded binding.
     if not request.gateway then return nil, nil end
     if not gateway_binding then return nil, fail("INVALID", "gateway_binding is required for a launch with a gateway binding") end
     local carrier_epoch = bounds.integer(row.attachment_generation) or 0
@@ -147,9 +137,7 @@ local function configured_home(request: types.Spec): (string?, string?)
     end
     return homes.os_path(path)
 end
--- render_input is the driver's configuration call with what only placement
--- knows of this attempt: its private home and, inside a container, the hook
--- command that exists there. The spec keeps the host's inputs unchanged.
+-- Adds what only placement knows: the private home and the container hook command.
 function M.render_input(request: types.Spec, home_directory: string, context: LocalPreparation?): (configuration_types.Request?, string?)
     local fixed = request.configuration and request.configuration.request
     if not fixed then return nil, "the launch resolved no driver configuration" end
@@ -165,8 +153,7 @@ function M.render_input(request: types.Spec, home_directory: string, context: Lo
         instruction_builder = fixed.instruction_builder, provider_ref = fixed.provider_ref, provider = fixed.provider, fixture = fixed.fixture, gateway = gateway,
         private_home = context ~= nil or (provider_home ~= nil and provider_home.private == true), home_directory = home_directory, attempt_id = request.attempt_id}, nil
 end
--- entry is what the thread keeps of the attempt: the action it works on and
--- the plan it runs. Opening a window is an action even with no first message.
+-- The thread's record of the attempt; opening a window is an action.
 local function entry(spec: types.Spec): lifecycle.Entry
     local grants: {string} = {}
     for _, held in ipairs(spec_codec.held(spec)) do if not held.file then grants[#grants + 1] = held.grant_id end end
@@ -178,8 +165,7 @@ local function entry(spec: types.Spec): lifecycle.Entry
             placement_binding = spec.placement_binding.binding_id, placement_binding_digest = spec.placement_binding.binding_digest,
             placement_attempt_id = spec.attempt_id, plan_digest = spec.plan_digest}}
 end
--- recorded is what the caller already started under one key; nothing when the
--- key is new. A key names one request.
+-- What the caller started under this key; nil for a new key.
 function M.recorded(key: string, digest: string): (types.Spec?, Reply?)
     local owner = actor()
     if not owner then return nil, fail("UNAUTHENTICATED", "no actor") end
@@ -194,9 +180,8 @@ function M.recorded(key: string, digest: string): (types.Spec?, Reply?)
     if not spec then return nil, fail("STORAGE", spec_error or "attempt spec unreadable") end
     return spec, nil
 end
--- record writes the attempt of one spec, after refusing what its grants or
--- this runtime cannot support. The same key and digest answer with the
--- recorded attempt. The thread records the attempt in the same transaction.
+-- Writes an attempt after refusing unsupported grants or capability; same key and
+-- digest returns it. The thread records it in the same transaction.
 function M.record(spec: types.Spec, digest: string, context: LocalPreparation?): Reply
     if spec.placement_binding.binding_id ~= (context and context.binding or placement_resolver.DEFAULT) then
         return fail("DENIED", "native placement cannot prepare a non-native placement binding")
@@ -204,9 +189,7 @@ function M.record(spec: types.Spec, digest: string, context: LocalPreparation?):
     if spec.owner_id ~= actor() then return fail("FORBIDDEN", "owner_id is not the caller") end
     local environment_conflict = launch_checks.environment_conflict(spec)
     if environment_conflict then return fail("INVALID", environment_conflict) end
-    -- A declared host file is available only from the inherited user home.
-    -- Refuse the launch before intent when it is absent, rather than letting
-    -- the executable start and fail. Existence only; contents are never read.
+    -- A missing required host file refuses before intent; contents are not read.
     local missing_file = launch_checks.required_file_missing(spec)
     if missing_file then return fail("DENIED", missing_file) end
     local home_directory, home_error = configured_home(spec)
@@ -245,7 +228,7 @@ function M.record(spec: types.Spec, digest: string, context: LocalPreparation?):
     local placed: store.Placed = {kind = context and "docker" or "native", capability = measured.capability, exit_observation = measured.exit_observation,
         host_json = context and context.host_json or nil}
     local recorded = transaction.release(db, "placement", transaction.write(db, "attempt", function(tx: sql.Transaction): transaction.Result
-        -- Another start under the same key may have won since the caller looked.
+        -- Another start under the key may have won.
         local existing, existing_error = store.by_key(tx, spec.owner_id, spec.idempotency_key)
         if existing_error then return transaction.failure("STORAGE", existing_error) end
         if existing then

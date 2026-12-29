@@ -1,4 +1,4 @@
--- MIT. Projection method recap_rebuild: the caller's actor, the linked store, one operation.
+-- MIT.
 local boundary = require("boundary")
 local recap = require("recap")
 local types = require("types")

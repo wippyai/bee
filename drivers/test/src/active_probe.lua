@@ -1,4 +1,4 @@
--- MIT. Reports what the driver resolver answers for the pinned registry.
+-- MIT.
 local registry = require("registry")
 local resolver = require("resolver")
 

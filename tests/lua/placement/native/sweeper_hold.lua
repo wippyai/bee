@@ -1,12 +1,8 @@
 -- SPDX-License-Identifier: MIT
--- Keeps the native sweeper from running while a case settles an attempt
--- itself.
 local process = require("process")
 local eventbus = require("events")
 local resources = require("resources")
 local M = {}
--- hold keeps the sweeper from running: its service is stopped
--- and a holder process owns its name, so a demanded start cannot register.
 function M.hold(): string
     local events = assert(process.events())
     while true do

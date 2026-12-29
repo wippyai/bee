@@ -17,7 +17,7 @@ else:
 
 
 def inputs(manifest, builder, platform):
-    # Application packs and release versions do not enter a toolchain build.
+    # A toolchain build is independent of application packs and release versions.
     return {"runtime": manifest["runtime"], "native": manifest.get("native", []),
             "builder": builder, "platform": platform}
 
@@ -72,7 +72,7 @@ def import_prebuilt(source, target, value, key):
 def write_marker(binaries, value, key):
     marker = binaries / "bee-tools.json"
     existing = json.loads(marker.read_text()) if marker.exists() else {}
-    # Cache links are immutable. Hash only when exporting a different toolchain.
+    # Cache links are immutable, so only an export of another toolchain hashes.
     if existing.get("key") == key and existing.get("inputs") == value:
         artifacts = existing["artifacts"]
     else:

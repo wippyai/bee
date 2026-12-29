@@ -1,6 +1,4 @@
--- MIT. Executable measurements are taken once per file version and recorded
--- with the file identity; a start compares the planned identity with a fresh
--- stat, and an identity the OS cannot pin falls back to hashing.
+-- MIT.
 local test = require("test")
 local hash = require("hash")
 local time = require("time")
@@ -30,7 +28,6 @@ local function script(name: string, body: string): (string, string)
     return path, content
 end
 
--- A plan carries the measurement as planning decoded it from the reply.
 local function planned(measured: {[string]: unknown}): {[string]: unknown}
     return {revision = measured.revision, kind = measured.kind, digest = measured.digest, identity = measured.identity}
 end
@@ -105,8 +102,6 @@ local function measurement_tests()
             test.eq(#rows, 1)
             local recorded = assert(json.decode(tostring(rows[1].measurement))) :: {[string]: unknown}
             test.eq(recorded.digest, first.digest)
-            -- The recorded measurement is the one a later launch receives:
-            -- a marker digest written into the record comes back unread.
             local marker = string.rep("a", 64)
             recorded.digest = marker
             local db = assert(measurements.open())

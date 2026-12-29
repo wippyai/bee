@@ -1,8 +1,4 @@
--- MIT. Runtime capability elevation: an agent asks for one catalog
--- capability with bounded parameters and a TTL; the request is measured
--- against the host catalog, worded for approval in the catalog's own text,
--- and bound to the thread and attempt that asked. A different attempt,
--- including any child, cannot consume or inherit it.
+-- MIT.
 local test = require("test")
 local principals = require("principals")
 local capability = require("capability")

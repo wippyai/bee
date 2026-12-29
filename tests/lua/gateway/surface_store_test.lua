@@ -1,10 +1,11 @@
--- MIT. Durable surface selection belongs to a binding and uses revision CAS.
+-- MIT.
 local test = require("test")
 local schema = require("schema")
 local store = require("store")
 local grants = require("grants")
 local clock = require("clock")
 local bounds = require("bounds")
+local WORKSPACE = string.rep("c", 32)
 local function open(): sql.DB
     local first = schema.open("bee.tests.gateway:surface_test_db", "bee.approvals.migrations")
     first:release()
@@ -87,14 +88,14 @@ local function run()
             end
             local tx = begin(db)
             local configured = {base_tools = {"app_tools"},tools = {},traits = {},active_traits = {},fixed_context = {},dynamic_keys = {}}
-            local bound, bind_error = store.bind_authority(tx,"node",nil,"author","surface-a",configured,"host:policy")
+            local bound, bind_error = store.bind_authority(tx,"node",WORKSPACE,"author","surface-a",configured,"host:policy")
             assert(bound,bind_error and bind_error.message)
-            test.not_nil((store.profile_authority(tx,"surface-a",nil,configured)))
+            test.not_nil((store.profile_authority(tx,"surface-a",WORKSPACE,configured)))
             local common = assert(grants.read(tx,assert(bounds.id(configured.authority_grant_id))))
             test.eq(common.provenance.kind,"host_policy")
             test.eq(common.subject.audience,"surface-a")
             assert(not grants.revoke(tx,common,common.revision,"person",clock.milliseconds()))
-            test.is_nil((store.profile_authority(tx,"surface-a",nil,configured)))
+            test.is_nil((store.profile_authority(tx,"surface-a",WORKSPACE,configured)))
             local a, err = store.initialize(tx, "surface-a", '{}', '[]', '{}')
             if not a then error(tostring(err and err.message)) end
             local b = store.initialize(tx, "surface-b", '{}', '[]', '{}')
@@ -132,8 +133,6 @@ local function run()
             local _, grant_commit = tx:commit()
             if grant_commit then error(tostring(grant_commit)) end
             db:release()
-            -- Recover a lost grant commit reply after reopening; the receipt
-            -- must neither advance the revision nor affect another binding.
             db = open()
             tx = begin(db)
             local replay = store.grant(tx, "surface-a", "approval-one", string.rep("a", 64), '["research:write"]')

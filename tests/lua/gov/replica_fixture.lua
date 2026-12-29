@@ -1,4 +1,4 @@
--- MIT. Replica fixtures remove their synthetic sources and governed slot rows after their assertions.
+-- MIT.
 local replicas = require("replicas")
 local fixtures = require("fixtures")
 local M = {}

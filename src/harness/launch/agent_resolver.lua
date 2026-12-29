@@ -1,8 +1,6 @@
--- MIT. Framework agent closure: resolve one agent.gen1 reference with its
--- agent.trait list, function tools and contracts from a single pinned
--- registry snapshot into a hashed launch spec closure. A CLI harness route
--- admits the closure only through check_route, which refuses every required
--- capability the driver cannot prove instead of reducing a trait to its prompt.
+-- MIT. Resolves an agent.gen1 reference with its traits, tools and contracts
+-- from one snapshot into a hashed closure. A CLI route admits it through
+-- check_route, refusing capabilities the driver cannot prove.
 local registry = require("registry")
 local bounds = require("bounds")
 local canonical = require("canonical")
@@ -13,11 +11,8 @@ local hook_capabilities = require("hook_capabilities")
 local M = {}
 M.AGENT_TYPE = "agent.gen1"
 M.TRAIT_TYPE = "agent.trait"
--- A CLI harness route is any driver contract.binding the host activates
--- (bee.harness.launch:harness_activation, the same list the harness catalog reads)
--- whose meta declares whether it accepts a model. No driver id is listed
--- here: an installed driver package routes the moment its binding is
--- activated and its accepts_model declaration is read.
+-- A CLI route is a driver binding the host activates that declares whether it
+-- accepts a model.
 M.MAX_DRIVER_BINDINGS = 64
 M.MAX_PROMPT_BYTES = 16384
 M.MAX_CONTEXT_KEYS = 16
@@ -149,8 +144,7 @@ local function render_instructions(prompt: string, context: {[string]: string}):
     for _, key in ipairs(keys) do lines[#lines + 1] = key .. ": " .. context[key] end
     return prompt .. "\n\nContext:\n" .. table.concat(lines, "\n")
 end
--- resolve: the hashed launch spec closure for one agent reference, read
--- entirely from the caller's pinned snapshot. Every refusal names its code.
+-- Every refusal names its code.
 function M.resolve(pinned: Pinned, agent_ref: string): (Closure?, string?, string?)
     local entry, entry_error = read_entry(pinned, agent_ref)
     if not entry then
@@ -219,9 +213,7 @@ function M.resolve(pinned: Pinned, agent_ref: string): (Closure?, string?, strin
     local digest, digest_error = digest_of({agent = agent.digest, traits = trait_digests, tools = tool_digests,
         delegates = delegate_digests, prompt = prompt, context = context, model = agent.model, tuning = agent.tuning})
     if not digest then return nil, "INVALID", agent_ref .. ": " .. tostring(digest_error) end
-    -- tool_names keeps resolution order: the agent's own tools first, then
-    -- each trait's tools in trait order. The order is deterministic per
-    -- definition and travels unchanged into the admitted gateway tool set.
+    -- The agent's tools, then trait tools in trait order.
     local names: {string} = {}
     for _, tool in ipairs(tools) do names[#names + 1] = tool.alias end
     return {ref = agent_ref, digest = digest, agent_digest = agent.digest, prompt = prompt, context = context,
@@ -229,10 +221,7 @@ function M.resolve(pinned: Pinned, agent_ref: string): (Closure?, string?, strin
         delegates = delegates, memory = agent.memory, model = agent.model, tuning = agent.tuning,
         declinable = agent.declinable}, nil, nil
 end
--- Discover one CLI harness route: the driver contract.binding is activated
--- by the host's harness_activation declaration and declares whether it
--- accepts a model. Absence of a matching activated binding is not routable;
--- a matching binding that omits accepts_model is a malformed installation.
+-- An unactivated driver is unroutable; a binding without accepts_model is malformed.
 local function resolve_cli_route(pinned: Pinned, driver_id: string): (boolean, boolean, string?)
     if driver_id == "" then return false, false, nil end
     local active, active_error = driver_resolver.active(pinned)
@@ -259,10 +248,8 @@ local function resolve_cli_route(pinned: Pinned, driver_id: string): (boolean, b
     end
     return false, false, nil
 end
--- check_route: admit one resolved closure for a CLI harness route.
--- Optional tuning hints pass only when the agent owner lists them as
--- declinable; every other unrepresentable capability is refused, never
--- dropped.
+-- Tuning hints the agent owner marks declinable may drop; other unrepresentable
+-- capabilities are refused.
 function M.check_route(pinned: Pinned, closure: Closure, route: Route): (Checked?, string?, string?)
     local agent_ref, driver_id = closure.ref, route.driver_id
     local cli, accepts_model, resolve_error = resolve_cli_route(pinned, driver_id)

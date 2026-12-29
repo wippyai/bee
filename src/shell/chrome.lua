@@ -1,8 +1,7 @@
 local tty = require("tty")
 local appearance = require("appearance")
 local M = {}
--- LOGO is the cell-native bee: folded wings and striped body, with no
--- terminal-dependent emoji width.
+-- LOGO is a cell-native bee without emoji-width dependence.
 local LOGO: {string} = {
     "    ╭──╮ ╭──╮    ",
     "    ╰──╲ ╱──╯    ",
@@ -41,9 +40,7 @@ function M.welcome(canvas: tty.Canvas, width: integer, height: integer, preferen
         end
     end
 end
--- loader is the screen a display shows until it knows its node's appearance:
--- the logo and status in the terminal's own colors, so no default theme
--- flashes before the node's.
+-- Shown until the node's appearance is known, in the terminal's own colors.
 function M.loader(width: integer, height: integer, status: string): {string}
     local lines: {string} = {}
     if width >= 24 and height >= 10 then

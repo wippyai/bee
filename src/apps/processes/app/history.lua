@@ -8,7 +8,7 @@ function M.new_history(): History
     return {heap = viz.series(M.HISTORY_LIMIT), rate = viz.series(M.HISTORY_LIMIT), queue = viz.series(M.HISTORY_LIMIT)}
 end
 
--- Missing metrics become visible gaps; rates resume only across complete matching host sets.
+-- Missing metrics leave gaps; rates resume on matching host sets.
 function M.append(history: History, snapshot: probe.Snapshot, previous: probe.Snapshot?, elapsed: number): History
     viz.push(history.heap, snapshot.heap or viz.GAP)
     viz.push(history.queue, snapshot.queue or viz.GAP)

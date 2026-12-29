@@ -1,11 +1,6 @@
--- MIT. Copying text out of windows. A left drag inside a window body selects
--- its text and copies on release, while a click without motion reaches the
--- app as its press and release, so the app handles its own double clicks.
--- Quick copy labels the copyable tokens of the focused window with hints to
--- type. Copy mode moves a cursor over the window's text, selects by
--- characters or lines, and searches. Every mode works on one frozen snapshot
--- of the window, bounded to it; the shell routes input here and writes the
--- text each outcome carries to the clipboard.
+-- MIT. Copying text from windows: drag selects and copies on release, a click
+-- reaches the app, quick copy labels tokens and copy mode selects and searches,
+-- over a frozen snapshot the shell writes to the clipboard.
 local tty = require("tty")
 local selection = require("selection")
 local hints = require("hints")
@@ -14,19 +9,16 @@ local layout = require("layout")
 
 type Rect = model.Rect
 type Point = selection.Point
--- An outcome: the events the window's app receives, the text to copy, and
--- the status to show. pass hands the event on to the shell's own routing.
+-- forward: events for the app; pass hands the event to the shell's routing.
 type Outcome = {forward: {tty.InputEvent}, copy: string?, status: string?, pass: boolean?}
--- A left press held back from the app until it is a click or a drag.
+-- A left press held until it is a click or a drag.
 type Pending = {id: string, x: integer, y: integer, event: tty.MouseEvent, state: selection.State}
--- mode is "drag", "cursor" or "hints". In copy mode marking says a range
--- runs from the anchor to the cursor; query is the search being typed and
--- searched the last search.
+-- mode: drag, cursor or hints. marking: a range from anchor to cursor; query
+-- and searched: current and last search.
 type Active = {mode: string, id: string, state: selection.State, cursor: Point, anchor: Point?, lines: boolean,
     tokens: {hints.Token}, typed: string, query: string?, searched: string}
 type Controller = {active: Active?, pending: Pending?}
--- A mark the renderer draws over the frozen rows: cells first to last of row
--- y in role "selection", "cursor", "token" or "label" (with text).
+-- A mark over frozen rows: role selection, cursor, token or label.
 type Mark = {y: integer, first: integer, last: integer, role: string, text: string?}
 type Overlay = {id: string, width: integer, height: integer, rows: {string}, marks: {Mark}}
 
@@ -39,7 +31,6 @@ function M.new(): Controller return {} end
 
 local function none(): Outcome return {forward = {}} end
 
--- body is the interior of window id when it shows on scene.
 function M.body(scene: model.Scene, id: string): Rect?
     for _, win in ipairs(model.visible(scene)) do
         if win.id == id and win.mode ~= "collapsed" then return layout.interior(win, layout.rectangle(scene, win, nil, nil)) end
@@ -47,12 +38,11 @@ function M.body(scene: model.Scene, id: string): Rect?
     return nil
 end
 
--- binding names window id's body as the selection's view.
 local function binding(id: string, body: Rect): selection.Binding
     return {view_id = id, attachment = id, mount_generation = 0, width = body.width, height = body.height}
 end
 
--- capture freezes rows, a window's content, within its body.
+-- Freezes a window's content.
 local function capture(id: string, body: Rect, rows: {string}): (selection.State?, string?)
     local cut: {string} = {}
     for y = 1, body.height do cut[y] = tty.text.cut(rows[y] or "", 0, body.width) end
@@ -68,7 +58,6 @@ local function characters(value: string): integer
     return count
 end
 
--- report is the status after the shell asked the clipboard to take text.
 function M.report(value: string, copied: boolean, problem: string?): string
     if not copied then return "Copy failed: " .. tostring(problem or "the terminal refused the clipboard") end
     local count = characters(value)
@@ -93,21 +82,18 @@ function M.view(ctl: Controller): string?
     return nil
 end
 
--- engaged is whether every input belongs to the controller: a press held
--- back, a drag, quick copy or copy mode.
+-- Whether every input belongs to the controller.
 function M.engaged(ctl: Controller): boolean return ctl.active ~= nil or ctl.pending ~= nil end
 
 function M.cancel(ctl: Controller)
     ctl.active, ctl.pending = nil, nil
 end
 
--- forget drops what the controller holds of window id.
 function M.forget(ctl: Controller, id: string)
     if M.view(ctl) == id then M.cancel(ctl) end
 end
 
--- pointer takes a mouse event inside window id's body, with rows its
--- content. An app that takes drags receives every event as it comes.
+-- Apps that take drags receive every event.
 function M.pointer(ctl: Controller, id: string, body: Rect, rows: {string}, event: tty.MouseEvent, drags: boolean): Outcome
     local inside = relative(event, body)
     if drags or event.action ~= "press" or event.button ~= "left" then return {forward = {inside}} end
@@ -117,8 +103,7 @@ function M.pointer(ctl: Controller, id: string, body: Rect, rows: {string}, even
     return none()
 end
 
--- begin starts copy mode, or quick copy when mode is "hints", over window
--- id's body showing rows.
+-- mode "hints" starts quick copy.
 function M.begin(ctl: Controller, mode: string, id: string, body: Rect, rows: {string}): Outcome
     M.cancel(ctl)
     local state, problem = capture(id, body, rows)
@@ -279,8 +264,7 @@ local function on_cursor(ctl: Controller, active: Active, event: tty.TTYEvent, b
     return none()
 end
 
--- input takes an event while the controller is engaged, with body the
--- current interior of its window, nil when the window is hidden or closed.
+-- body is nil when the window is hidden or closed.
 function M.input(ctl: Controller, event: tty.TTYEvent, body: Rect?): Outcome
     local active, pending = ctl.active, ctl.pending
     local id = M.view(ctl)
@@ -296,8 +280,6 @@ function M.input(ctl: Controller, event: tty.TTYEvent, body: Rect?): Outcome
     return on_cursor(ctl, active, event, body)
 end
 
--- overlay is what the renderer draws over the controller's window: the
--- frozen rows with the selection, the copy mode cursor or the hints.
 function M.overlay(ctl: Controller): Overlay?
     local active = ctl.active
     if not active then return nil end

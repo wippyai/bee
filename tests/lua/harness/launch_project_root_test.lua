@@ -1,5 +1,4 @@
--- MIT. Provisioned host project root (BEE_PROJECT_ROOT) admission, first-use
--- setup, cwd precedence, refusal, and restart-change behaviour.
+-- MIT.
 local test = require("test")
 local funcs = require("funcs")
 local registry = require("registry")
@@ -83,7 +82,6 @@ local function define_tests()
         shell("mkdir -p " .. root_a .. " " .. root_b .. " " .. outside)
 
         test.it("prefers existing node cwd before the provisioned project root", function()
-            -- A folder below the node's, outside its state folder.
             local ws_dir = cwd .. "/fixture-folders/" .. fresh("cwd-first")
             local ws = add_workspace_at(ws_dir, "cwd-first")
             with_standard_setup_root(function()
@@ -129,16 +127,12 @@ local function define_tests()
         end)
 
         test.it("fails closed for invalid facts, custom roots, outside workspaces, request overrides, and cross-workspace callers", function()
-            -- The runtime refuses to leave the root without a directory, and
-            -- the variable keeps the value it had.
             local configured = assert(bounds.object(assert(registry.get(PROJECT_ROOT_VAR)).data)).default
             local applied, refusal = pcall(with_project_root_value, nil, function() end)
             test.is_false(applied)
             test.contains(tostring(refusal), PROJECT_ROOT_VAR .. " not found")
             test.eq(assert(bounds.object(assert(registry.get(PROJECT_ROOT_VAR)).data)).default, configured)
 
-            -- Every one of these directories exists, so only Bee's rule for a
-            -- provisioned root refuses them.
             local relative = ".wippy/" .. fresh("relative-root")
             shell("mkdir -p " .. cwd .. "/" .. relative .. " \"" .. root_a .. "/dir\nbad\"")
             for _, bad in ipairs({".", relative, "/", root_b .. "/../provisioned-a", root_a .. "/./", root_a .. "/dir\nbad"}) do
@@ -154,7 +148,6 @@ local function define_tests()
             local ws_b = add_workspace_at(root_a .. "/" .. fresh("gamma"), "gamma")
             local ws_out = add_workspace_at(outside .. "/" .. fresh("outside"), "outside")
 
-            -- Custom configured host root must not fall back to bee.env:project_root.
             with_entry("bee.harness.launch:harness_setup", function(data)
                 local selected: {[string]: unknown} = {}
                 for key, item in pairs(assert(bounds.object(data.roots))) do selected[key] = item end
@@ -172,22 +165,18 @@ local function define_tests()
             with_standard_setup_root(function()
                 with_project_root_value(root_a, function()
                     local plan = value(call("bee.tests.harness.launch:resolve", {definition_ref = DEFINITION}))
-                    -- Outside both cwd and provisioned root fails closed.
                     local out_reply = call_setup({workspace_id = ws_out, definition_ref = DEFINITION, expected_plan_digest = plan.plan_digest})
                     test.eq(out_reply.ok, false)
                     test.eq(#associations(ws_out), 0)
 
-                    -- Request cannot select or override project root.
                     local client_field = call_setup({workspace_id = ws_a, definition_ref = DEFINITION,
                         expected_plan_digest = plan.plan_digest, project_root = root_b})
                     test.eq(client_field.ok, false)
 
-                    -- Invalid workdir override fails closed with no fallback.
                     local bad_override = call_setup({workspace_id = ws_a, definition_ref = DEFINITION,
                         expected_plan_digest = plan.plan_digest, workdir = {root_ref = PROJECT_ROOT, path = "../escape"}})
                     test.eq(bad_override.ok, false)
 
-                    -- Cross-workspace actor authorization remains enforced.
                     local cross, cross_err = funcs.new():with_actor(principals.actor(REQUESTER, ws_a)):with_scope(scope())
                         :call("bee.tests.harness.launch:setup", {workspace_id = ws_b, definition_ref = DEFINITION, expected_plan_digest = plan.plan_digest})
                     test.is_nil(cross_err)

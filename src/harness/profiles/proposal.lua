@@ -1,6 +1,5 @@
 -- SPDX-License-Identifier: MIT
--- Typed canonical proposal record for a new saved agent profile proposed over
--- MCP and reviewed in Needs you before save.
+-- Canonical record of a saved profile proposed over MCP and reviewed in Needs you.
 local hash = require("hash")
 local bounds = require("bounds")
 local canonical = require("canonical")

@@ -1,4 +1,4 @@
--- MIT. Window launches declare where their provider looks for login evidence.
+-- MIT.
 local test = require("test")
 local spec_fixture = require("spec_fixture")
 local principals = require("principals")

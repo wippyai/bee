@@ -1,7 +1,6 @@
--- MIT. Removal of a closed session: every owner forgets what it keeps only
--- for the session, then the journal deletes the session itself. Its thread
--- and records go too when the removal asked for its history and no one else
--- takes part in the thread; otherwise they stay. The agent's own files stay.
+-- MIT. Removal of a closed session: every owner forgets its state, then the
+-- journal deletes the session. Thread and records go when history was asked and
+-- the session holds the thread alone. The agent's files stay.
 local bounds = require("bounds")
 local funcs = require("funcs")
 local registry = require("registry")
@@ -13,10 +12,9 @@ local M = {}
 
 type Object = {[string]: unknown}
 
--- A function declaring this type forgets what its owner keeps for one
--- removed session. It takes {session, thread_id, owner_id, history}, where
--- history says the session's thread is removed with it, and answers
--- {ok, value} or {ok = false, error}; a repeated call forgets nothing.
+-- A function of this type forgets an owner's state of one removed session. It
+-- takes {session, thread_id, owner_id, history} (history: the thread goes too)
+-- and answers {ok, value} or {ok = false, error}; repeating it is safe.
 M.FORGET = "bee.sessions.forget"
 
 local function failure(target: string, raw: unknown, call_error: unknown): string?
@@ -28,8 +26,7 @@ local function failure(target: string, raw: unknown, call_error: unknown): strin
     return target .. ": " .. tostring(fault and (fault.message or fault.code) or "refused")
 end
 
--- forgetters lists every admitted function that forgets session state,
--- in a stable order.
+-- Admitted forgetters in stable order.
 local function forgetters(): ({string}?, string?)
     local found, find_error = registry.find({[".kind"] = "function.lua", ["meta.type"] = M.FORGET})
     if find_error or not found then return nil, "session forgetters are unreadable: " .. tostring(find_error) end
@@ -43,9 +40,8 @@ local function forgetters(): ({string}?, string?)
     return targets, nil
 end
 
--- complete removes the closed session stored describes: each forgetter
--- answers its owner, as placement answers only the owner of its attempts. A
--- repeated completion forgets nothing twice.
+-- Each forgetter runs as its owner, since placement answers only an attempt's
+-- owner. Repeating it is safe.
 function M.complete(stored: session_store.Description): string?
     local route: journal.Route = stored.route
     local actor, actor_error = security.new_actor(route.owner_id, {workspace_id = route.workspace_id})

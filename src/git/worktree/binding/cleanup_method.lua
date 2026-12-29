@@ -1,4 +1,4 @@
--- MIT. Entry point for bee.placement:workdir_preparer cleanup method.
+-- MIT. workdir_preparer cleanup entry.
 local worktree = require("worktree")
 local bounds = require("bounds")
 local security = require("security")

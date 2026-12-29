@@ -1,7 +1,5 @@
--- MIT. Schema of the sync store: the owner-local feeds with their projections, events,
--- receipts, then the source-qualified replicas with their content transfers
--- and the distribution cursors.
--- TABLES lists them in drop order.
+-- MIT. Sync store schema: feeds with projections, events and receipts, replicas
+-- with transfers, and distribution cursors. TABLES lists them in drop order.
 local M = {}
 local STATEMENTS: {string} = {
     [[CREATE TABLE bee_sync_feeds (

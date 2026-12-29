@@ -1,6 +1,4 @@
--- MIT. The credential broker with a sentinel secret: sources stay under the
--- host allowlist, an attempt gets only what it was given, only its placement
--- receives bytes, and the sentinel never appears anywhere but in that reply.
+-- MIT.
 local shared_authority = require("shared_authority")
 local test = require("test")
 local bounds = require("bounds")
@@ -50,7 +48,6 @@ local function caller(id: string, grants: {string}): Principal
     for _, grant in ipairs(grants) do names[#names + 1] = grant end
     return {id = id, names = names}
 end
--- A principal acts bound to one workspace; by default the one its request names.
 local function bound(client: Principal, workspace_id: unknown): funcs.Executor
     return funcs.new():with_actor(principals.actor(client.id, workspace_id)):with_scope(scope(client.names))
 end
@@ -157,7 +154,6 @@ local function admit_sources(workspace: string)
     local applied, err = changes:apply()
     if not applied then error("admit sources: " .. tostring(err)) end
 end
--- state puts an attempt into a state, or tells which one it is in.
 local recorded: {string} = {}
 local function state(attempt: string, execution: string?): string
     local db = assert(store.open())
@@ -169,8 +165,6 @@ local function state(attempt: string, execution: string?): string
     db:release()
     return tostring(row.execution_state)
 end
--- issue selects a credential and gives it to an attempt that is starting,
--- which it records for the first one.
 local function issue(client: Principal, workspace: string, name: string, attempt: string): {[string]: unknown}
     local selected = value(call(client, "select", {workspace_id = workspace, name = name}))
     local secret = assert(credential_protocol.secret(selected))

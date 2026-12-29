@@ -29,7 +29,6 @@ func ValidName(name string) bool {
 	return true
 }
 
-// shortHostName is the first label of a host name, in lower case.
 func shortHostName(host string) string {
 	label, _, _ := strings.Cut(strings.TrimSpace(host), ".")
 	label = strings.ToLower(label)
@@ -39,7 +38,7 @@ func shortHostName(host string) string {
 	return label
 }
 
-// hostName is the name a machine starts with: its host name.
+// hostName is a machine's initial name.
 func hostName() string {
 	host, _ := os.Hostname()
 	return shortHostName(host)
@@ -60,9 +59,8 @@ func uniqueName(base string, taken map[string]string) string {
 	return name
 }
 
-// Rename gives this machine's hive record a new name. A machine of the hive
-// already holding the name refuses it: those the record knows from joining and
-// those in live, the names the running hive reports.
+// Rename renames this machine's hive record; a name held by a recorded or live
+// machine is refused.
 func Rename(dir, name string, live []string) error {
 	if !ValidName(name) {
 		return fmt.Errorf("bee hive rename: %q is not a name; use one line of up to %d characters", name, maxNameRunes)
@@ -88,7 +86,6 @@ func Rename(dir, name string, live []string) error {
 	return WriteHive(dir, *hive)
 }
 
-// otherMachines is machines without the machine with id self.
 func otherMachines(machines map[string]string, self string) map[string]string {
 	others := make(map[string]string, len(machines))
 	for id, name := range machines {

@@ -1,7 +1,4 @@
--- MIT. The ten default session tools: closed schemas, mandatory operation
--- keys, identity refused in payloads, exact projection onto a fake owner
--- binding, and owner replies held to the published output schema. A case
--- names a tool, or session_manage with the operation it calls.
+-- MIT.
 local test = require("test")
 local principals = require("principals")
 local bounds = require("bounds")
@@ -44,7 +41,6 @@ end
 local function snapshot(): Object
     return {session = SESSION, revision = 1, incarnation = 1, title = "t", lifecycle = "active",
         activity = "idle", execution = {state = "absent", evidence_at = NOW, stale = false}, queue_count = 0,
-        effective_limits = {},
         continuity = {mode = "fresh"}, actions = {}}
 end
 
@@ -412,7 +408,6 @@ local function define_tests()
             test.eq(row.machine, "attic")
             test.eq(row.can_receive_work, false)
             test.is_nil(row.effective_profile)
-            test.is_nil(row.effective_limits)
             test.is_nil(row.actions)
             local untouched = session_tools.summarize("session_get", success("session_get"), "attic")
             test.is_nil(assert(bounds.object(untouched.value)).machine)

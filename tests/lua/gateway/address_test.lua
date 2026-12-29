@@ -115,8 +115,7 @@ local function run()
                 local supplied, supplied_error = funcs.call("bee.gateway.binding:address", {address = "127.0.0.1:1"})
                 test.is_true(supplied == nil)
                 test.is_true(supplied_error ~= nil)
-                -- A real listener on another loopback interface exercises
-                -- interface selection without depending on Docker on the test host.
+                -- A listener on another loopback interface exercises interface selection without Docker.
                 changed_endpoint.data = {address = "127.0.0.2:0"}
                 update()
                 local mismatched = configuration.endpoint()

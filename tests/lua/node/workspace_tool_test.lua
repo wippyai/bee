@@ -1,8 +1,4 @@
--- MIT. An agent arranges the person's workspace with the workspace tool: it
--- asks for bee.node:workspace once, the person approves it once, and one setup
--- adds two folders, three desktops and a window on each. Running the same setup
--- again changes nothing. The agent closes only the windows it opened; without
--- the trait, after it is revoked, or as an installed app, nothing changes.
+-- MIT.
 local test = require("test")
 local json = require("json")
 local system = require("system")
@@ -70,7 +66,6 @@ local function close_desktops(ids: {string})
     call("leave", {})
 end
 
--- counts is what the node holds: its workspaces, desktops and windows.
 local function counts(): (integer, integer, integer)
     local listed = call("list", {})
     return #assert(bounds.array(listed.workspaces, 4096)), #assert(bounds.array(listed.desktops, 4096)),
@@ -88,8 +83,6 @@ end
 
 type Setup = {folders: {string}, desktops: {string}, windows: {string}}
 
--- setup is the agent's one script: two folders, three desktops and a window
--- on each, the last one showing a session.
 local function setup(session: Session, base: string): Setup
     local function tool(arguments: Object): Object
         return sessions.structured(sessions.tool_call(session, "workspace", arguments))
@@ -148,7 +141,6 @@ local function define_tests()
                 return sessions.structured(sessions.tool_call(session, "workspace", arguments))
             end
 
-            -- folder_add normalizes paths and grants no filesystem/resource/root access by itself.
             local roots_before = #(assert(registry.find({[".kind"] = "registry.entry", ["meta.type"] = "bee.node.roots"})))
             local added = tool({operation = "folder_add", path = base .. "/api/./"})
             test.eq(added.workspace, first.folders[1])
@@ -162,11 +154,9 @@ local function define_tests()
             local relative_refused = refusal(sessions.tool_call(session, "workspace", {operation = "folder_add", path = "relative/folder"}))
             test.is_true(relative_refused:find("INVALID", 1, true) ~= nil, relative_refused)
 
-            -- Unknown remote machines are rejected before dispatch.
             local remote_refused = refusal(sessions.tool_call(session, "workspace", {operation = "list", node = "other-bee"}))
             test.is_true(remote_refused:find("NOT_FOUND", 1, true) ~= nil and remote_refused:find("unknown Bee machine", 1, true) ~= nil, remote_refused)
 
-            -- Privileged app arguments and direct session-launch args are refused.
             for _, bad in ipairs({
                 {operation = "window_open", desktop = first.desktops[1], app = TERMINAL, arguments = {"/bin/sh", "-c", "echo no"}, key = "bad-term"},
                 {operation = "window_open", desktop = first.desktops[1], app = AGENTS, arguments = {"claude"}, key = "bad-agents"},
@@ -178,12 +168,10 @@ local function define_tests()
                 test.is_true(rejected:find("INVALID", 1, true) ~= nil, rejected)
             end
 
-            -- Unadmitted applications cannot be opened through workspace.window_open.
             local unadmitted = refusal(sessions.tool_call(session, "workspace", {operation = "window_open",
                 desktop = first.desktops[1], app = UNADMITTED, key = "bad-unadmitted"}))
             test.is_true(unadmitted:find("no admission", 1, true) ~= nil, unadmitted)
 
-            -- Reusing an idempotency key for a different window is refused with CONFLICT.
             local conflict_app = refusal(sessions.tool_call(session, "workspace", {operation = "window_open",
                 desktop = first.desktops[1], app = TERMINAL, key = "win-API"}))
             test.is_true(conflict_app:find("CONFLICT", 1, true) ~= nil, conflict_app)

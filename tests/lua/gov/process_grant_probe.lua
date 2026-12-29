@@ -1,5 +1,4 @@
--- MIT. Runs one command through an executor under the caller's scope and
--- reports which step the runtime refused, or the process output.
+-- MIT.
 local exec = require("exec")
 type Request = {executor: string, command: string, work_dir: string?, env: {[string]: string}?}
 type Result = {ok: boolean, stage: string?, error: string?, output: string?, code: integer?}

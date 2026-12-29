@@ -1,4 +1,4 @@
--- MIT. Reopened conversations retain observations after their Work settles.
+-- MIT.
 local test = require("test")
 local harness = require("harness")
 local agents = require("agents")
@@ -22,12 +22,10 @@ end
 function M.probe(request: unknown): Object
     local args = object(request)
     local session_ref, work_ref = text(args, "session"), text(args, "work")
-    -- The fixture's default contract binding is a scripted client. Use a typed
-    -- historical handle here, with real owner await and journal observation reads.
     local session: sessions.Session = {incarnation = 1, snapshot = {session = session_ref, thread_ref = text(args, "thread"),
         revision = 1, incarnation = 1, title = "Read the guide", lifecycle = "closed", activity = "idle", queue_count = 0,
         execution = {state = "quiescent", evidence_at = "2026-10-01T00:00:00Z", stale = false},
-        effective_limits = {}, continuity = {mode = "exact"}, actions = {}},
+        continuity = {mode = "exact"}, actions = {}},
         ref = function(): string return session_ref end,
         get = function(self: sessions.Session): (sessions.Session, nil) return self, nil end,
         send = function(): (nil, nil) return nil, nil end,
@@ -72,7 +70,6 @@ local function define_tests()
                     observation = {type = data.type, event_key = harness.key(), data = data}}))
             end
             append({type = "tool.call", call_id = "read-guide", tool_name = "Read", input = {text = "guide"}})
-            -- Force the result and diagnostics onto a later read_after page.
             for _ = 1, 65 do append({type = "text", segment_id = "progress", channel = "progress", operation = "append", text = "Reading"}) end
             append({type = "tool.result", call_id = "read-guide", outcome = "succeeded", output = {text = "guide read"}})
             append({type = "text", segment_id = "executor-stderr", channel = "progress", operation = "append", text = "no stdin data received"})

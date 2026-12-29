@@ -1,4 +1,4 @@
--- MIT. Library package state and typed intents for the public Hub facade.
+-- MIT. Library package state and typed intents of the public Hub facade.
 local json = require("json")
 local canonical = require("canonical")
 local broad_authority = require("broad")
@@ -62,9 +62,7 @@ local function object(value: unknown): Object?
     return bounds.object(value)
 end
 
--- Replies are owned by the transport. Keep an immutable recovery request in
--- the model so later catalog, parameter, or selection changes cannot rewrite
--- what a recovery confirmation will publish.
+-- An immutable recovery request keeps the confirmed publication stable.
 local function clone(value: unknown): unknown
     if type(value) ~= "table" then return value end
     local result: {[unknown]: unknown} = {}
@@ -149,8 +147,7 @@ local function parameter_rows(raw: unknown): ({Parameter}?, string?)
         local parameter = object(raw_parameter)
         if not parameter then return nil, "installed root has an invalid parameter" end
         local name = parameter.name
-        -- Installed roots address requirements the way the native linker does:
-        -- a qualified ns:name or a bare name the dependency owns.
+        -- Requirements are addressed as the native linker does: ns:name or a bare owned name.
         if type(name) ~= "string" or #name == 0 or #name > 256 or seen[name]
             or not (name:match("^[^:%s]+$") or name:match("^[^:%s]+:[^:%s]+$")) then
             return nil, "installed root has an invalid parameter name"
@@ -233,8 +230,7 @@ function M.new(): State
         operation_page_size = 25, operation_detail_offset = 0, operations = {}, selected_operation = nil, recovery = nil}
 end
 
--- Presentation changes have no Hub side effect. Keep them here so clients do
--- not need to reach into the state record just to change panes.
+-- Presentation changes have no Hub effect.
 function M.show(state: State, phase: Phase)
     local returning_to_plan = phase == "plan" and state.phase == "confirm" and state.recovery == nil
     if phase ~= "confirm" and not returning_to_plan then state.plan, state.result = nil, nil end
@@ -451,8 +447,7 @@ function M.set_keyword(state: State, value: unknown)
     local selected = M.text(value, 160)
     if selected ~= state.keyword then state.keyword, state.page = selected, 1; reset_plan(state) end
 end
--- The keyword filter opens on the catalog phase, where the footer advertises
--- it; on other phases the same key keeps its selection meaning.
+-- The keyword filter opens on the catalog phase; elsewhere the key selects.
 function M.keyword_phase(phase: string): boolean
     return phase == "catalog"
 end
@@ -671,7 +666,7 @@ function M.remove_parameter(state: State, name: string)
     end
 end
 
--- Configuration edits require complete, current declarations.
+-- Configuration edits require complete current declarations.
 local function requirement_list(raw: unknown, maximum: integer): {unknown}?
     local rows = bounds.dense_list(raw, maximum, "package declaration")
     return rows
@@ -977,8 +972,7 @@ local function matches_request(state: State, raw: unknown): boolean
     if not actual then return false end
     if expected.action ~= actual.action or expected.component ~= actual.component
         or expected.migration_policy ~= actual.migration_policy then return false end
-    -- The public uninstall request omits version/parameters. The measured
-    -- backend plan returns their normalized empty values.
+    -- The plan returns the normalized empty version and parameters of an uninstall.
     if expected.action == "uninstall" then
         return actual.version == "" and type(actual.parameters) == "table" and next(actual.parameters) == nil
     end

@@ -37,8 +37,7 @@ function M.folder(tx: sql.Transaction | sql.DB, parent: grants.Grant, workdir: s
     end
     return nil, nil
 end
--- folder_decided keeps the person's trust of one folder with the saved
--- profile consent it was asked under. Only the person's own Agents app asks.
+-- Only the person's Agents app asks.
 type FolderRows = {consent: (string) -> (grants.Grant?, string?)}
 function M.folder_rows(tx: sql.Transaction): FolderRows
     return {consent = function(id: string): (grants.Grant?, string?)

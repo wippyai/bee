@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: MIT
--- The executor of a container placement.
+-- The container placement's executor.
 local exec = require("exec")
 local registry = require("registry")
 local json = require("json")
@@ -71,7 +71,7 @@ local function prepare(db: sql.DB, request: types.Spec, prepared: materializatio
         mounts[#mounts + 1] = {source = source, target = mount.target, read_only = mount.access == "read"}
         mappings[#mappings + 1] = {host = source, guest = mount.target}
     end
-    -- The folders given to the container, judged before Bee's own mounts join.
+    -- Container folders are judged before Bee's mounts join.
     local masks: {executors.Mount} = {}
     if #mounts > 0 then
         local volume, volume_error = homes.private_volume()
@@ -151,7 +151,7 @@ local function prepare(db: sql.DB, request: types.Spec, prepared: materializatio
     else
         mounts[#mounts + 1] = {source = home, target = spec_codec.HOME, read_only = false}
     end
-    -- Masks are the last mounts, so no other one exposes a folder they cover.
+    -- Masks mount last so nothing else exposes a covered folder.
     local masked: {string} = {}
     for _, mask in ipairs(masks) do
         mounts[#mounts + 1] = mask

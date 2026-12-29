@@ -15,7 +15,6 @@ function M.decode(raw: unknown): (Ceiling?, string?)
         or not expires or expires == 0 or not uses or uses == 0 or uses > 10000 then return nil, "runtime lease needs an exact subject, workspace, tool/input digest, expiry and 1..10000 uses" end
     return {subject = subject, workspace_id = workspace, tool = tool, input_digest = digest, expires_ms = expires, max_uses = uses}, nil
 end
--- decided grants the approved ceiling to its subject.
 function M.decided(issue: grants.Issue, request: ended.Ended): string?
     if request.outcome ~= "approved" then return nil end
     local ceiling, err = M.decode(request.payload)

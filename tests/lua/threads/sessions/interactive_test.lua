@@ -1,4 +1,4 @@
--- MIT. Interactive delivery enters through the authenticated Session boundary.
+-- MIT.
 local test = require("test")
 local harness = require("harness")
 local funcs = require("funcs")
@@ -89,10 +89,6 @@ local function define_tests()
             local found = false
             for _, row in ipairs(page.items) do if row.session == opened.session then found = true end end
             test.is_true(found)
-            local schema = {type = "object", properties = {items = {type = "array", items = {type = "object", properties = {
-                effective_limits = {type = "object"}}}}}}
-            local valid, validation_error = json.validate_string(assert(json.encode(schema)), assert(json.encode(page)))
-            if not valid then error(tostring(validation_error)) end
             local joined = call("join", {works = {work.work}, policy = "all_settled", operation_key = harness.key()})
             test.eq(joined.tag, "ready")
             test.eq(call("close", {session = opened.session, expected_incarnation = 1, operation_key = harness.key()}).effect, "close")
@@ -453,7 +449,6 @@ local function define_tests()
                 hook("Stop", nil, "The first answer.")
                 local delivered = assert(received(typed), "the large message was not typed")
                 test.eq(delivered.text, owner_text(reserved_turn(journal, opened.session), large, "sessions-owner"))
-                -- Claude submits a long paste wrapped as pasted content.
                 hook("UserPromptSubmit", '\n\n<pasted_content id="a602">\n' .. delivered.text .. '\n</pasted_content id="a602">\n')
                 hook("Stop", nil, "Read it all.")
                 test.eq(harness.value(journal:call("work_describe", {work = sent.work})).phase, "settled")

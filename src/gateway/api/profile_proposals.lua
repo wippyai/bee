@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: MIT
--- MCP profile proposal lifecycle over the existing approvals authority, using
--- the bound subject's single executor with no extra actor creation.
+-- MCP profile proposals over the approvals authority, through the bound subject's
+-- executor.
 local funcs = require("funcs")
 local security = require("security")
 local bounds = require("bounds")

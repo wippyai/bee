@@ -1,13 +1,11 @@
--- MIT. Decode the binary identity a Bee root pack declares and the shape of
--- the running executable's identity.
+-- MIT. Decodes a Bee root pack's binary identity and the running executable's.
 local bounds = require("bounds")
 local limits = require("limits")
 local semver = require("semver")
 local json = require("json")
 local env = require("env")
 local M = {}
--- TYPE is the registry type of the entry a Bee pack carries to name the
--- native binary it was built with.
+-- The registry type naming a pack's native binary.
 M.TYPE = "bee.binary_identity"
 
 type NativeComponent = {package: string, version: string}

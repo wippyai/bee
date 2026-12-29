@@ -1,5 +1,4 @@
--- MIT. A worker that names one future instant at which work is due, then
--- none; it reports each pass to the process that started it.
+-- MIT.
 local process = require("process")
 local worker = require("worker")
 local function main(parent: string, unsettled: boolean?)

@@ -15,8 +15,7 @@
   "conversation": "ee6a08a2-71ef-462b-99a2-81fa84aa835e",
   "transcript": "transcript_full.jsonl",
   "notes": [
-    "01-09: first prompt; run_command denied by headless permission check after the PreToolUse gate allowed it; no Stop",
-    "10-16: the same conversation resumed with --conversation: no SessionStart, PreInvocation invocationNum 0 then 1, Stop with fullyIdle",
-    "PostToolUse carries toolCall and error but no tool result"
+    "09: PreToolUse of run_command in the first prompt",
+    "10, 16: PreInvocation invocationNum 0 and Stop with fullyIdle of the same conversation resumed with --conversation"
   ]
 }

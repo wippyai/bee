@@ -1,10 +1,8 @@
--- MIT. Physical directory containment at the native filesystem boundary.
+-- MIT. Physical directory containment at the filesystem boundary.
 local exec = require("exec")
 local quote = require("quote")
 local M = {}
 
--- run executes one shell script with positional arguments and returns what it
--- wrote when it succeeds.
 local function run(script: string, arguments: {string}, executor_ref: string): (string?, string?)
     local executor, err = exec.get(executor_ref)
     if not executor then return nil, tostring(err) end
@@ -37,9 +35,8 @@ function M.resolve(path: string, executor_ref: string): (string?, string?)
 end
 
 type Identity = {path: string, dev: string?, ino: string?}
--- identity names the directory a path leads to: its physical path and, where
--- the system's stat reports them, its device and inode. It is refused when
--- that directory lies outside root, however the path is spelled.
+-- The physical path, with device and inode where stat reports them; outside root
+-- is refused.
 function M.identity(path: string, executor_ref: string, root: string): (Identity?, string?)
     if not absolute(path) or not absolute(root) then return nil, "invalid absolute directory" end
     local output = run([[
@@ -56,15 +53,13 @@ printf '%s\n%s\n%s\n' "$identity" "$held" "$(pwd -P)"]], {path, root}, executor_
     return {path = physical, dev = dev, ino = ino}, nil
 end
 
--- owned reports why the user Bee runs as does not own the directory at path
--- itself, or why that path is a link to another.
+-- Why Bee's user does not own the directory itself, or it is a link.
 function M.owned(path: string, executor_ref: string): string?
     if not absolute(path) then return "invalid absolute directory" end
     return run('[ -d "$1" ] && [ ! -L "$1" ] && [ -O "$1" ]', {path}, executor_ref) == nil and "it is a link or belongs to another user" or nil
 end
 
--- regular_file reports why path is not a regular file physically below root:
--- the file itself is no link and no directory on its way leaves root.
+-- Why path is not a regular non-link file physically below root.
 function M.regular_file(root: string, path: string, executor_ref: string): string?
     if not absolute(root) or not absolute(path) then return "invalid absolute path" end
     local output = run([[

@@ -1,5 +1,4 @@
--- MIT. Grok configuration: one scoped MCP subtree inserted into the
--- host-approved private configuration snapshot at materialization.
+-- MIT. Grok configuration: one scoped MCP subtree into the approved private config.
 local configure_protocol_types = require("configure_protocol_types")
 local hash = require("hash")
 local canonical = require("canonical")

@@ -1,9 +1,4 @@
--- MIT. The Codex authentication-path gate. Only the actual pinned Codex
--- executable can close it, so this proof runs when BEE_CODEX_BIN names it:
--- an isolated home with no login state, a nonsecret sentinel key, and a
--- controlled local endpoint that records the authorization header. The
--- admitted profile's launch is run as prepared by the driver. Without the
--- executable the gate stays open and the capability says so.
+-- MIT.
 local shared_streams = require("shared_streams")
 local shared_executables = require("shared_executables")
 local test = require("test")
@@ -16,8 +11,6 @@ local quote = require("quote")
 local SENTINEL = "sk-sentinel-bee-000"
 local read_all = shared_streams.read_all
 
--- Runs one shell command line; the command carries no single quotes, and
--- values that might are passed through the environment.
 local function shell(command: string, environment: {[string]: string}?): (string, integer)
     local executor = assert(exec.get("bee.placement.native.env:placement_executor"))
     local proc, exec_error = executor:exec("sh -c '" .. command .. "'", {env = environment or {}})
@@ -57,20 +50,12 @@ local function define_tests()
             if not endpoint_started then error("start endpoint: " .. tostring(endpoint_start_error)) end
             local port: string? = tostring(endpoint_out:read(32)):match("%d+")
             if not port then error("the endpoint did not report its port") end
-            -- The configuration the enablement needs: a provider that takes the
-            -- key from OPENAI_API_KEY and speaks the responses API over HTTP to
-            -- the host-configured base URL. Nothing here is a secret.
             local config = table.concat({'model_provider = "bee"', 'model = "gpt-5"', "[model_providers.bee]", 'name = "bee"',
                 'base_url = "http://127.0.0.1:' .. tostring(port) .. '/v1"', 'env_key = "OPENAI_API_KEY"', 'wire_api = "responses"'}, "\\n")
             local escaped = config:gsub('"', '\\"'):gsub("\n", "\\n")
             shell('printf "%b\\n" "' .. escaped .. '" > ' .. root .. "/home/.codex/config.toml")
             local written_config = shell("cat " .. root .. "/home/.codex/config.toml")
-            -- Never launch against a provider by accident: the local endpoint
-            -- must be configured before the executable runs.
             if not written_config:find("model_providers.bee", 1, true) then error("the isolated configuration was not written: [" .. written_config .. "]") end
-            -- The admitted launch exactly as the driver prepares it: the brief on
-            -- stdin, read until end of file, which needs a runtime that can
-            -- close stdin. A configured executable makes this a required capability.
             local specification = launch.specification({profile_id = "exec", brief = "say hi", sandbox = "read-only", resume_ref = nil})
             test.eq(specification.stdin_eof, true)
             local argv: {string} = {codex}

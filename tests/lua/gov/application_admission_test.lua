@@ -1,5 +1,4 @@
 -- SPDX-License-Identifier: MIT
--- Governed application admission identity, binding validation, and forgery refusal.
 local test = require("test")
 local registry = require("registry")
 local materialize = require("materialize")

@@ -1,6 +1,4 @@
 -- SPDX-License-Identifier: MIT
--- A version one bee published reaches another bee's Library as shared, and
--- installing it there raises that bee's own approval and nothing on the source.
 local test = require("test")
 local bounds = require("bounds")
 local uuid = require("uuid")
@@ -38,11 +36,9 @@ local function define_tests()
                 }}, data = {source = "return {main = function() end}", method = "main"}},
             }, {node = source_node, component = "app." .. slot_name, version = "1.0.0", maker = "Claude Code"})))
 
-            -- Bee A shares the version it made onto the Sync feed.
             local sent, serr = share.send(source_node, exact)
             test.not_nil(sent, tostring(serr and serr.message))
 
-            -- Bee B reads available versions; its Library lists it as shared from bee A.
             local all_avail = share.available(workspace)
             local mine: {share.Available} = {}
             for _, item in ipairs(all_avail) do
@@ -67,7 +63,6 @@ local function define_tests()
             state.machines = {[source_node] = "laptop"}
             test.eq(library.rows(state, "shared")[1].source, "from laptop")
 
-            -- Install on bee B: read replicated artifact, run admission, propose approval.
             local fetched = assert((share.read(source_node, mine[1].version_key, mine[1].descriptor_digest)))
             assert((artifact.save(fetched)))
             local profile = assert((admission.profile_for(workspace, slot_name, source_node, {local_node = node})))
@@ -91,7 +86,6 @@ local function define_tests()
             test.eq(assert(out).phase, "waiting for you")
             test.is_true(requested)
 
-            -- Library on bee B shows Waiting for your approval from laptop.
             test.is_true(governed.apply_list(state.governed, reply({owner_node = node, installs = {{
                 workspace = workspace, slot = slot_name, generation = assert(out).install.generation,
                 phase = "waiting for you", approval_id = assert(out).install.approval_id,

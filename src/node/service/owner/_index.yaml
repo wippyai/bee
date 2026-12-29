@@ -26,6 +26,7 @@ entries:
     application: bee.node:application
     workspaces: bee.node.persist:workspaces
     appearance: bee.ui:appearance
+    client: bee.node:client
     canonical: bee.drivers.values:canonical
     handover: bee.node.service.owner:handover
     seam: bee.process:seam
@@ -73,6 +74,7 @@ entries:
     protocol: bee.hive:protocol
     confirmation: bee.approvals.app:confirmation
     seam: bee.process:seam
+    client: bee.node:client
     node_state: bee.node.service.owner:state
     apps: bee.node.service.owner:apps
 - name: attention

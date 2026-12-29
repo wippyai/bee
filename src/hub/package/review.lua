@@ -1,5 +1,4 @@
--- MIT. Read-only effects of a prepared package plan. The summary does not
--- participate in the confirmation digest or registry publication.
+-- MIT. Read-only effects of a plan, outside the confirmation digest.
 local bounds = require("bounds")
 local canonical = require("canonical")
 local plan = require("plan")
@@ -13,8 +12,7 @@ local function same(a: unknown, b: unknown, metadata: boolean?): boolean
     return left.kind == right.kind and a_data ~= nil and b_data ~= nil and a_data == b_data
         and (not metadata or canonical.encode(left.meta or {}) == canonical.encode(right.meta or {}))
 end
--- ledger tells whether a migration ran; one on a package's own database is
--- asked of the owner of that database, which may not be provided yet.
+-- A library's own database answers its ledger, which may be unprovided.
 function M.summarize(prepared: plan.Prepared, state: unknown, ledger: Ledger): (Summary?, string?)
     local snapshot = bounds.object(state)
     if not snapshot or type(snapshot.entries) ~= "table" then return nil, "invalid review baseline" end
@@ -42,8 +40,7 @@ function M.summarize(prepared: plan.Prepared, state: unknown, ledger: Ledger): (
     for _, database in ipairs(prepared.plan.databases) do own[database.id] = true end
     local runs: {plan.Migration} = {}
     local policy = prepared.plan.request.migration_policy
-    -- What a library's own database has not run always runs before the library
-    -- is installed; the policy decides the rest.
+    -- Unrun library migrations always run before install.
     for _, migration in ipairs(prepared.plan.migrations) do
         if own[migration.target_db] or policy == "up" or policy == "down" then
             local applied = false

@@ -1,5 +1,4 @@
--- MIT. Decoders for the delivery families the authority commits: a mark for
--- every claim transition and the answered record a correlated reply settles.
+-- MIT. Decoders of claim marks and reply-answered records.
 local types = require("types")
 local bounds = require("bounds")
 local values = require("values")

@@ -1,5 +1,4 @@
--- MIT. Calls the authority as distinct principals with narrow scopes, so the
--- checks under test are the ones the host relies on.
+-- MIT.
 local funcs = require("funcs")
 local fixtures = require("fixtures")
 local security = require("security")
@@ -43,9 +42,7 @@ M.objects = fixtures.objects
 
 M.RESOURCE = database.RESOURCE
 local SERVICE = "bee.threads.binding:"
--- A start records an attempt with its own transaction; no thread method does.
 M.PREPARE = "bee.tests.threads:prepare_attempt"
--- The steps of the Sessions store run through one test entry.
 M.JOURNAL = "bee.tests.threads:journal_call"
 local function target_of(operation: string, request: {[string]: unknown}): (string, {[string]: unknown})
     if operation == "prepare_attempt" then return M.PREPARE, request end
@@ -67,8 +64,6 @@ local function scope_for(grants: {string}): security.Scope
     end
     return security.new_scope(policies)
 end
--- grants name policies such as bee.threads.security:create; the client
--- policy only permits calling the service functions.
 function M.principal(id: string, grants: {string}, workspace_id: string?): Client
     local actor = security.new_actor(id, workspace_id and {workspace_id = workspace_id} or {})
     local scope = scope_for(grants)
@@ -87,7 +82,6 @@ function M.principal(id: string, grants: {string}, workspace_id: string?): Clien
     end
     return {id = id, call = call, start = start}
 end
--- Waits for an async call and decodes its reply.
 function M.await(future: funcs.Future): Reply
     local channel = future:response()
     local payload, open = channel:receive()
@@ -98,10 +92,6 @@ function M.await(future: funcs.Future): Reply
     if type(data) ~= "table" then error("async call returned " .. type(data)) end
     return M.decode_reply(data)
 end
--- The commits the Threads service announces on one thread. Subscribe before
--- the commits under test; reach blocks until the announcement of a record at
--- or past the sequence arrives. The service settles the notices a record
--- ends before it announces that record, so reaching it observes them.
 function M.committed(thread_id: string): Feed
     local subscription, err = events.subscribe(commits.system(thread_id), commits.KIND)
     if not subscription then error("subscribe: " .. tostring(err)) end
@@ -143,8 +133,6 @@ function M.thread(owner: Client, title: string): string
     M.value(owner:call("create", {thread_id = thread_id, idempotency_key = M.key(), title = title}))
     return thread_id
 end
--- attempt names one attempt of a case; attempt ids are the node's, not the
--- thread's.
 function M.attempt(thread_id: string, name: string): string return name .. "." .. thread_id end
 function M.message(id: string, text: string): {[string]: unknown}
     return {message_id = id, message_kind = "request", recipient_ids = {}, content = {text = text}}
@@ -161,7 +149,6 @@ end
 function M.admitted(): {[string]: unknown}
     return {request_id = "q", principal_id = "alice", binding_ref = "b", binding_digest = "d", grant_refs = {}, budget_ref = "budget", input = {text = "go"}}
 end
--- Direct storage access for assertions about rows the authority never exposes.
 function M.open(): sql.DB
     local db, err = database.open()
     if not db then error("open: " .. tostring(err)) end
@@ -176,8 +163,6 @@ function M.execute(db: sql.DB, statement: string, params: {unknown}?)
     local _, err = db:execute(statement, params or {})
     if err then error("execute: " .. tostring(err)) end
 end
--- The Sessions journal events of one session, in commit order: the payloads
--- of the extension observations the owner records on the session's thread.
 function M.session_events(session_ref: unknown): {{[string]: any}}
     local db = M.open()
     local rows = M.query(db, "SELECT json_extract(r.record_json, '$.body.data.payload_json') AS payload FROM bee_thread_records r " ..

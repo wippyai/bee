@@ -1,5 +1,4 @@
--- MIT. Forgetting a removed session removes the files placement materialized
--- for it and their records, and nothing else in its home.
+-- MIT.
 local test = require("test")
 local store = require("store")
 local homes = require("homes")

@@ -1,83 +1,8 @@
 [
   {
-    "path": "src/approvals/inbox/app/review_lines.lua",
-    "text": "-- other request. Each statement appears once; \"Now also\" appears only for an",
-    "reason": "Quotes the UI wording whose deduplication the code guarantees."
-  },
-  {
-    "path": "src/capability/model.lua",
-    "text": "-- absolute path or a bare name the host resolves on its PATH, then the fixed",
-    "reason": "Describes an immutable bound, scope, role or host-selected value."
-  },
-  {
-    "path": "src/docs/binding/call.lua",
-    "text": "-- The corpus is measured once per call; it is a fixed snapshot, so a call",
-    "reason": "Describes an immutable bound, scope, role or host-selected value."
-  },
-  {
-    "path": "src/gateway/catalog/context.lua",
-    "text": "-- an authorization mechanism; the host supplies fixed values separately.",
-    "reason": "Describes an immutable bound, scope, role or host-selected value."
-  },
-  {
-    "path": "src/gateway/catalog/context.lua",
-    "text": "-- from tool arguments. This fixed-size record is outside the configurable",
-    "reason": "Describes an immutable bound, scope, role or host-selected value."
-  },
-  {
-    "path": "src/hub/binding/backend.lua",
-    "text": "-- MIT. Fixed private execution entry. The facade supplies the caller identity",
-    "reason": "Describes an immutable bound, scope, role or host-selected value."
-  },
-  {
-    "path": "src/hub/binding/facade.lua",
-    "text": "-- MIT. Authorize the public operation before entering the fixed Hub scope.",
-    "reason": "Describes an immutable bound, scope, role or host-selected value."
-  },
-  {
-    "path": "src/placement/native/service/homes.lua",
-    "text": "-- content, read to a fixed bound; it never overwrites an existing file.",
-    "reason": "Describes an immutable bound, scope, role or host-selected value."
-  },
-  {
-    "path": "src/sync/persist/store.lua",
-    "text": "-- MIT. Owner-local ordered feed and projection.  The owner is fixed when a",
-    "reason": "Describes an immutable bound, scope, role or host-selected value."
-  },
-  {
-    "path": "src/threads/delivery/subscriptions.lua",
-    "text": "-- time. A page is a fixed range of the immutable stream; acknowledging it by",
-    "reason": "Describes an immutable bound, scope, role or host-selected value."
-  },
-  {
-    "path": "src/threads/delivery/subscriptions.lua",
-    "text": "-- Returns the outstanding page, or opens the next one. Pages are fixed",
-    "reason": "Describes an immutable bound, scope, role or host-selected value."
-  },
-  {
-    "path": "src/ui/appearance.lua",
-    "text": "-- A theme is a palette over fixed roles. Themes are registry entries of type",
-    "reason": "Describes an immutable bound, scope, role or host-selected value."
-  },
-  {
-    "path": "src/ui/viz/viz.lua",
-    "text": "-- optional muted \"\u2502\" at now, and the from and to labels on the last row.",
-    "reason": "Names the current-time marker on the timeline."
-  },
-  {
     "path": "tests/fixtures/harness/gateway_client.go",
     "text": "// machine can take longer than any fixed transport cutoff. Long-polling",
     "reason": "Explains why long polling follows the remote state machine duration."
-  },
-  {
-    "path": "tests/lua/harness/permission_carrier_test.lua",
-    "text": "-- of a fixed sleep guessing how long the carrier takes to reach it under a",
-    "reason": "Explains why the test uses a protocol barrier to prove the carrier state."
-  },
-  {
-    "path": "tests/lua/harness/presentation_test.lua",
-    "text": "-- MIT. Retained presentation enters the fixed host scope through a trusted function boundary.",
-    "reason": "Describes an immutable bound, scope, role or host-selected value."
   },
   {
     "path": "Makefile",

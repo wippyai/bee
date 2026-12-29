@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: MIT
--- An MCP binding requests host-declared traits through the approval owner, and
--- the person's decision writes the binding's grant.
+-- A binding requests host-declared traits from the approval owner; the person's
+-- decision writes the grant.
 local hash = require("hash")
 local bounds = require("bounds")
 local ended = require("ended")
@@ -53,8 +53,7 @@ function M.request(binding: Binding, configuration: surface.Surface, digest: str
     if not capability then return fail("INVALID", capability_error or "invalid MCP capability") end
     local request_key, key_error = hash.sha256(binding.binding_id .. ":" .. key)
     if not request_key then return fail("INVALID", tostring(key_error)) end
-    -- The person reads what the agent could do by the traits' titles; the
-    -- trait ids stay in the proposal.
+    -- The person reads trait titles; ids stay in the proposal.
     local titles: {string} = {}
     local review_titles: {string} = {}
     local has_extension, retains_originals = false, false
@@ -96,7 +95,6 @@ function M.request(binding: Binding, configuration: surface.Surface, digest: str
         prompt = {text = (unlisted and "Add " .. table.concat(titles, ", ") .. ", not on this agent's profile, to this session?"
             or "Let this agent session use " .. table.concat(titles, ", ") .. "?") .. exposure .. " It asks: " .. reason}, thread_id = binding.thread_id})
 end
--- status reads the person's decision for a request this binding made.
 function M.status(binding: Binding, approval_id: string): (string?, string?, Reply?)
     local reply = subject_call.approvals(binding, M.ACCESS_CALL_POLICY)("read", {approval_id = approval_id})
     if not reply.ok then return nil, nil, reply end
@@ -112,14 +110,12 @@ function M.status(binding: Binding, approval_id: string): (string?, string?, Rep
     local reason = response and bounds.text(response.reason, 512)
     return "denied", reason and #reason > 0 and reason or "The person declined this access request.", nil
 end
--- The gateway rows an access decision writes, inside its transaction. current
--- names the digest of the binding's declared surface while it admits calls.
+-- current is the declared surface digest while the binding admits calls.
 type AccessRows = {
     current: (binding_id: string, subject: string) -> (string?, string?),
     grant: (binding_id: string, approval_id: string, proposal_digest: string, traits: {string}) -> string?,
 }
--- resolve reads whether each app trait of a request is still the one it
--- declared, before the decision's transaction.
+-- Whether each app trait is still the declared one, read before the transaction.
 type Resolved = {refused: string?}
 function M.resolve(payload: Object): Resolved
     for _, raw in ipairs(bounds.array(payload.declarations, 16) or {}) do
@@ -130,8 +126,8 @@ function M.resolve(payload: Object): Resolved
     end
     return {}
 end
--- decided grants the traits the person approved to the binding that asked. The
--- binding must still admit calls under the configuration the person reviewed.
+-- Grants approved traits to a binding that still admits calls under the reviewed
+-- configuration.
 function M.decided(rows: AccessRows, issue: grants.Issue, request: ended.Ended, resolved: Resolved?): string?
     if request.outcome ~= "approved" then return nil end
     if not resolved then return "INTERNAL: the access request was not resolved before its decision" end
@@ -145,8 +141,8 @@ function M.decided(rows: AccessRows, issue: grants.Issue, request: ended.Ended, 
     local digest, refused = rows.current(binding, request.requester_id)
     if not digest then return refused or "DENIED: agent binding is no longer current" end
     if digest ~= payload.configuration_digest then return "CONFLICT: MCP declaration changed" end
-    -- An agent session's access lasts for the session: the bindings its
-    -- restarts admit carry it, as do extension traits for any subject.
+    -- Session access lasts for the session, carried by restarted bindings, as are
+    -- extension traits for any subject.
     local session = bounds.id(payload.session_ref)
     local lasting = session ~= nil and session:match("^bs:") ~= nil
     for _, raw in ipairs(bounds.array(payload.declarations, 16) or {}) do

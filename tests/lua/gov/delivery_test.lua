@@ -1,6 +1,4 @@
 -- SPDX-License-Identifier: MIT
--- Application versions remain inert and destination-independent through generic
--- Hive Sync replication via share.lua.
 local test = require("test")
 local share = require("share")
 local artifact = require("artifact")

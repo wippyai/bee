@@ -1,5 +1,4 @@
--- MIT. Closes a desktop as a watching display does: the display asks the
--- person to confirm and relays the Enter that confirms it.
+-- MIT.
 local system = require("system")
 local client = require("client")
 

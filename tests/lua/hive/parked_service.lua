@@ -1,5 +1,4 @@
--- MIT. A routed test service: registers its name, tells the supervisor it is
--- ready and answers one forwarded request.
+-- MIT.
 local process = require("process")
 local channel = require("channel")
 local protocol = require("protocol")

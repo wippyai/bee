@@ -1,5 +1,5 @@
--- MIT. Build the public sessions catalog from launch definitions and saved
--- profiles, measuring each route with the host-selected driver locator.
+-- MIT. Builds the public sessions catalog from launch definitions and saved
+-- profiles, measured by the host-selected driver locator.
 local bounds = require("bounds")
 local seam = require("seam")
 local canonical = require("canonical")
@@ -43,19 +43,14 @@ local function fault(code: string, message: string, retry: "never" | "same_key" 
     return {code = code, message = message, retry = retry}
 end
 
--- REASON_DIAGNOSTIC marks a candidate whose reason is a host diagnostic
--- rather than guidance for the person; LOGIN_REFUSED one whose login
--- evidence the host refused to read.
+-- Marks a reason as a host diagnostic, or login evidence the host refused to read.
 M.REASON_DIAGNOSTIC = "reason:diagnostic"
--- DIAGNOSTIC_REASON is what a caller reads for a refusal that is a host
--- diagnostic; the host's own wording names registry entries and stays out of
--- the reply.
+-- Callers read this for a host diagnostic; the host's wording names registry entries.
 M.DIAGNOSTIC_REASON = "This agent's setup is unavailable on this bee."
 M.LOGIN_REFUSED = "login:refused"
 
--- failure_status: an admission refusal's readiness and reason. Only an
--- unsupported capability, which the person's own profile choices cause,
--- is guidance; every other refusal is a host diagnostic.
+-- Only an unsupported capability, caused by the person's profile choices, is
+-- guidance; other refusals are diagnostics.
 local function failure_status(raw: unknown): (Status, string, boolean)
     local reply = object(raw)
     local details = reply and object(reply.error) or nil
@@ -68,14 +63,13 @@ local function failure_status(raw: unknown): (Status, string, boolean)
     return "unknown", message or "The route could not be admitted on this host.", true
 end
 
--- A window profile receives delivered work through the hook events it
--- declares: they mark the end of each turn, when Bee types the next message.
+-- A window profile receives work through the hook events that end each turn.
 local function receives_work(profile: driver_types.Profile): boolean
     return profile.mode ~= "window" or #profile.hooks.events > 0
 end
 M.RECEIVES_NONE = "receives_work:no"
 
--- window_drivers names the drivers whose window profile receives work.
+-- Drivers whose window profile receives work.
 local function window_drivers(pinned: harness_catalog.Pinned): {string}
     local names: {string} = {}
     local bindings = driver_resolver.drivers(pinned)
@@ -91,10 +85,8 @@ local function window_drivers(pinned: harness_catalog.Pinned): {string}
     return names
 end
 
--- delivery_refusal is why work sent to a session of the launch definition
--- cannot be delivered, or nil when its driver receives work in that mode.
--- It names the machine this bee runs on. It reads the store, so no transaction
--- may ask it.
+-- Why work to a session of this definition cannot be delivered, or nil. Reads the
+-- store, so it runs outside transactions.
 function M.delivery_refusal(definition_ref: string): string?
     local pinned = harness_catalog.pin()
     local entry = pinned and harness_catalog.entry(pinned, definition_ref)
@@ -267,7 +259,7 @@ local function measured_candidate(cache: locate.Cache, readiness_cache: readines
     if value.status == "ready" then
         if plan then reason = value.reasons[1] or "" else diagnostic = base_diagnostic end
     elseif value.status == "unknown" and not plan then
-        -- Keep the admission reason when both layers are inconclusive.
+        -- Keeps the admission reason when both layers are inconclusive.
         diagnostic = base_diagnostic
     else
         status, reason = value.status, value.reasons[1] or "Driver readiness is unknown."
@@ -477,11 +469,9 @@ function M.list(raw: unknown, workspace: string): (locate.Page?, Fault?)
         result.unavailable_count = unavailable
         return result, nil
     end
-    -- A page measures candidates in slot order from the cursor until the
-    -- finished reply reaches the value bound or the page holds PAGE_SIZE rows;
-    -- the cursor is the slot position after the last one the page consumed.
-    -- The running size is the page envelope plus each row's encoding and a
-    -- separator.
+    -- A page measures candidates in slot order until the reply reaches the value
+    -- bound or PAGE_SIZE rows; the cursor is the next slot. Size is envelope plus
+    -- rows and separators.
     unavailable = #slots
     local envelope_page, envelope_fault = built({}, #slots)
     if not envelope_page then return nil, envelope_fault end

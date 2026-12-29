@@ -1,7 +1,6 @@
--- MIT. Subscriptions: a consumer cursor with one outstanding page at a
--- time. A page is a fixed range of the immutable stream; acknowledging it by
--- identity and exact scanned_through is the only way the cursor moves.
--- Nothing here touches recipient obligations.
+-- MIT. Subscriptions: a consumer cursor with one outstanding page at a time. A
+-- page is a bounded range of the immutable stream; acknowledging it by identity and
+-- exact scanned_through is the only way the cursor moves.
 local sql = require("sql")
 local hash = require("hash")
 local json = require("json")
@@ -26,16 +25,13 @@ local M = {}
 type Result = transaction.Result
 type Filter = {kinds: {string}?, action_id: string?, session_ref: string?, trait_id: string?}
 local SCAN_WINDOW = 1024
--- A thread's subscriptions, open and closed together, are bounded. A closed
--- subscription keeps its durable cursor for resume and still counts toward
--- this bound; capacity is reclaimed only by the owner's explicit
--- forget_subscription, never by silently discarding resumable progress.
+-- Bounds the open and closed subscriptions of a thread. A closed subscription
+-- keeps its cursor until the owner forgets it.
 M.MAX_THREAD_SUBSCRIPTIONS = 128
 local function failure(code: string, message: string): Result
     return transaction.failure(code, message)
 end
 local storage = transaction.statement_failure
--- A normalized filter: sorted distinct kinds and an optional action.
 local function decode_filter(value: unknown): (Filter?, string?, string?)
     local filter: Filter = {}
     if value ~= nil then
@@ -198,8 +194,8 @@ function M.subscribe(db: sql.DB, actor: string, request: unknown): Result
         return authority.remember(tx, actor, "subscribe", mutation, view)
     end)
 end
--- Returns the outstanding page, or opens the next one. Pages are fixed
--- ranges of the stream, so a repeated call returns the same records.
+-- Returns the outstanding page, or opens the next. Page ranges are immutable, so a
+-- repeated call returns the same records.
 function M.page(db: sql.DB, actor: string, request: unknown): Result
     local object = bounds.object(request)
     if not object then return failure("INVALID_ARGUMENT", "request must be an object") end
@@ -274,7 +270,7 @@ function M.page(db: sql.DB, actor: string, request: unknown): Result
         local has_more = matching > limit
         local scanned = through
         if has_more then
-            -- The page ends at the last returned record; the rest stays ahead.
+            -- The page ends at the last returned record.
             scanned = records[#records].sequence
             local shrink_err = transaction.set_page_through(tx, page_id, scanned)
             if shrink_err then return storage(shrink_err) end
@@ -283,7 +279,6 @@ function M.page(db: sql.DB, actor: string, request: unknown): Result
             records = records, events = selection and delivered or nil, from_sequence = from, scanned_through = scanned, has_more = has_more or scanned < head.head_sequence}, false)
     end)
 end
--- Acknowledges the outstanding page by identity and exact extent.
 function M.ack_page(db: sql.DB, actor: string, request: unknown): Result
     local mutation, invalid = authority.mutation(request)
     if not mutation then return invalid or failure("INVALID_ARGUMENT", "invalid request") end
@@ -357,8 +352,8 @@ function M.unsubscribe(db: sql.DB, actor: string, request: unknown): Result
         return transaction.success(nil, false)
     end)
 end
--- Rebinds a retained durable consumer: a new lease generation under the
--- current owner incarnation, which fences every earlier page.
+-- Rebinds a retained consumer: a new lease generation under the current owner
+-- incarnation fences every earlier page.
 function M.resume(db: sql.DB, actor: string, request: unknown): Result
     return transition("resume", db, actor, request, function(tx: sql.Transaction, subscription: reader.Subscription, incarnation: integer): Result
         if subscription.durability ~= "durable" then return failure("INVALID_STATE", "only a durable subscription resumes") end
@@ -369,9 +364,8 @@ function M.resume(db: sql.DB, actor: string, request: unknown): Result
         return transaction.success(nil, false)
     end)
 end
--- The thread owner runs both lifecycle operations against any subscription,
--- so it can retire subscriptions an abandoned consumer never closes. It is
--- authorized by thread ownership, not by holding the subscription.
+-- Thread ownership authorizes these, so the owner can retire subscriptions an
+-- abandoned consumer leaves open.
 local function owner_lifecycle(operation: string, db: sql.DB, actor: string, request: unknown,
     apply: (sql.Transaction, string, string, reader.Subscription?) -> Result): Result
     local mutation, invalid = authority.mutation(request)
@@ -395,11 +389,8 @@ local function owner_lifecycle(operation: string, db: sql.DB, actor: string, req
         return authority.remember(tx, actor, operation, mutation, result.value)
     end)
 end
--- close: the owner stops delivery on a subscription while preserving its
--- durable cursor for a later resume. It retires any outstanding page so a
--- late acknowledgment under the old lease is refused, and bounds retained
--- metadata. Idempotent: closing an already closed or absent subscription
--- reports it closed without changing anything.
+-- Stops delivery, keeps the cursor for resume and retires the outstanding page.
+-- Idempotent.
 function M.close_subscription(db: sql.DB, actor: string, request: unknown): Result
     return owner_lifecycle("close_subscription", db, actor, request, function(tx: sql.Transaction, thread_id: string, subscription_id: string, subscription: reader.Subscription?): Result
         if subscription and not subscription.closed then
@@ -411,11 +402,8 @@ function M.close_subscription(db: sql.DB, actor: string, request: unknown): Resu
         return transaction.success({subscription_id = subscription_id, closed = true}, false)
     end)
 end
--- forget: the owner drops a closed subscription's retained metadata,
--- reclaiming capacity. A subscription must be closed first, so an ordinary
--- detach never loses a cursor. Idempotent: forgetting an absent subscription
--- reports it forgotten; the durable cursor, its lease, outstanding page and
--- any later acknowledgment are gone, so every later call is NOT_FOUND.
+-- Drops a closed subscription with its cursor, lease and page. Idempotent; later
+-- calls are NOT_FOUND.
 function M.forget_subscription(db: sql.DB, actor: string, request: unknown): Result
     return owner_lifecycle("forget_subscription", db, actor, request, function(tx: sql.Transaction, thread_id: string, subscription_id: string, subscription: reader.Subscription?): Result
         if subscription then

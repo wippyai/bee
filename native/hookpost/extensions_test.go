@@ -11,7 +11,6 @@ import (
 	"testing"
 )
 
-// Each driver's hook answer reaches its CLI as the gateway wrote it.
 func TestRunToCarriesEachDriverAnswerUnchanged(t *testing.T) {
 	t.Setenv("BEE_HOOK_TEST_TOKEN", "fixture-hook-token")
 	cases := []struct{ name, event, input, reply string }{

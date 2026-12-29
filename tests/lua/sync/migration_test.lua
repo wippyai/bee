@@ -1,5 +1,4 @@
--- MIT. Verifies the fresh sync baseline schema and plain refusal of
--- a database that holds sync tables without modifying or deleting them.
+-- MIT.
 local test = require("test")
 local sql = require("sql")
 local funcs = require("funcs")

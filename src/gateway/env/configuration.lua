@@ -1,5 +1,4 @@
 -- MIT. Host-selected gateway address and credential destinations.
--- Driver components render their own native harness configuration.
 local registry = require("registry")
 local funcs = require("funcs")
 local env = require("env")
@@ -13,8 +12,8 @@ M.DOCKER_ENDPOINT = "bee.gateway.env:docker_endpoint_ref"
 type Object = {[string]: unknown}
 type Listener = {address: string, native_key: string?}
 M.valid_address = address_value.valid
--- Host headers must name this exact listener, including its selected port.
--- localhost is an alias only for the default loopback address.
+-- Host headers must name this listener and port; localhost aliases the default
+-- loopback address.
 M.host_matches = address_value.host_matches
 function M.configured(scope: string?): (string?, string?)
     local ref = scope == "docker" and M.DOCKER_ENDPOINT or M.ENDPOINT
@@ -49,8 +48,7 @@ function M.endpoint(scope: string?): (string?, string?)
     if not listener then return nil, err end
     return listener.address, nil
 end
--- The host names the executable variable; drivers receive only its resolved
--- absolute path. No command is discovered from a harness payload.
+-- The host names the executable variable; drivers get only its absolute path.
 function M.hook_command(reference: string?): (string?, string?)
     if reference == nil then return nil, nil end
     local value, err = env.get(reference)

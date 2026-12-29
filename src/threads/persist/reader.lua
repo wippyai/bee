@@ -1,5 +1,4 @@
--- MIT. Typed reads over the rich thread tables. Every function runs inside
--- the caller's transaction so checks and commits see one snapshot.
+-- MIT. Typed reads of the thread tables, each inside the caller's transaction.
 local sql = require("sql")
 local transaction = require("transaction")
 local M = {}
@@ -62,8 +61,7 @@ function M.member(tx: sql.Transaction, thread_id: string, actor: string): (Membe
     if not row then return nil, nil end
     return member_row(row)
 end
--- The stable app the broker attested an instance for at open. Only the
--- broker writes attestation; instances attest nothing themselves.
+-- The stable app the broker attested an instance for; only the broker writes it.
 function M.app_stable(tx: sql.Transaction, instance: string): (string?, string?)
     local row, err = single(tx, "SELECT stable FROM bee_thread_app_alias WHERE instance = ?", {instance}, "thread app alias")
     if err then return nil, err end
@@ -72,8 +70,8 @@ function M.app_stable(tx: sql.Transaction, instance: string): (string?, string?)
     if not stable then return nil, "thread app alias row is corrupt" end
     return stable, nil
 end
--- A caller inherits family membership only while the broker has its instance
--- authorization live. Historical aliases still identify family-owned threads.
+-- Family inheritance requires the broker's live authorization. Historical aliases
+-- still identify family-owned threads.
 function M.app_live_stable(tx: sql.Transaction, instance: string): (string?, string?)
     local row, err = single(tx, "SELECT stable FROM bee_thread_app_alias WHERE instance = ? AND active = 1", {instance}, "live thread app alias")
     if err then return nil, err end
@@ -82,8 +80,8 @@ function M.app_live_stable(tx: sql.Transaction, instance: string): (string?, str
     if not stable then return nil, "live thread app alias row is corrupt" end
     return stable, nil
 end
--- One active member of the thread from the caller's stable family: the
--- stable row itself, else any active row attested for the same stable.
+-- One active member of the caller's stable family: the stable row, else any row
+-- attested for it.
 function M.app_family_member(tx: sql.Transaction, thread_id: string, stable: string): (Member?, string?)
     local rows, query_err = transaction.query(tx, "SELECT m.actor, m.role, m.revision, m.active FROM bee_thread_members m " ..
         "LEFT JOIN bee_thread_app_alias a ON a.instance = m.actor " ..
@@ -93,8 +91,8 @@ function M.app_family_member(tx: sql.Transaction, thread_id: string, stable: str
     if #rows == 0 then return nil, nil end
     return member_row(rows[1])
 end
--- Every active member row of the stable family, with its thread head
--- revision, so revocation fences exactly what the family holds.
+-- Every active member row of the stable family with its head revision, which
+-- revocation fences.
 function M.app_family_threads(tx: sql.Transaction, stable: string): ({{thread_id: string, actor: string, revision: integer}}?, string?)
     local rows, query_err = transaction.query(tx, "SELECT h.thread_id, m.actor, h.revision FROM bee_thread_members m " ..
         "JOIN bee_thread_heads h ON h.thread_id = m.thread_id " ..
@@ -135,8 +133,7 @@ function M.producer_event(tx: sql.Transaction, thread_id: string, producer_id: s
     if not row then return nil, nil end
     return stored_row(row)
 end
--- Records after the cursor within a bounded window, oldest first, at most
--- limit plus one so the caller learns whether more matches follow.
+-- Records after the cursor, oldest first, at most limit+1 to detect more.
 function M.page(tx: sql.Transaction, thread_id: string, cursor: integer, window_end: integer, limit: integer, kinds: {string}?, action_id: string?): ({Stored}?, string?)
     local clauses = "thread_id = ? AND sequence > ? AND sequence <= ?"
     local params: {unknown} = {thread_id, cursor, window_end}
@@ -181,8 +178,7 @@ function M.accessible_heads(tx: sql.Transaction, actor: string, stable: string?,
     if not rows then return nil, query_err end
     return heads_of(rows)
 end
--- The threads one workspace owns, in thread order: one range of the
--- workspace index.
+-- Threads of one workspace in thread order: one range of the workspace index.
 M.WORKSPACE_HEADS = "SELECT " .. HEAD_COLUMNS .. " FROM bee_thread_heads WHERE workspace_id = ? AND thread_id > ? ORDER BY thread_id LIMIT ?"
 function M.workspace_heads(tx: sql.Transaction, workspace_id: string, after: string, limit: integer): ({Head}?, string?)
     local rows, query_err = transaction.query(tx, M.WORKSPACE_HEADS, {workspace_id, after, limit + 1}, "read workspace threads")
@@ -204,8 +200,8 @@ function M.action(tx: sql.Transaction, thread_id: string, action_id: string): (A
     if not id or not state or not admitted then return nil, "thread action row is corrupt" end
     return {action_id = id, state = state, admitted_record_id = admitted}, nil
 end
--- The admission records of every action with this identifier in the store,
--- whichever thread holds it; the authority reads the admitted principal.
+-- Admission records of one action identifier across every thread; the authority
+-- reads the admitted principal.
 M.MAX_ADMISSIONS = 16
 function M.admissions(tx: sql.Transaction, action_id: string): ({string}?, string?)
     local rows, query_err = transaction.query(tx, "SELECT r.record_json FROM bee_thread_actions a JOIN bee_thread_records r ON r.record_id = a.admitted_record_id WHERE a.action_id = ? LIMIT ?", {action_id, M.MAX_ADMISSIONS}, "read action admissions")
@@ -218,8 +214,7 @@ function M.admissions(tx: sql.Transaction, action_id: string): ({string}?, strin
     end
     return admissions, nil
 end
--- What the thread says of an attempt follows from its records: a receipt ends
--- it, a recorded start runs it.
+-- A receipt ends an attempt and a recorded start runs it.
 local ATTEMPT = "SELECT a.attempt_id, a.action_id, a.carrier_epoch, a.prepared_record_id, CASE WHEN s.record_id IS NOT NULL THEN 'ended' WHEN a.started_record_id IS NOT NULL THEN 'running' ELSE 'prepared' END AS state "
     .. "FROM bee_attempts a LEFT JOIN bee_thread_settlements s ON s.thread_id = a.thread_id AND s.scope = 'attempt' AND s.attempt_id = a.attempt_id WHERE a.thread_id = ? AND "
 local function attempt_row(row: {[string]: unknown}?, err: string?): (Attempt?, string?)
@@ -231,7 +226,7 @@ end
 function M.attempt(tx: sql.Transaction, thread_id: string, attempt_id: string): (Attempt?, string?)
     return attempt_row(single(tx, ATTEMPT .. "a.attempt_id = ?", {thread_id, attempt_id}, "thread attempt"))
 end
--- The action's live attempt: prepared or running, at most one.
+-- The action's live attempt, prepared or running; at most one.
 function M.live_attempt(tx: sql.Transaction, thread_id: string, action_id: string): (Attempt?, string?)
     return attempt_row(single(tx, ATTEMPT .. "a.action_id = ? AND s.record_id IS NULL", {thread_id, action_id}, "live attempt"))
 end
@@ -286,7 +281,6 @@ function M.obligation(tx: sql.Transaction, thread_id: string, message_id: string
     if not row then return nil, nil end
     return obligation_row(row)
 end
--- Pending obligations of one recipient, oldest first, at most limit.
 function M.pending_obligations(tx: sql.Transaction, thread_id: string, recipient_id: string, limit: integer): ({Obligation}?, string?)
     local rows, query_err = transaction.query(tx, "SELECT message_id, recipient_id, message_record_id, kind, state, delivery_id, reply_record_id, created_sequence " ..
         "FROM bee_thread_obligations WHERE thread_id = ? AND recipient_id = ? AND state = 'pending' ORDER BY created_sequence LIMIT ?", {thread_id, recipient_id, limit}, "read pending obligations")
@@ -347,10 +341,9 @@ function M.outstanding_page(tx: sql.Transaction, subscription_id: string): (Page
     if not id or not generation or not from or not through then return nil, "subscription page row is corrupt" end
     return {page_id = id, lease_generation = generation, from_sequence = from, scanned_through = through}, nil
 end
--- Terminal records still owed: one receipt per unsettled action, one per
--- running attempt, one end per open turn, one answer or abandonment per
--- open request and one terminal mark per live claim. Capacity for them is
--- reserved before new work is admitted.
+-- Terminal records still owed: a receipt per unsettled action and running
+-- attempt, an end per open turn, an answer or abandonment per open request and a
+-- mark per live claim. Admission of new work reserves capacity for them.
 function M.obligations(tx: sql.Transaction, thread_id: string): (Obligations?, string?)
     local actions, actions_err = M.count(tx, "SELECT COUNT(*) AS count FROM bee_thread_actions WHERE thread_id = ? AND state <> 'ended'", {thread_id}, "open actions")
     if not actions then return nil, actions_err end
@@ -365,8 +358,7 @@ function M.obligations(tx: sql.Transaction, thread_id: string): (Obligations?, s
     if not claims then return nil, claims_err end
     return {open_actions = actions, running_attempts = attempts, open_turns = turns, open_requests = requests, live_claims = claims}, nil
 end
--- Records of one action after a cursor that can end a turn or an attempt;
--- messages, deliveries and approvals never do.
+-- Records of one action after a cursor that can end a turn or attempt.
 function M.action_records(tx: sql.Transaction, thread_id: string, action_id: string, after: integer, limit: integer): ({Stored}?, string?)
     local rows, query_err = transaction.query(tx, "SELECT record_id, sequence, kind, record_json FROM bee_thread_records WHERE thread_id = ? AND action_id = ? AND sequence > ? " ..
         "AND kind IN ('observation', 'turn.end', 'receipt') ORDER BY sequence LIMIT ?", {thread_id, action_id, after, limit}, "read action records")
@@ -379,8 +371,7 @@ function M.action_records(tx: sql.Transaction, thread_id: string, action_id: str
     end
     return stored, nil
 end
--- Records of one exact attempt after a cursor that can end a turn or attempt.
--- Attempt-addressed notices use this while the gateway session is not bound.
+-- Same, for one attempt; used by attempt notices before the gateway session binds.
 function M.attempt_records(tx: sql.Transaction, thread_id: string, attempt_id: string, after: integer, limit: integer): ({Stored}?, string?)
     local rows, query_err = transaction.query(tx, "SELECT record_id, sequence, kind, record_json FROM bee_thread_records WHERE thread_id = ? AND attempt_id = ? AND sequence > ? " ..
         "AND kind IN ('observation', 'turn.end', 'receipt') ORDER BY sequence LIMIT ?", {thread_id, attempt_id, after, limit}, "read attempt records")
@@ -393,7 +384,7 @@ function M.attempt_records(tx: sql.Transaction, thread_id: string, attempt_id: s
     end
     return stored, nil
 end
--- The action's most recent settlement, attempt or action scope, by sequence.
+-- The action's latest settlement, attempt or action scope, by sequence.
 function M.latest_settlement(tx: sql.Transaction, thread_id: string, action_id: string): (Stored?, string?)
     local row, err = single(tx, "SELECT r.record_id, r.sequence, r.kind, r.record_json FROM bee_thread_settlements s JOIN bee_thread_records r ON r.record_id = s.record_id " ..
         "WHERE s.thread_id = ? AND s.action_id = ? ORDER BY r.sequence DESC LIMIT 1", {thread_id, action_id}, "latest settlement")
@@ -417,7 +408,7 @@ function M.notice(tx: sql.Transaction, notice_id: string): (Notice?, string?)
     if not row then return nil, nil end
     return notice_row(row)
 end
--- Pending notices on one target thread, or on every thread when none is named.
+-- Pending notices of one target thread, or of every thread when none is named.
 function M.pending_notices(tx: sql.Transaction, target_thread_id: string?, limit: integer): ({Notice}?, string?)
     local rows: {unknown}?, query_err: string?
     if target_thread_id then

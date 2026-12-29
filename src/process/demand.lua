@@ -1,7 +1,6 @@
 -- SPDX-License-Identifier: MIT
--- Signals to the node's Hive supervisor about demand-driven services. The
--- supervisor adopts every registered owner and probes every owner's durable
--- backlog when it starts, so a signal it cannot take while it is absent is
+-- Demand signals to the Hive supervisor, which probes durable backlogs at start,
+-- so a missed signal is recovered; the outcome is reported and logged.
 -- served by that startup recovery; the signal reports the outcome and logs it.
 local process = require("process")
 local logger = require("logger")

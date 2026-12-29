@@ -1,5 +1,4 @@
--- MIT. Reads declared Hub requirement holes without resolving, linking, or
--- mutating them. The caller supplies already-decoded configuration values.
+-- MIT. Reads declared requirement holes without resolving or mutating.
 local bounds = require("bounds")
 local canonical = require("canonical")
 local json = require("json")
@@ -48,8 +47,8 @@ function M.defaults(schema: {[string]: unknown}, value: unknown): unknown
     return value
 end
 
--- Capabilities are listed on the application's own declaration; a
--- requirement names configuration and dependency bindings only.
+-- Capabilities live on the application declaration; requirements bind config and
+-- dependencies.
 function M.capability_problem(id: unknown, meta: {[string]: unknown}?): string?
     if not meta or meta.capability == nil then return nil end
     return tostring(id) .. ": an ns.requirement has no meta.capability; list {capability, parameters, reason} in the application's meta.application.capabilities"
@@ -66,9 +65,7 @@ local function qualified_name(value: unknown, label: string): (string?, string?)
     return name, nil
 end
 
--- A dependency parameter addresses requirements the way the native linker
--- does: a canonical ns:name selects that exact requirement, and a bare name
--- selects every requirement of that name the dependency owns.
+-- ns:name selects that requirement; a bare name selects all owned of that name.
 local function parameter_name(value: unknown, label: string): (string?, string?)
     local name = bounds.id(value)
     if not name or not (name:match("^[^:%s]+$") or name:match("^[^:%s]+:[^:%s]+$")) then
@@ -77,10 +74,8 @@ local function parameter_name(value: unknown, label: string): (string?, string?)
     return name, nil
 end
 
--- target_path reads the path language of the native linker: field names joined
--- by dots after an optional leading dot, and "+=" to append. A name is literal,
--- so there are no selectors. The linker keeps an empty name and trims Unicode
--- spaces, which no declared field needs; those paths are refused.
+-- The linker's path language: dotted fields with optional leading dot and "+="
+-- append; empty and space-trimmed names are refused.
 local function target_path(value: unknown): ({string}?, boolean, string?)
     local path = bounds.line(value, M.MAX_TARGET_PATH_BYTES)
     if not path then return nil, false, "path must be a bounded target path" end
@@ -220,9 +215,7 @@ function M.read(entries: unknown, parameters: {Parameter}): (Result?, string?)
 end
 type Entry = {id: string, kind: string, meta: {[string]: unknown}, data: unknown}
 
--- databases lists the requirements that name the database a package keeps its
--- data in: one that writes the target of a migration or the database of a
--- store. The host chooses that database.
+-- Requirements naming a package's database; the host chooses it.
 function M.databases(entries: {Entry}, declared: {Requirement}): {string}
     local by_id: {[string]: Entry} = {}
     for _, entry in ipairs(entries) do by_id[entry.id] = entry end
@@ -242,11 +235,8 @@ function M.databases(entries: {Entry}, declared: {Requirement}): {string}
     return found
 end
 
--- linked writes every requirement's value into the entries it targets, by the
--- native linker's path rules: a path outside meta addresses data and "+="
--- appends once. Untouched entries are returned as supplied; a target another
--- package holds stays unwritten. Requirements are written in the order of
--- their ids, as the linker does, so the last writer of a field is the same.
+-- Writes values into targets by linker rules, in id order; other packages'
+-- targets stay unwritten.
 function M.linked(raw: unknown, selected: Result): ({Entry}?, string?)
     local supplied, supplied_error = bounds.dense_list(raw, M.MAX_PACKAGE_ENTRIES, "package entries")
     if not supplied then return nil, supplied_error end

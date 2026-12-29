@@ -1,4 +1,4 @@
--- MIT. Native placement output regressions.
+-- MIT.
 local test = require("test")
 local operations = require("operations")
 local bounds = require("bounds")
@@ -295,9 +295,7 @@ local function output_tests()
             local prepared = native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "prepare", request))
             local db = store.open()
             if not db then error("store") end
-            -- Inject the persisted state left by an unobserved execution.
-            -- Starting and killing a real child first allowed the background
-            -- sweep to prove its exit before the fixture removed its identity.
+            -- Injected state, since a real child's exit would be proved by the background sweep.
             local _, clear_error = db:execute("UPDATE bee_attempts SET execution_state = 'running', runner_pid = NULL, pid = NULL, pgid = NULL, boot_id = NULL WHERE attempt_id = ?", {prepared.attempt_id})
             db:release()
             if clear_error then error("clear identity: " .. tostring(clear_error)) end
@@ -308,8 +306,6 @@ local function output_tests()
             local blocked = native_fixture.call(native_fixture.OWNER, "cleanup", {attempt_id = prepared.attempt_id})
             test.eq(blocked.error and blocked.error.code, "CONFLICT")
         end)
-        -- The persisted state a machine restart leaves: the child and its
-        -- runner ran under the recorded boot, and no runtime owner remains.
         local EMPTY_GROUP = 2147480000
         local function orphan(execution: string, boot: string?, exit_source: string?, group: integer?): string
             local request = native_fixture.launch({"sh", "-c", "sleep 8"}, "process_group")
@@ -345,8 +341,6 @@ local function output_tests()
             local legacy_id = orphan("exited", "earlier-boot", "reconcile")
             test.eq(native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "cleanup", {attempt_id = legacy_id})).cleanup_state, "complete")
         end)
-        -- A group under the current boot that still has a member: the child
-        -- of a started attempt, recorded under the group it leads.
         local function live_group(): (string, integer)
             local request = native_fixture.launch({"sh", "-c", "sleep 8"}, "process_group")
             local prepared = native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "prepare", request))
@@ -396,8 +390,6 @@ local function output_tests()
             local prepared = native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "prepare", request))
             local db = store.open()
             if not db then error("store") end
-            -- A runner materializing configuration is a live host process
-            -- that does not answer status probes until its child exists.
             local runner = tostring(assert(process.spawn("bee.tests.support.host:idle_process", "bee:workers")))
             local _, claim_error = db:execute("UPDATE bee_attempts SET execution_state = 'starting', runner_pid = ?, pid = NULL, pgid = NULL, boot_id = NULL WHERE attempt_id = ?", {runner, prepared.attempt_id})
             db:release()
@@ -443,8 +435,6 @@ local function output_tests()
             local slow_id = native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "prepare", slow)).attempt_id
             local _, start_error = native_fixture.caller(native_fixture.OWNER):call("bee.placement.native.binding:start", {attempt_id = slow_id})
             assert(not start_error, tostring(start_error))
-            -- The runner is held on its way to its child and reads no control
-            -- message until released.
             local runner = tostring(assert((held:receive())):from())
             native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "stop", {attempt_id = slow_id}))
             local request = native_fixture.launch({"sh", "-c", "sleep 30"}, "process_group")

@@ -1,7 +1,4 @@
--- MIT. The node workspace catalog: a workspace's row under the root its
--- folder lies in, the roots the node admits, and one page of a folder's
--- folders with the workspace that holds each. Every operation authorizes its
--- caller first, and an app reaches it from inside the application boundary.
+-- MIT.
 local test = require("test")
 local funcs = require("funcs")
 local security = require("security")

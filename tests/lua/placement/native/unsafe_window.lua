@@ -1,5 +1,4 @@
 -- SPDX-License-Identifier: MIT
--- A window of the failing executor: its terminal is refused, or raises on input.
 local window = require("window")
 local unsafe = require("unsafe")
 local bounds = require("bounds")

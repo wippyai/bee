@@ -1,7 +1,5 @@
--- MIT. How a display follows its node: it applies the results of the jobs it
--- ran and the node's events in revision order. A result of an earlier
--- connection is dropped; an event older than the applied snapshot is already
--- in it, and a gap means events were lost, so the display watches again.
+-- MIT. Applies job results and node events in revision order; earlier-connection
+-- results drop, older events are in the snapshot and a gap rewatches.
 local time = require("time")
 local process = require("process")
 local client = require("client")
@@ -91,7 +89,6 @@ local function node_event(state: State, event: client.Event)
     end
 end
 
--- receive applies the next node event.
 function M.receive(state: State, event: client.Event)
     if event.revision <= state.revision then return end
     if event.revision > state.revision + 1 then
@@ -103,9 +100,7 @@ function M.receive(state: State, event: client.Event)
     node_event(state, event)
 end
 
--- watched applies a node snapshot: the display follows the node's owner and
--- supervisor, takes the node's view of its apps and desktops, shows its
--- desktop and replays the events that waited for the snapshot.
+-- Applies a snapshot, follows owner and supervisor and replays waiting events.
 local function watched(state: State, result: Result, node_state: client.State)
     if result.kind == "retired" then
         if node_state.owner ~= state.owner or node_state.revision < state.revision then return end
@@ -154,6 +149,7 @@ local function watched(state: State, result: Result, node_state: client.State)
     state.welcomed = true
     actions.show_app_dialog(state)
     state.synced = true
+    actions.report_sizes(state)
     local queued, senders = state.pending, state.pending_from
     state.pending, state.pending_from = {}, {}
     for index, event in ipairs(queued) do
@@ -161,7 +157,6 @@ local function watched(state: State, result: Result, node_state: client.State)
     end
 end
 
--- apply applies one job result.
 function M.apply(state: State, result: Result)
     if result.generation ~= state.generation then
         if result.view then result.view:close() end

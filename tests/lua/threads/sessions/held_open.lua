@@ -1,6 +1,4 @@
--- MIT. A sessions catalog with one person-launchable definition and an open
--- that waits for its test to resume it and then refuses, so the test observes
--- the opener while the open is in flight.
+-- MIT.
 local process = require("process")
 local M = {}
 M.WAITER = "bee.tests.threads.sessions.held_open"
@@ -15,7 +13,6 @@ function M.open(request: unknown): {[string]: unknown}
     return {ok = false, error = {code = "DENIED", message = "held open refused", retry = "never", operation_key = key}}
 end
 M.LIST_WAITER = "bee.tests.threads.sessions.held_list"
--- list reports each call to the waiting test and answers once it resumes it.
 function M.list(_request: unknown): {[string]: unknown}
     local resume = assert(process.listen("bee.tests.held_list.resume", {message = true}))
     local waiter = process.registry.lookup(M.LIST_WAITER)

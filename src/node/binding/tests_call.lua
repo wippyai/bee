@@ -1,4 +1,4 @@
--- MIT. Authenticated application tests facade and overlay ownership evidence.
+-- MIT. Authenticated application tests facade with overlay ownership evidence.
 local funcs = require("funcs")
 local security = require("security")
 local bounds = require("bounds")

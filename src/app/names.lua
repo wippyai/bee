@@ -1,5 +1,4 @@
--- MIT. Deterministic presentation names for opaque workspace and display IDs.
--- These labels never enter a request, key, journal or authorization decision.
+-- MIT. Deterministic presentation names of opaque ids, for display only.
 local M = {}
 
 local ADJECTIVES: {string} = {
@@ -14,9 +13,7 @@ local NOUNS: {string} = {
 }
 
 local function seed(value: string): (integer, integer)
-    -- Keep each step below the exact range of an IEEE-754 integer so the
-    -- result remains deterministic across Lua runtimes with different number
-    -- representations.
+    -- Steps stay within exact IEEE-754 integers for identical results across runtimes.
     local first, second = 17, 31
     for index = 1, #value do
         local byte = string.byte(value, index) or 0
@@ -27,9 +24,7 @@ local function seed(value: string): (integer, integer)
 end
 
 local function identity_suffix(first: integer, second: integer): string
-    -- This combines the complete input hash into a compact diagnostic
-    -- fragment. It is stable across visible sets; it is not a uniqueness
-    -- guarantee, so technical details retain the complete ID.
+    -- A compact stable fragment; technical details keep the full ID.
     local value = (first * 1000003 + second) % 4294967296
     return string.format("%08x", value)
 end
@@ -41,8 +36,7 @@ function M.label(value: string): string
     return friendly .. " · " .. identity_suffix(first, second)
 end
 
--- labels returns the same stable alias for every ID, regardless of the set or
--- order of IDs currently visible beside it.
+-- Each ID's alias is independent of which others are shown.
 function M.labels(values: {string}): {[string]: string}
     local result: {[string]: string} = {}
     for _, value in ipairs(values) do

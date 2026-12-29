@@ -47,8 +47,8 @@ func capturedPayload(t *testing.T, directory, name string) []byte {
 	return encoded
 }
 
-// A command-hook CLI sends a tool's whole result with PostToolUse; Muse 1.4.14
-// sent 100000 bytes of a read_file result in one captured turn.
+// A command hook sends a tool's whole result with PostToolUse (Muse 1.4.14 sent
+// 100000 bytes).
 func TestRunForwardsCapturedPostToolUseWithItsWholeToolResult(t *testing.T) {
 	t.Setenv("BEE_TOKEN", "fixture-hook-token")
 	payload := capturedPayload(t, "../../drivers/test/fixtures/drivers/muse/hooks-1.4.14", "13-PostToolUse.json")

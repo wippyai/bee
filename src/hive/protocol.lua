@@ -1,13 +1,9 @@
--- MIT. The Hive call protocol: every node runs one supervisor registered under
--- a mesh-wide name. A caller hands an operation to the dispatch function on
--- its own node, which checks the caller holds the action that guards it and
--- sends it to the target node's supervisor. The caller waits for the reply on
--- a topic of its own.
+-- MIT. The Hive call protocol: one supervisor per node under a mesh name;
+-- dispatch checks the caller's action and sends to the target, which replies on
+-- the caller's topic.
 --
--- Trust: the runtime of a node stamps the sender of every message its
--- processes send, host included, and another node receives that sender as
--- stamped; the mesh does not bind a sender's node to the connection it
--- arrived on. An invited machine's runtime is trusted, its apps are not.
+-- Trust: the node runtime stamps senders and the mesh leaves sender nodes unbound
+-- to connections, so invited runtimes are trusted and their apps are not.
 local process = require("process")
 local channel = require("channel")
 local funcs = require("funcs")
@@ -25,24 +21,17 @@ local M = {}
 M.MAX_BYTES = 262144
 M.CALL = "bee.hive.call"
 M.SUPERVISOR = "bee.hive.supervisor"
--- FORWARD is the topic the supervisor uses to hand a routed operation to a
--- node-local service, with the authenticated caller.
+-- Topic handing a routed operation and caller to a local service.
 M.FORWARD = "bee.hive.forward"
--- ROUTE is the registry type of entries that route operations: an entry whose
--- prefix is node and whose name is bee.node sends op node.list as list to the
--- process registered under bee.node on the called node.
+-- Registry type routing op prefixes, such as node.list to bee.node.
 M.ROUTE = "bee.hive.route"
--- READY is the topic a routed service uses to tell its node's supervisor it
--- serves requests; requests that arrived while it was not running wait for it.
+-- Topic a routed service uses to say it serves.
 M.READY = "bee.hive.ready"
 
--- DISPATCH is the function every operation reaches a supervisor through; the
--- runtime names the sender of its messages by its registry ID.
+-- The function operations reach supervisors through.
 M.DISPATCH = "bee.hive.binding:dispatch"
 
--- A forwarded operation names the caller's PID, where the reply and any
--- events go, and peer, the node whose dispatch function sent it; peer is
--- absent for an operation this node's dispatch sent.
+-- caller receives replies and events; peer is the sending node when remote.
 type Forwarded = {op: string, args: {[string]: unknown}, caller: string, reply_topic: string, expires: integer, peer: string?}
 
 function M.deadline(now: integer, ttl: number, source: unknown): (integer?, string?)
@@ -67,17 +56,13 @@ function M.fail(message: string): Reply
     return {ok = false, value = nil, error = message}
 end
 
--- node_of is the node and host a PID names. The runtime names a function
--- invocation's host by the function's registry ID and its pool generation,
--- ID#lua.N.
+-- A function host is the registry ID with pool generation, ID#lua.N.
 function M.node_of(pid: string): (string?, string?)
     local node, host = pid:match("^{([^@|{}]+)@([^|{}]+)|[^{}]*}$")
     return node, host
 end
 
--- admitted decides whether the supervisor of local_node accepts an operation
--- sent by from: only a dispatch function sends one. It returns whether from is
--- admitted and, for another node's dispatch function, the node it speaks for.
+-- Only dispatch functions are admitted; returns the node one speaks for.
 function M.admitted(from: string, local_node: string): (boolean, string?)
     local node, host = M.node_of(from)
     if not node or not host or host:match("^(.+)#lua%.%d+$") ~= M.DISPATCH then return false, nil end
@@ -85,26 +70,19 @@ function M.admitted(from: string, local_node: string): (boolean, string?)
     return true, node
 end
 
--- clustered reports whether this node is part of a mesh.
 function M.clustered(): boolean
     local members = system.cluster.members()
     return members ~= nil
 end
 
--- local_supervisor resolves this node's supervisor through its node-local
--- name. Node-local names are read in the LOCAL scope only: an unscoped lookup
--- consults the hive-wide registries first.
+-- Node-local names are read in LOCAL scope, ahead of hive registries.
 local function local_supervisor(): (string?, string?)
     local pid, lookup_error = process.registry.lookup(M.SUPERVISOR, process.registry.LOCAL)
     if not pid then return nil, "this node's supervisor is not running: " .. tostring(lookup_error) end
     return tostring(pid), nil
 end
 
--- supervisor resolves the supervisor of node. In a hive it waits up to
--- timeout for node's mesh-wide name, which a supervisor publishes once it
--- serves, so a caller started with its node waits for this node's supervisor
--- as it waits for another's; outside a hive only this node's local name
--- resolves.
+-- In a hive waits for the mesh name; otherwise the local name.
 function M.supervisor(node: string, timeout: string): (string?, string?)
     if not M.clustered() then
         if node == system.node.id() then return local_supervisor() end
@@ -115,14 +93,10 @@ function M.supervisor(node: string, timeout: string): (string?, string?)
     return tostring(pid), nil
 end
 
--- known is the supervisor this process announced itself to or last accepted
--- an operation from; forwarded resolves the supervisor again only when an
--- operation arrives from another process, which happens after the supervisor
--- restarted.
+-- Supervisor announced to or last accepted from, resolved again after a restart.
 local known: string? = nil
 
--- ready tells this node's supervisor that the calling process, registered
--- under name, serves requests, and returns that supervisor's PID.
+-- Announces name is served and returns the supervisor PID.
 function M.ready(name: string): (string?, string?)
     local pid, lookup_error = local_supervisor()
     if not pid then return nil, lookup_error end
@@ -132,15 +106,13 @@ function M.ready(name: string): (string?, string?)
     return pid, nil
 end
 
--- forward hands an operation to the node-local service process pid.
 function M.forward(pid: string, request: Forwarded): (boolean, string?)
     local sent, send_error = process.send(pid, M.FORWARD, request)
     if not sent then return false, tostring(send_error) end
     return true, nil
 end
 
--- forwarded decodes an operation handed over by this node's supervisor and
--- refuses, with a log record, any other sender and a malformed operation.
+-- Refuses and logs other senders and malformed operations.
 function M.forwarded(from: string, data: unknown): Forwarded?
     if from ~= known then
         local current = local_supervisor()
@@ -160,8 +132,6 @@ function M.forwarded(from: string, data: unknown): Forwarded?
         peer = data.peer}
 end
 
--- supervisor_pid is the supervisor this process last announced itself to or
--- accepted an operation from.
 function M.supervisor_pid(): string?
     return known
 end

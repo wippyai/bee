@@ -1,5 +1,4 @@
 -- SPDX-License-Identifier: MIT
--- The gateway reads the instant a suite pins in bee.tests.gateway:fixture_instant.
 local registry = require("registry")
 local time = require("time")
 local hub_override = require("hub_override")

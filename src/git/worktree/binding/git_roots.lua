@@ -1,6 +1,5 @@
--- MIT. Resolve Git metadata directories that an edit-capable CLI
--- needs when its admitted working directory is a repository or worktree.
--- Paths come from Git's small metadata files; no shell or Git process runs.
+-- MIT. Git metadata directories an edit-capable CLI needs, read from Git's small
+-- files without running Git.
 local M = {}
 M.MAX_PATH_BYTES = 8192
 M.MAX_METADATA_BYTES = 4096
@@ -134,9 +133,7 @@ function M.writable_roots(paths: {string}, write_roots: {string}): ({string}?, s
         for _, root in ipairs(admitted) do
             if contains(root, path) then allowed = true; break end
         end
-        -- Git metadata may live above or beside the writable workdir. In that
-        -- case the host must not widen the CLI sandbox, but it need not refuse
-        -- an otherwise valid launch.
+        -- Metadata above or beside the workdir keeps the sandbox narrow and the launch valid.
         if not allowed then return {}, nil end
         if not seen[path] then
             seen[path] = true

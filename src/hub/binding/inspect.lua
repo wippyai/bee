@@ -1,4 +1,4 @@
--- MIT. Read one exact Hub artifact without publishing or starting its entries.
+-- MIT. Reads one exact Hub artifact without publishing or starting it.
 local hub = require("hub")
 local bounds = require("bounds")
 local requirements = require("requirements")
@@ -11,8 +11,7 @@ end
 local function read(raw: unknown, complete: boolean): (inspection.Inspection?, string?)
     local request, request_error = inspection.decode(raw)
     if not request then return nil, request_error end
-    -- Hub authorization uses the caller's exact module grant. No caller-selected
-    -- registry, credentials, cache path or stronger scope enters this operation.
+    -- Hub authorizes with the caller's exact module grant.
     local package, open_error = client().versions.open(request.component, request.version, {timeout = 30})
     if not package then return nil, tostring(open_error) end
     local version, digest = package.version, package.digest

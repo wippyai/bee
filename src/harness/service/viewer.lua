@@ -73,17 +73,14 @@ function M.attach(value: unknown): Object
     end
     if not owner then return fail("the session has no live terminal") end
     local reply = M.rpc(tostring(owner), {op = request.detach == true and "detach" or "attach"})
-    -- The viewer takes the session's review only from the owner it attached to.
+    -- Only the attached owner's review counts.
     local value = reply.ok == true and bounds.object(reply.value)
     if value then value.owner = tostring(owner) end
     return reply
 end
 type Review = {approval_id: string, title: string}
--- review folds one attention event into the requests a session's viewer
--- waits on, in the order they were asked: one bound to the session's thread,
--- asked by its window, or made for its session, such as the installation of
--- an app it delivered. A request leaves the list once it settles. The second
--- result says whether the list changed.
+-- Folds an attention event into pending requests of the session in order; settled
+-- ones leave. Second result: the list changed.
 function M.review(pending: {Review}, event: {[string]: unknown}, thread_id: string?, self_id: string, session_ref: string?): ({Review}, boolean)
     local data = bounds.object(event.data)
     local request = data and bounds.object(data.request)
@@ -103,7 +100,7 @@ function M.review(pending: {Review}, event: {[string]: unknown}, thread_id: stri
     if event.kind == "approval.changed" and found and request.state ~= "pending" then return kept, true end
     return pending, false
 end
--- shown is the request the viewer shows: the latest one still waiting.
+-- The latest waiting request.
 function M.shown(pending: {Review}): Review?
     return pending[#pending]
 end

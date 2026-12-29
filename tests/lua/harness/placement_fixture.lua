@@ -1,6 +1,4 @@
--- MIT. Test carriers use the same registry-backed placement selection as
--- launch admission. The helper intentionally returns the measured binding
--- identity and method targets rather than fabricating fixture values.
+-- MIT.
 local registry = require("registry")
 local resolver = require("resolver")
 local M = {}

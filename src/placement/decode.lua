@@ -1,4 +1,4 @@
--- Decoders for placement values that cross an owner boundary.
+-- Decoders of placement values crossing an owner boundary.
 local bounds = require("bounds")
 local types = require("types")
 local M = {}
@@ -19,7 +19,7 @@ local function digest(value: unknown): string?
     return decoded
 end
 
--- executable_identity: a complete file identity a plan carries.
+-- A complete file identity of a plan.
 function M.executable_identity(value: unknown): (types.ExecutableIdentity?, string?)
     local object = bounds.object(value)
     if not object then return nil, "identity must be an object" end
@@ -156,8 +156,7 @@ function M.status(value: unknown): (types.Status?, string?)
     return {attempt = attempt, liveness = {observed = observed, alive = alive, at = at, detail = detail}}, nil
 end
 
--- Outcome is how an attempt stands and the conversation its agent reported.
--- conversation_conflict: its hooks named two, so neither is certain.
+-- conversation_conflict: hooks named two conversations.
 type Outcome = {attempt: types.Attempt, conversation: string?, conversation_conflict: boolean}
 function M.outcome(value: unknown, attempt_id: string): (Outcome?, string?)
     local object = bounds.object(value)

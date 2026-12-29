@@ -1,9 +1,7 @@
--- MIT. The shared projection engine: a checkpoint folded from committed
--- records only, committed with its cursor under a revision compare-and-set.
--- A projection is derived and rebuildable; it is never a source of delivery
--- or lifecycle state, and each kind keeps its own revision and cursor. A
--- spec supplies the schema, kind, empty checkpoint and pure fold; the engine
--- owns reading, bounded folding and the revision fence.
+-- MIT. The shared projection engine: a checkpoint folded from committed records,
+-- committed with its cursor under a revision compare-and-set. A projection is
+-- derived and rebuildable, and each kind has its own revision and cursor. A spec
+-- supplies schema, kind, empty checkpoint and pure fold.
 local sql = require("sql")
 local json = require("json")
 local hash = require("hash")
@@ -52,9 +50,8 @@ local function stored(spec: Spec, tx: sql.Transaction, thread_id: string): (Stor
     return {through_sequence = through, revision = revision, checkpoint = checkpoint, digest = row.checkpoint_digest}, nil
 end
 M.stored = stored
--- The durable owner identity, so a reader can fence a replacement owner. It
--- is empty until an owner has started; a reader treats a changed authority
--- as a reset, never as progress.
+-- The durable owner identity for fencing a replacement owner; empty until an
+-- owner starts. A changed authority means reset.
 local function owner_identity(tx: sql.Transaction): (string, integer)
     local authority_id = owner.authority(tx) or ""
     local incarnation = owner.current(tx) or 0
@@ -74,10 +71,9 @@ function M.thread_of(request: unknown): (string?, Result?)
     if not thread_id then return nil, failure("INVALID_ARGUMENT", "thread_id is not an identifier") end
     return thread_id, nil
 end
--- read: the stored checkpoint under the caller's membership, with the head
--- sequence so a reader can tell how far behind the projection is. The engine
--- returns the raw checkpoint; a projection's own read method may derive
--- caller-specific fields from it without persisting them.
+-- Reads the stored checkpoint under the caller's membership, with the head
+-- sequence to measure lag. A projection's read method may derive caller-specific
+-- fields.
 function M.read(spec: Spec, db: sql.DB, actor: string, request: unknown): Result
     local thread_id, invalid = M.thread_of(request)
     if not thread_id then return invalid or failure("INVALID_ARGUMENT", "invalid request") end

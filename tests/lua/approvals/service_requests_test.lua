@@ -1,4 +1,4 @@
--- MIT. Approval service requests.
+-- MIT.
 local test = require("test")
 local clock = require("clock")
 local events = require("events")

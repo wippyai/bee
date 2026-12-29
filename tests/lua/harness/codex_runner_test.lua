@@ -1,11 +1,4 @@
--- MIT. API-key authentication-path selection for Codex through the real
--- placement runner: the driver-prepared launch, the generated provider
--- configuration written into the private home, the broker-projected
--- sentinel key, the pinned executable and a controlled local endpoint.
--- The endpoint answers 401, so a passing run proves path selection only,
--- never provider acceptance or a completed turn. Without the executable
--- the ordinary unit-test gate is reported open. A configured executable
--- requires stdin closure; managed-launch-check must fail if it is unavailable.
+-- MIT.
 local shared_authority = require("shared_authority")
 local shared_streams = require("shared_streams")
 local shared_executables = require("shared_executables")
@@ -93,8 +86,7 @@ local fixture_bin = shared_executables.fixture_bin
 local endpoint_handle: exec.Process? = nil
 local endpoint_output: any = nil
 local endpoint_executor: exec.Executor? = nil
--- The endpoint holds each answer for the given seconds after recording
--- the request, so the suite can act while the child is provably waiting.
+-- The endpoint holds each answer after recording it, so the child is provably waiting.
 local function start_endpoint(record: string, hold_seconds: integer, text: string?): string
     local executor = assert(exec.get("bee.placement.native.env:placement_executor"))
     local environment: {[string]: string}? = nil
@@ -304,8 +296,6 @@ local function define_tests()
                 error("the configured Codex executable requires placement stdin_close")
             end
             local pid = spawn_carrier("bee.harness.service:carrier", launch_request, "open", nil)
-            -- The late write goes in once the endpoint has recorded the
-            -- request, while the child waits on the held answer.
             local requested = false
             local seen = ""
             while not requested do
@@ -351,8 +341,6 @@ local function define_tests()
                 test.is_nil((json.encode(item):find(SENTINEL, 1, true)))
             end
             if not has(write_phases(records), "refused") then error("no refused write recorded; writes " .. table.concat(write_phases(records), ",")) end
-            -- An attempt runs what was recorded: a provider that changed
-            -- before its child started changes nothing about it.
             local changed_thread, changed_attempt = thread(), fresh("attempt")
             local changed_request = request(changed_thread, changed_attempt, POLICY, {secret_for(workspace)})
             local crashed = await_carrier(spawn_carrier("bee.tests.harness:carrier_faulted", changed_request, "open", "attached"), "attach crash")
@@ -370,9 +358,6 @@ local function define_tests()
             test.is_nil((shell("cat " .. record):find("gpt-5-codex", 1, true)))
             provider_data.model = previous_model
             apply(provider)
-            -- A policy without a provider is supported for an existing Codex
-            -- login. This private-home fixture has neither login nor projected
-            -- credential, so it must fail without materializing provider data.
             local bare_attempt = fresh("attempt")
             local endpoint_before = shell("cat " .. record)
             local bare = await_carrier(spawn_carrier("bee.harness.service:carrier", request(thread(), bare_attempt, BARE_POLICY, {}), "open", nil), "bare policy")

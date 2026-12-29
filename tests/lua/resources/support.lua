@@ -1,5 +1,4 @@
--- MIT. Folder names and folder grants for cases, as the host and the person
--- would make them.
+-- MIT.
 local bounds = require("bounds")
 local folders = require("folders")
 local store = require("store")
@@ -26,8 +25,6 @@ local function list(value: unknown): Reply
     for index, item in ipairs(names) do found[index] = {name = item.name, root_ref = item.root_ref, subpath = item.subpath, allowed_access = item.access} end
     return {ok = true, value = {associations = found}}
 end
--- revoke ends one grant and nothing more, as a node that stops right after
--- the person's decision leaves it.
 local function revoke(value: unknown): Reply
     local id = tostring(assert(bounds.object(value)).grant_id)
     local db = assert(store.open())
@@ -39,7 +36,6 @@ local function revoke(value: unknown): Reply
     if problem then return fail("CONFLICT", problem) end
     return {ok = true, value = {grant_id = id}}
 end
--- expire lets the time of one grant pass, as the approval owner's pass does.
 local function expire(value: unknown): Reply
     local id = tostring(assert(bounds.object(value)).grant_id)
     local db = assert(store.open())

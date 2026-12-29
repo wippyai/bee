@@ -1,6 +1,4 @@
--- MIT. An approved workspace.files.watch grant gives the application one
--- folder it reads and watches; no filesystem operation writes, creates or
--- removes there, and the host-backed watch source behind it stays closed.
+-- MIT.
 local funcs = require("funcs")
 local security = require("security")
 local registry = require("registry")

@@ -1,9 +1,6 @@
--- MIT. The Library: one place for every application and driver a person can
--- install. Versions this bee's agents made and other bees shared arrive through
--- the destination facade; Hub packages through the Hub facade. The person
--- reviews and installs here; the approval decision belongs to the node's
--- approval owner, and package credentials and registry writes stay behind the
--- two facades.
+-- MIT. The Library: applications and drivers a person can install, from the
+-- destination facade (agents and hive) and the Hub facade. The approval owner
+-- decides; credentials and registry writes stay behind the facades.
 local tty = require("tty")
 local process = require("process")
 local channel = require("channel")
@@ -24,7 +21,6 @@ local reads = require("reads")
 local package_flow = require("package_flow")
 local hits_actions = require("hits_actions")
 
--- The workspace the desktop that opened this app works in.
 local function workspace_of(options: unknown): string
     local workspace = type(options) == "table" and options.workspace or nil
     local id = type(workspace) == "table" and workspace.id or nil
@@ -69,16 +65,14 @@ local function main(options: unknown)
     local hits: {frame.Hit} = {}
     local refresh_pending = false
     local updates: channel.Channel<boolean> = channel.new(1)
-    -- Governed calls run one at a time in a worker, so a delayed owner never
-    -- blocks the presentation loop. The worker carries the model operations;
-    -- this loop remains responsible for frames, resize and cancellation.
+    -- Governed calls run one at a time in a worker; the presentation loop stays
+    -- responsive.
     local ctx: session.Session = {state = state, hubs = hubs, gov = gov, ui = ui, review = review, launch = launch, updates = updates,
         pending = {}, reads = {}, reading = nil, generation = 0, running = true, dirty = true, busy = false, apply_pending = false,
         gesture = "shortcut", effect_gesture = "shortcut", visible_rows = 1}
     local base = session.new(ctx)
     local changed, failure, invalidate, background = base.changed, base.failure, base.invalidate, base.background
-    -- The notice the screen in front of the person shows: the Hub's on its
-    -- package screens, else this app's, else the Hub's last word.
+    -- The Hub's notice on package screens, else this app's, else the Hub's last.
     local function current_notice(): string
         if view.screen(state) == "package" then return hubs.notice end
         if state.notice ~= "" then return state.notice end

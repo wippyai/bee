@@ -1,5 +1,4 @@
--- MIT. Bounded application-level dependency planning. Native registry apply
--- remains responsible for resolution and linking the published roots.
+-- MIT. Bounded application dependency planning; native apply resolves and links.
 local bounds = require("bounds")
 local requirements = require("requirements")
 local inspection = require("inspection")
@@ -14,8 +13,7 @@ type Source = {
     artifact: (string, string) -> (inspection.Inspection?, string?),
 }
 type Result = {packages: {Package}, missing: {string}, bound: {requirements.Parameter}}
--- Bind names the database the host keeps for a package, or nil for a package
--- the host itself brought.
+-- The host database of a package, nil for host-brought ones.
 type Bind = (string) -> string?
 
 function M.edge(raw: unknown): (Edge?, string?)
@@ -93,8 +91,7 @@ local function forward_defaults(packages: {Package}): ({Package}?, string?)
                 chosen = source
             end
         end
-        -- The linker reads every default before it writes one, so a default
-        -- another requirement replaces keeps its first value there.
+        -- The linker reads all defaults first, so a replaced default keeps its value there.
         if chosen.present and hole.has_default and canonical.encode(chosen.value) ~= canonical.encode(hole.default) then
             return nil, "a package replaces the default of " .. id .. "; give it as a dependency parameter"
         end
@@ -128,13 +125,10 @@ local function forward_defaults(packages: {Package}): ({Package}?, string?)
     return bound, nil
 end
 
--- Use the runtime resolver's worklist rule: retain a compatible installed
--- selection, otherwise choose the best catalog match. Explicit newest roots
--- use catalog selection even when the installed version remains compatible. Retract superseded
--- dependencies and resolve their intersections again; never choose a lower
--- parent version to make its descendants succeed. A requirement that names a
--- package's database and is given no value takes the one the host binds; bound
--- lists those values.
+-- The runtime resolver's worklist: keep compatible installed selections, else the
+-- best catalog match; explicit newest roots use the catalog. Retract superseded
+-- dependencies and re-intersect, keeping parent versions. An unset database
+-- requirement takes the host's binding, listed in bound.
 function M.resolve(roots: {Edge}, source: Source, installed: {[string]: string}?, newest: {[string]: boolean}?, database: Bind?): (Result?, string?)
     if #roots > 128 then return nil, "too many dependency roots" end
     local assigned: {[string]: Package} = {}
@@ -276,7 +270,7 @@ function M.resolve(roots: {Edge}, source: Source, installed: {[string]: string}?
                 local item = assigned[component]
                 if not item then return end
                 for _, hole in ipairs(item.requirements.requirements) do
-                    -- A bare name reaches the namespaces the package defines.
+                    -- A bare name reaches namespaces the package defines.
                     local owned = not item.namespace or hole.id:sub(1, #item.namespace + 1):match("[.:]$") and hole.id:sub(1, #item.namespace) == item.namespace
                     if hole.id == parameter.name or (not qualified and owned and hole.id:match(":([^:]+)$") == parameter.name) then
                         addressed[#addressed + 1] = hole.id

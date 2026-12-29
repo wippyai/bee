@@ -1,4 +1,4 @@
--- MIT. An agent installs configured Hub applications through consent and governance.
+-- MIT.
 local test = require("test")
 local fixtures = require("fixtures")
 local funcs = require("funcs")

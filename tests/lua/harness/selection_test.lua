@@ -1,5 +1,4 @@
--- MIT. Command selection resolves only one definition reference; the Agent
--- window discovers ready and unavailable candidates through session_catalog.
+-- MIT.
 local shared_fixtures = require("shared_fixtures")
 local test = require("test")
 local registry = require("registry")

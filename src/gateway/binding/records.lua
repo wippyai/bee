@@ -1,4 +1,4 @@
--- MIT. Records for the gateway authority.
+-- MIT. Gateway records.
 local sql = require("sql")
 local time = require("time")
 local json = require("json")
@@ -67,13 +67,13 @@ local function binding_of(row: Row): (Binding?, string?)
     local placement_backed = bounds.count(row.placement_backed)
     if placement_backed ~= 0 and placement_backed ~= 1 then return nil, "binding provenance is corrupt" end
     local policy_ref, policy_valid = optional_text(row.policy_ref, 160)
-    local workspace_id, workspace_valid = optional_text(row.workspace_id, 160)
+    local workspace_id = bounds.id(row.workspace_id)
     local stored_name = bounds.line(row.workspace_name, 80)
-    if not revoked_valid or not sealed_valid or not policy_valid or not workspace_valid or not stored_name then
+    if not revoked_valid or not sealed_valid or not policy_valid or not stored_name then
         return nil, "binding optional fields are corrupt"
     end
     if stored_name:match("^%s*$") then return nil, "binding optional fields are corrupt" end
-    if (policy_ref ~= nil and not bounds.id(policy_ref)) or (workspace_id ~= nil and not bounds.id(workspace_id)) then
+    if (policy_ref ~= nil and not bounds.id(policy_ref)) or not workspace_id then
         return nil, "binding references are corrupt"
     end
     local origin, origin_error = decode_origin_view(row.origin_view_json)
@@ -96,10 +96,8 @@ local function binding_by_id(db: sql.DB | sql.Transaction, binding_id: string): 
     if not binding then return nil, fail("STORAGE", decode_error or "binding is corrupt") end
     return binding, nil
 end
--- The binding an attempt holds under a carrier epoch: the one issued at
--- the highest epoch not above it, so a replacement carrier that took over
--- a running child inherits the binding its child already holds. The live
--- one for materialization, the latest for a check that reports revocation.
+-- The binding at the highest epoch not above the carrier's, so a replacement
+-- inherits the child's binding.
 local function binding_by_carrier(db: sql.DB, attempt_id: string, carrier_epoch: integer, live: boolean): (Binding?, Reply?)
     local rows, err = binding_store.by_carrier(db, attempt_id, carrier_epoch, live)
     if err or not rows then return nil, fail("STORAGE", "read binding") end
@@ -108,8 +106,7 @@ local function binding_by_carrier(db: sql.DB, attempt_id: string, carrier_epoch:
     if not binding then return nil, fail("STORAGE", decode_error or "binding is corrupt") end
     return binding, nil
 end
--- The binding a request names: by id, or by the attempt and carrier epoch
--- the runner is attached under.
+-- By id, or by attempt and attached carrier epoch.
 local function binding_named(db: sql.DB, object: Object): (Binding?, Reply?)
     if object.binding_id ~= nil then
         local binding_id = bounds.id(object.binding_id)

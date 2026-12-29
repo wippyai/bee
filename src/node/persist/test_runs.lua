@@ -1,8 +1,6 @@
--- MIT. The node's application test runs in the node database. The request a
--- run is made with (workspace, actor, application, the tests planned) is
--- written once by the authorized backend; the runner reads it from here and
--- writes the results. Only holders of db.get on the node database reach it,
--- which no application scope does.
+-- MIT. Application test runs: the authorized backend writes the request once and
+-- the runner reads and writes results. Only holders of db.get on the node database
+-- reach it, which app scopes lack.
 local sql = require("sql")
 local json = require("json")
 local time = require("time")
@@ -13,8 +11,7 @@ M.DB = "bee:db"
 
 type Object = {[string]: unknown}
 type Planned = tests.Planned
--- state is pending until the runner takes the run, running while it executes,
--- then complete, or interrupted when the node stopped under it.
+-- pending, running, complete, or interrupted by a node stop.
 type Row = {run_id: string, workspace_id: string, actor_id: string, overlay: string, application: string,
     plan: {Planned}, state: string, result: Object?}
 M.Row = Row
@@ -36,8 +33,7 @@ local function row_of(raw: {[string]: unknown}): (Row?, string?)
         state = tostring(raw.state), result = result}, nil
 end
 
--- create keeps a new run within the active and retained bounds, dropping the
--- oldest finished runs to make room, and reports a refusal code when it cannot.
+-- Bounded by dropping the oldest finished; returns a refusal code.
 function M.create(run: Row): (boolean, string?, string?)
     local plan, plan_error = json.encode(run.plan)
     if not plan then return false, "INTERNAL", tostring(plan_error) end
@@ -73,8 +69,7 @@ function M.create(run: Row): (boolean, string?, string?)
     return true, nil, nil
 end
 
--- get returns the run run_id names, only when it belongs to actor_id in
--- workspace_id when those are given.
+-- Only the actor's and workspace's when given.
 function M.get(run_id: string, workspace_id: string?, actor_id: string?): (Row?, string?)
     local db, err = sql.get(M.DB)
     if not db then return nil, "node database: " .. tostring(err) end
@@ -88,8 +83,7 @@ function M.get(run_id: string, workspace_id: string?, actor_id: string?): (Row?,
     return row, nil
 end
 
--- take claims a pending run for the runner and returns it, or nothing when no
--- such run is waiting.
+-- Claims a pending run.
 function M.take(run_id: string): (Row?, string?)
     local db, err = sql.get(M.DB)
     if not db then return nil, "node database: " .. tostring(err) end
@@ -106,7 +100,7 @@ function M.take(run_id: string): (Row?, string?)
     return row_of(rows[1])
 end
 
--- waiting lists the runs the runner has not taken yet, oldest first.
+-- Untaken runs, oldest first.
 function M.waiting(): ({string}?, string?)
     local db, err = sql.get(M.DB)
     if not db then return nil, "node database: " .. tostring(err) end
@@ -118,7 +112,6 @@ function M.waiting(): ({string}?, string?)
     return ids, nil
 end
 
--- save records a run's progress or final results.
 function M.save(run_id: string, state: string, result: Object): (boolean, string?)
     local encoded, encode_error = json.encode(result)
     if not encoded then return false, tostring(encode_error) end
@@ -130,7 +123,7 @@ function M.save(run_id: string, state: string, result: Object): (boolean, string
     return true, nil
 end
 
--- interrupt ends the runs a previous runner was executing when the node stopped.
+-- Ends runs a previous runner was executing.
 function M.interrupt(): (boolean, string?)
     local db, err = sql.get(M.DB)
     if not db then return false, "node database: " .. tostring(err) end

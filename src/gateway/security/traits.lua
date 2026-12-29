@@ -31,14 +31,13 @@ local function load_from_snapshot(pinned: registry.Snapshot, ref: string, worksp
     return {id = ref, title = trait.title, prompt = trait.prompt, tools = trait.tool_refs, listens = trait.listens, hooks = trait.hooks,
         application_ref = app, application_revision = declared.definition_revision, digest = trait.digest}, nil
 end
--- load returns an installed application's trait: an agent.trait entry naming
--- its application, or a trait an admitted application declares.
+-- An installed app's agent.trait naming it, or one an admitted app declares.
 function M.load(ref: string): (Declaration?, string?)
     local pinned, err = registry.snapshot()
     if not pinned then return nil, tostring(err) end
     return load_from_snapshot(pinned, ref, nil, false)
 end
--- The host surfaces are Bee's own MCP surfaces, read by exact registry ID.
+-- Host surfaces are read by exact registry ID.
 M.HOST_SURFACE_TYPE = "bee.gateway.host_surface"
 M.HOST_SURFACES = {"bee.gateway:window", "bee.gateway:batch", "bee.gateway:external"}
 type HostSurface = {approver: string?, active: {string}, requestable: {string}, tools: {string}?}
@@ -68,9 +67,7 @@ function M.host_surface(pinned: registry.Snapshot, ref: string): (HostSurface?, 
     end
     return {approver = approver, active = active, requestable = requestable, tools = tools}, nil
 end
--- hosts returns the host traits, every trait a host surface names, read from
--- one registry snapshot. A host trait names no application, listens to no
--- events and hooks nothing.
+-- Host traits name no application, listen to nothing and hook nothing.
 function M.hosts(pinned: registry.Snapshot): ({[string]: Declaration}?, string?)
     local found: {[string]: Declaration} = {}
     for _, ref in ipairs(M.HOST_SURFACES) do
@@ -93,8 +90,7 @@ function M.hosts(pinned: registry.Snapshot): ({[string]: Declaration}?, string?)
     end
     return found, nil
 end
--- expands reports whether id names the host trait that stands for the
--- workspace's installed application traits: the host trait carrying app_tools.
+-- Whether id is the host trait standing for installed app traits.
 function M.expands(hosts: {[string]: Declaration}, id: string): boolean
     local trait = hosts[id]
     return trait ~= nil and bounds.member("app_tools", trait.tools) ~= nil
@@ -112,8 +108,7 @@ function M.review(declared: Declaration, loader: Loader?): (Declaration?, string
     end
     return live, nil
 end
--- resolver memoizes trait lookups against one registry snapshot and an optional
--- workspace app catalog for the duration of one request.
+-- Memoizes lookups against one snapshot and app catalog for one request.
 function M.resolver(workspace: string?, app_catalog: app_traits.Catalog?): Loader
     local cached: {[string]: {trait: Declaration?, err: string?}} = {}
     local scanned = app_catalog ~= nil

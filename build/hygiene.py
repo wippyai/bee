@@ -161,10 +161,6 @@ def load_allowlist(root):
         path = Path(entry['path'])
         if path.is_absolute() or '..' in path.parts or any(c in entry['path'] for c in '*?['):
             raise ValueError('exception paths must be literal repository-relative paths')
-        if entry['text'] == 'source-size' and (
-                not entry['path'].startswith(('src/approvals/', 'tests/lua/approvals/'))
-                or entry['reason'] != 'approvals lane in flight'):
-            raise ValueError('source-size exceptions are restricted to the approvals lane')
         key = (entry['path'], entry['text'])
         if key in allowed:
             raise ValueError('duplicate exception: ' + entry['path'])
@@ -180,8 +176,7 @@ def check_file(path, data, allowed, lua):
 
     if len(data) > FILE_LIMIT and path not in LARGE_ASSETS:
         findings.append(f'{path}:1: file-size: {len(data)} bytes exceeds {FILE_LIMIT}')
-    if (Path(path).suffix in ('.lua', '.py', '.go') and len(data) > SOURCE_LIMIT
-            and (path, 'source-size') not in allowed):
+    if Path(path).suffix in ('.lua', '.py', '.go') and len(data) > SOURCE_LIMIT:
         findings.append(f'{path}:1: source-size: {len(data)} bytes exceeds {SOURCE_LIMIT}')
     text = data.decode('utf-8', errors='replace')
     if private_reference(path):
@@ -219,11 +214,6 @@ def scan(root):
         file = root / path
         present = False
         if path in paths and file.is_file():
-            if exact == 'source-size':
-                present = file.suffix in ('.lua', '.py', '.go') and file.stat().st_size > SOURCE_LIMIT
-                if not present:
-                    findings.append(f'{ALLOWLIST}:1: stale-allowlist: {path}: {exact}')
-                continue
             text = file.read_text()
             present = exact in {line.strip() for line in text.splitlines()}
             if not present:

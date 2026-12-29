@@ -1,6 +1,4 @@
 -- SPDX-License-Identifier: MIT
--- A start that ends before its child runs is recorded once, as failed, with
--- the cause its runner knew.
 local test = require("test")
 local process = require("process")
 local channel = require("channel")
@@ -34,7 +32,6 @@ local OWNER = "bee.test.start-outcome"
 local RUNNERS = "bee.placement.runners"
 local SWEEPER = "bee.placement.sweeper"
 local ENDED_UNSTARTED = "the runner ended before it started the agent"
--- What is recorded of an error Bee did not write.
 local RAISED = ENDED_UNSTARTED .. ": it raised an unexpected error"
 local FAILED_END = "it ended with an error"
 local CANCELLED_END = "it was cancelled"
@@ -76,7 +73,6 @@ local function read(id: string)
     for _, line in ipairs(page.evidence) do kinds[line.kind] = (kinds[line.kind] or 0) + 1 end
     return attempt, row, kinds
 end
--- A runner's end as its EXIT event answers it.
 type Ending = {[string]: unknown}
 local function await_exit(events: channel.Channel<process.Event>, pid: string): Ending
     while true do
@@ -88,8 +84,6 @@ local function await_exit(events: channel.Channel<process.Event>, pid: string): 
     end
     error("unreachable")
 end
--- await_hint returns at the attempt's start hint. A closed channel or a
--- cancelled case fails instead of waiting.
 local function await_hint(told, id: string)
     local events = assert(process.events())
     while true do
@@ -104,7 +98,6 @@ local function await_hint(told, id: string)
     end
     error("unreachable")
 end
--- claimed starts an unadopted runner and waits until it holds its attempt.
 local function claimed(gateway: boolean?, environment: {[string]: string}?, title: string?): (string, string)
     local id = intend(gateway, environment, title)
     local ready = assert(process.listen("bee.test.outcome.claimed", {message = true}))
@@ -128,8 +121,6 @@ local function reconcile(id: string)
     local reply = service.reconcile_attempt(attempt)
     test.is_true(reply.ok, reply.error and reply.error.message)
 end
--- retire ends an attempt a case leaves unproven, which supervision would
--- otherwise keep looking at.
 local function retire(id: string)
     local db = assert(store.open())
     assert(arrange.put(db, id, {execution = "exited", cleanup = "complete", evidence = {kind = "test.retired", detail = "the case ends its own attempt"}}).ok)
@@ -142,8 +133,6 @@ local function failed_once(id: string): string
     test.eq(kinds["child.start_failed"], 1)
     return assert(attempt.start_failure)
 end
--- logged answers the data of the attempt's log entry with the message, among
--- those written before this call.
 local function logged(logs, message: string, attempt_id: string): {[string]: unknown}?
     local marker = "start outcome log barrier " .. tostring(time.now():unix_nano())
     logger:info(marker)
@@ -157,8 +146,6 @@ local function logged(logs, message: string, attempt_id: string): {[string]: unk
     end
     error("unreachable")
 end
--- carried counts the log entries written before this call that quote the
--- sentinels.
 local function carried(logs): integer
     local marker = "start outcome log barrier " .. tostring(time.now():unix_nano())
     logger:info(marker)
@@ -183,13 +170,12 @@ local function gateway_call(target: string, request: unknown): {[string]: unknow
     assert(reply.ok, target .. ": " .. tostring(reply.error and reply.error.message))
     return assert(bounds.object(reply.value))
 end
--- bound admits an expiring gateway binding for the attempt.
 local function bound(id: string): string
     local endpoint = assert(registry.get("bee.gateway.api:gateway_endpoint"))
     gateway_call("bee.gateway.binding:open", {address = tostring(assert(bounds.object(endpoint.data)).address)})
     local thread = gateway_call("bee.threads.binding:create", {thread_id = id .. "-thread", idempotency_key = id, title = "Start outcome"})
     local admitted = gateway_call("bee.gateway.binding:admit", {subject = OWNER, action_id = id, attempt_id = id,
-        thread_id = thread.thread_id, owner_incarnation = 1, carrier_epoch = 1, ttl_ms = 600000, tools = {"thread_read"}, hooks = {}})
+        thread_id = thread.thread_id, owner_incarnation = 1, carrier_epoch = 1, workspace_id = WORKSPACE, ttl_ms = 600000, tools = {"thread_read"}, hooks = {}})
     return tostring(assert(bounds.object(admitted.binding)).binding_id)
 end
 local function revoked(binding_id: string): boolean
@@ -198,7 +184,6 @@ local function revoked(binding_id: string): boolean
     db:release()
     return assert(rows[1]).revoked_at ~= nil
 end
--- woken counts the supervision wakes asked for the attempt so far.
 local function woken(wakes: channel.Channel<process.Message>, id: string): integer
     assert(process.send(process.pid(), "bee.test.woken", {barrier = true}))
     local count = 0
@@ -218,8 +203,6 @@ local function detail(id: string, kind: string): string
     end
     error("no " .. kind .. " evidence")
 end
--- observe runs one party in a call of its own, which holds the policies of the
--- service it stands for.
 local function observe(target: string, request: unknown, actor: string)
     local client = funcs.new():with_context({["bee.test.wake.controller"] = process.pid()}):with_actor(principals.actor(actor)):with_scope(security.new_scope({assert(security.policy("bee.tests.placement.native:client_test_policy"))}))
     local raw, problem = client:call(target, request)
@@ -228,9 +211,6 @@ local function observe(target: string, request: unknown, actor: string)
     local fault = bounds.object(reply.error)
     test.is_true(reply.ok, tostring(fault and fault.message))
 end
--- unrecorded asserts that no part of the sentinels is in what an attempt keeps
--- or answers: its row, what placement's status and evidence return to the
--- carrier and the tools, and what the Agents app shows.
 local function unrecorded(id: string)
     local db = assert(store.open())
     local row = assert(store.row(db, id))
@@ -258,7 +238,6 @@ local ORDERS = {reconcile_first = true, exit_first = false}
 local function define_tests()
     test.describe("A start that ends before its child runs", function()
         test.it("is recorded by the runner that raises, which tells its carrier", function()
-            -- The runner waits after its claim until the start has answered.
             local id = intend(false, {BEE_TEST_CLAIM_CONTROLLER = process.pid()})
             local held = assert(process.listen("bee.test.claim.held", {message = true}))
             local told = assert(process.listen(protocol.TOPIC_STARTED, {message = true}))
@@ -372,8 +351,6 @@ local function define_tests()
         end
         for _, kind in ipairs({"native", "docker"}) do
             test.it("leaves a raise after a child was asked for to the placement's own rules: " .. kind, function()
-                -- The sweeper reconciles a dead runner on its own; this case
-                -- settles the attempt itself.
                 local sweeper = sweeper_hold.hold()
                 local id, runner = claimed()
                 local db = assert(store.open())
@@ -609,8 +586,6 @@ local function define_tests()
         end)
         test.it("serves every other attempt when the presence of a live runner cannot be read", function()
             local sweeper = sweeper_hold.hold()
-            -- A live runner that reads no control message, so a question to
-            -- it is never answered.
             local silent, runner = claimed()
             local db = assert(store.open())
             assert(arrange.put(db, silent, {execution = "running", evidence = {kind = "child.started", detail = "the case runs it"}}).ok)
@@ -667,19 +642,14 @@ local function define_tests()
             test.is_nil(kinds["stop.unproven"])
             test.eq(assert(reply.error).code, "STORAGE")
         end)
-        -- A process group number no process holds.
         local EMPTY_GROUP = 2147480000
-        -- swept and runner_end are the two observers, each in a call of its own.
         local function swept() observe("bee.tests.placement.native:fixture_sweep", {}, SWEEPER) end
         local function runner_end(id: string, runner: string)
             observe("bee.tests.placement.native:fixture_runner_ended", {attempt_id = id, runner = runner, cause = "killed"}, RUNNERS)
         end
-        -- unusable asserts that the gateway refuses the binding of the attempt.
         local function unusable(binding: string)
             test.eq(gateway_call("bee.gateway.binding:check", {binding_id = binding}).valid, false)
         end
-        -- running_without_child_exit is a claimed attempt whose child is recorded
-        -- in a group with no member left, with no exit recorded.
         local function emptied(): (string, string, string)
             local id, runner = claimed(true)
             local binding = bound(id)
@@ -689,8 +659,6 @@ local function define_tests()
             db:release()
             return id, runner, binding
         end
-        -- proven asserts what the runner's end and the proof of the empty group
-        -- leave behind.
         local function proven(id: string, binding: string)
             local attempt, row, kinds = read(id)
             test.eq(attempt.execution_state, "exited")
@@ -786,8 +754,6 @@ local function define_tests()
             test.eq(failed_once(id), ENDED_UNSTARTED)
             sweeper_hold.release(sweeper)
         end)
-        -- The runtime answers a kill and a crash with the same kind of EXIT, so
-        -- one reason names both, whatever text either carries.
         test.it("records which way a runner ended", function()
             local cases = {
                 {ending = function(runner: string): (Ending, boolean?) return kill(runner), nil end, text = FAILED_END},
@@ -864,7 +830,6 @@ local function define_tests()
         end)
         test.it("says a cause was not kept without quoting it", function()
             local id = "unkept-" .. tostring(time.now():unix_nano())
-            -- The suite may record, so the refusal below is the store's.
             test.eq(reasons.recorded(id .. "-kept", "raise", sentinels.cause()), RAISED_ERROR)
             test.not_nil(person.attempt(id .. "-kept"))
             local restore = ring_file.obstruct()
@@ -932,8 +897,6 @@ local function define_tests()
                 test.eq(tostring(ended.error), RAISED_ERROR)
                 service.runner_ended(id, runner, ended)
                 local attempt = read(id)
-                -- A container runtime's start fails whether or not a
-                -- container was asked for.
                 test.eq(attempt.execution_state, "start_failed")
                 test.eq(attempt.start_failure, spawn == "none" and RAISED or ENDED_UNSTARTED .. ": " .. FAILED_END)
                 unrecorded(id)
@@ -949,8 +912,6 @@ local function define_tests()
             local client = funcs.new():with_actor(principals.actor(OWNER)):with_scope(security.new_scope({assert(security.policy("bee.tests.placement.native:client_test_policy")), assert(security.policy("bee.harness.security:attempt_run_policy"))}))
             local raw, call_error = client:call("bee.tests.placement.native:fixture_unsafe_window", {attempt_id = id})
             assert(not call_error, tostring(call_error))
-            -- The fixture executor cleans up as a host one, which waits for
-            -- an exit this attempt never had.
             test.eq(assert(bounds.object(raw)).refused, TERMINAL_UNSTARTED .. "; cleanup: cleanup requires runtime completion: runtime exit not observed")
             test.eq(read(id).start_failure, TERMINAL_UNSTARTED)
             test.eq(detail(id, "child.refused"), TERMINAL_UNSTARTED)

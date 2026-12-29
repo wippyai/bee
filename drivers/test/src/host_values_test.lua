@@ -1,6 +1,4 @@
--- MIT. Driver overrides read only the host's nonsecret facts: a provider
--- config directory from the shell that started Bee never reaches an agent's
--- launch through the driver's variables.
+-- MIT.
 local test = require("test")
 local env = require("env")
 local registry = require("registry")

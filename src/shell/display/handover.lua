@@ -1,4 +1,4 @@
--- MIT. Display handover decoding and asynchronous result types.
+-- MIT. Display handover decoding and result types.
 local tty = require("tty")
 local channel = require("channel")
 local appearance = require("appearance")
@@ -6,14 +6,12 @@ local client = require("client")
 local model = require("model")
 local failures = require("failures")
 local M = {}
--- vanished marks a binding whose owner process is gone.
+-- The binding owner's process is gone.
 type Binding = {ok: boolean, problem: string?, vanished: boolean?}
--- generation is the connection a result belongs to; a result from an earlier
--- connection (another node, or before the owner came back) is dropped.
+-- Results of an earlier connection are dropped.
 type Result = {kind: string, problem: string?, state: client.State?, id: string?, title: string?,
     view: tty.Viewport?, desktop: string?, node: string?, generation: integer?, fullscreen: boolean?,
     following: string?, bound: channel.Channel<Binding>?, failures: {failures.Entry}?, unseen: boolean?}
--- A command bee runs with: the app command name and the words after it.
 type Launch = {name: string, arguments: {string}}
 type SavedWindow = {id: string, handle: string}
 type Saved = {target: string, origin: string, owner: string?, supervisor: string?, desktop: string,

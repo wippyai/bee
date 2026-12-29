@@ -1,6 +1,4 @@
--- MIT. The inbox frame fits every terminal size, keeps hits inside it,
--- leads with the proposed effect, and lets no control sequence from a
--- request through.
+-- MIT.
 local test = require("test")
 local review_lines = require("review_lines")
 local registry = require("registry")
@@ -27,14 +25,11 @@ local function request(id: string, state: string, prompt: string): Object
         expires_at = "2026-09-09T10:00:00.000Z", created_at = "2026-09-09T09:00:00.000Z",
         contract = {requester = {actor_id = "bee.test.requester", definition_id = "bee.tests.approvals:requester_app"}}}
 end
--- new_state: an inbox state wording requests by the shipped operation displays.
 local function new_state(workspaces: {string}): model.State
     local state = model.new(workspaces, "node-1")
     state.displays = model.displays(registry.find({["meta.type"] = model.DISPLAY}))
     return state
 end
--- by_person records the decision as the owner does for a person deciding
--- through an application.
 local function by_person(item: Object)
     item.lifecycle_records = {decisions = {{decider_json = '{"actor_id":"' .. tostring(item.decider_id) .. '","definition_id":"bee.approvals.inbox.app:app"}'}}, grants = {}}
 end
@@ -363,7 +358,6 @@ local function define_tests()
             model.apply_read(state, "window", reply({ok = true, value = item}))
             local drawn = view.draw(120, 24, appearance.defaults(), state, model.rows(state), 0, "")
             local text = table.concat(drawn.rows):gsub("\27%[[0-9;]*m", "")
-            -- The prompt leads with the question; identities and scope are details.
             test.ok(text:find("Write exactly one file", 1, true) ~= nil)
             test.is_nil((text:find("Subject:", 1, true)))
             test.ok(text:find("Access: Bash", 1, true) ~= nil)
@@ -591,7 +585,6 @@ local function define_tests()
             test.is_true(text:find("It changes your data", 1, true) ~= nil)
             test.is_true(text:find("◆ changes the \"notes\" database (create_notes) — this stays after removal", 1, true) ~= nil)
             test.is_true(text:find("For this version in this workspace.", 1, true) ~= nil)
-            -- Each fact once: no paragraph, no change list, no repeated capability.
             test.is_nil((text:find("It adds:", 1, true)))
             test.is_nil((text:find("Change:", 1, true)))
             test.is_nil((text:find("added:", 1, true)))

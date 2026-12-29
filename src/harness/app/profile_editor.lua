@@ -1,6 +1,5 @@
--- MIT. Pure saved-agent profile editing for the Agent form: a draft is the
--- profile itself beside what the host lets a person choose. It owns no
--- persistence, registry, process, endpoint or permission behavior.
+-- MIT. Pure editing of a saved-agent profile draft: the profile beside the
+-- host's permitted choices.
 local bounds = require("bounds")
 local preferences = require("preferences")
 local protocol = require("protocol")
@@ -16,11 +15,9 @@ type Object = {[string]: unknown}
 type Scalar = string | number | boolean
 type Profile = protocol.Profile
 type Option = {kind: "enum", values: {Scalar}} | {kind: "text", max_bytes: integer} | {kind: "declared"}
--- workdir and thread: whether the launch admits choosing a folder and a
--- thread, as its definition and launch policy allow the override.
--- consent: each tool this launch offers only through the person, by the
--- trait the profile must hold active or requestable for the tool to reach
--- the agent.
+-- workdir and thread: whether the launch admits an override. consent: each
+-- tool offered only through the person, by the trait that must be active or
+-- requestable.
 type Allowed = {options: {[string]: Option}, mcp_tools: {string}, instructions: boolean, workdir: boolean, thread: boolean,
     placements: {string}, host_home: boolean, consent: {[string]: string}}
 type Draft = {role: string?, account: string?, worktree: string?, context: protocol.Context?, active_traits: {string}?, requestable: {string}?, schema_revision: string, definition_ref: string, driver_binding_ref: string, name: string,
@@ -28,11 +25,10 @@ type Draft = {role: string?, account: string?, worktree: string?, context: proto
     workdir: protocol.Workdir?, thread: protocol.Thread?, agent_ref: string?, owner_component_revision: integer?, spec_digest: string?,
     _allowed: Allowed}
 type OptionRow = {name: string, kind: "enum" | "text" | "declared", max_bytes: integer?, value: unknown}
--- needs: the trait a selected consent tool waits for while it is off.
+-- The trait a selected consent tool waits for while off.
 type ToolRow = {name: string, title: string, selected: boolean, needs: string?, scope: string?}
 
--- allowed is the host's choice of what the draft may hold; its options are
--- checked by the same rules the launch applies.
+-- Options are checked by the launch's rules.
 local function allowed_of(raw: Object): (Allowed?, string?)
     local tools, tools_error = bounds.ids(raw.mcp_tools or {}, true)
     if not tools then return nil, tools_error end
@@ -78,8 +74,6 @@ function M.placement_ref(profile: Profile): string?
     if placement.kind == "native" then return M.NATIVE end
     return placement.profile_ref
 end
--- admits reports why the host's choices refuse a provider's options, tools or
--- instructions.
 local function admits(allowed: Allowed, profile: Profile): string?
     local _, err = preferences.apply({profile_restrictions = preferences.restriction_paths(allowed.options), gateway_tools = allowed.mcp_tools,
         profile_instructions = allowed.instructions, prepare_options = {}}, protocol.preferences(profile) or {})
@@ -90,8 +84,6 @@ function M.snapshot(draft: Draft): (Profile?, string?)
     return protocol.profile(record(draft))
 end
 
--- result is the profile a draft holds once it is whole: valid by itself and
--- inside everything the host allows.
 function M.result(draft: Draft): (Profile?, string?)
     local profile, profile_error = M.snapshot(draft)
     if not profile then return nil, profile_error end
@@ -132,8 +124,7 @@ function M.new(profile: Profile, allowed: Object): (Draft?, string?)
     return draft, nil
 end
 
--- set writes one field of the profile once its value is valid; nil and blank
--- text clear it.
+-- nil and blank text clear the field.
 function M.set(draft: Draft, id: string, value: unknown): (boolean, string?)
     local text = id ~= "name" and type(value) == "string" and (value:match("^%s*(.-)%s*$") or "") or value
     local decoded: unknown = nil
@@ -172,7 +163,7 @@ end
 function M.cycle_placement(draft: Draft, delta: integer): (boolean, string?)
     local choices = draft._allowed.placements
     if #choices == 0 then return false, "this launch admits no placement choices" end
-    -- A profile without a placement runs, and is shown, as native.
+    -- A profile without a placement is native.
     local current = M.placement_ref(draft) or M.NATIVE
     local selected = 0
     for index, choice in ipairs(choices) do if choice == current then selected = index end end
@@ -181,7 +172,6 @@ function M.cycle_placement(draft: Draft, delta: integer): (boolean, string?)
     else draft.placement = {kind = "docker", profile_ref = ref} end
     return true, nil
 end
--- cycle_trait moves a trait from off to active to requestable to off.
 function M.cycle_trait(draft: Draft, id: string): (boolean, string?)
     local active, requestable = draft.active_traits or {}, draft.requestable or {}
     if bounds.member(id, active) then
@@ -213,7 +203,6 @@ function M.set_guidance(draft: Draft, value: unknown): (boolean, string?)
     return true, nil
 end
 
--- option reads one provider option where the profile keeps it.
 function M.option(provider: protocol.Provider, name: string): unknown
     if bounds.member(name, protocol.NAMED_OPTIONS) then return (provider :: Object)[name] end
     return (provider.options or {})[name]
@@ -235,7 +224,7 @@ local function set_option(draft: Draft, name: string, value: unknown): (boolean,
     draft.provider = provider
     return true, nil
 end
--- set_text_option takes a text option's text or a declared option's JSON.
+-- Takes text or a declared option's JSON.
 function M.set_text_option(draft: Draft, name: string, value: unknown): (boolean, string?)
     local declared = draft._allowed.options[name]
     if not declared then return false, "option " .. name .. " is not allowed by the host" end
@@ -257,7 +246,7 @@ function M.cycle_option(draft: Draft, name: string, direction: integer?): (boole
     if declared.kind ~= "enum" then return false, "option " .. name .. " is a text value" end
     local step = direction or 1
     local selected = M.option(draft.provider, name)
-    -- An unset option enters at the end it is cycled from.
+    -- An unset option enters at the end being cycled from.
     local index = step < 0 and 1 or 0
     for position, value in ipairs(declared.values) do if value == selected then index = position end end
     return set_option(draft, name, declared.values[((index - 1 + step) % #declared.values) + 1])
@@ -286,14 +275,13 @@ function M.toggle_tool(draft: Draft, tool: string): (boolean, string?)
         if item.tool == tool then
             table.remove(items, index)
             draft.bee.mcp = items
-            -- Clearing the last tool behind a consent trait clears the trait.
             if trait and gateway_surface.unbacked(consent, {trait}, chosen_tools(draft.bee)) then
                 draft.active_traits, draft.requestable = M.without(draft.active_traits, trait), M.without(draft.requestable, trait)
             end
             return true, nil
         end
     end
-    -- A consent tool is chosen together with its trait, as requestable access.
+    -- A consent tool brings its trait as requestable access.
     if trait and not held(draft, trait) then
         local requestable = draft.requestable or {}
         if #requestable >= 16 then return false, "At most 16 requestable traits" end

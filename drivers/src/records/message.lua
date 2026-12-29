@@ -1,4 +1,4 @@
--- MIT. Message decoder: addressed content between participants.
+-- MIT. Addressed message decoder.
 local types = require("types")
 local bounds = require("bounds")
 local values = require("values")
@@ -27,10 +27,7 @@ function M.decode(value: unknown): (types.Message?, string?)
         if not ref then return nil, "in_reply_to: " .. tostring(ref_error) end
         in_reply_to = ref
     end
-    -- Actions address sessions that share one member identity, such as
-    -- agents started on one thread by the same subject; the authority checks
-    -- each against the thread the message lands on and the sending action
-    -- against the sender's own admitted work.
+    -- Actions address sessions sharing one member; the authority checks them.
     if object.recipient_action_ids ~= nil then
         local actions, actions_error = bounds.ids(object.recipient_action_ids, true)
         if not actions then return nil, "recipient_action_ids: " .. tostring(actions_error) end

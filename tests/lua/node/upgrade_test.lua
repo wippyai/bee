@@ -40,9 +40,6 @@ local function rows_until(view: tty.Viewport, text: string): boolean
     end
 end
 
--- commit_owner commits changes that give the owner the entry's source, and
--- returns once the owner serves from it: a changed source upgrades the owner,
--- whose start it announces.
 local function commit_owner(changes: registry.Changes, entry: registry.Entry)
     local current = assert(registry.get(OWNER))
     local upgrades = (current.data :: {[string]: unknown}).source ~= (entry.data :: {[string]: unknown}).source
@@ -55,8 +52,6 @@ local function commit_owner(changes: registry.Changes, entry: registry.Entry)
     process.unlisten(ready)
 end
 
--- edit_owner applies a change to the owner's source, which makes the running
--- owner outdated.
 local function edit_owner()
     local snapshot = assert(registry.snapshot())
     local entry = assert(snapshot:get(OWNER))

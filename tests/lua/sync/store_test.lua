@@ -1,6 +1,4 @@
--- MIT. The shared feed contract: an owner cannot impersonate another owner
--- through calls, every mutation has a durable replay receipt, event trimming
--- asks an old reader to reset, and snapshots retain tombstones.
+-- MIT.
 local test = require("test")
 local bounds = require("bounds")
 local uuid = require("uuid")
@@ -20,9 +18,7 @@ local function append(store: sync.Store, feed: string, key: string, event: strin
     local request: {[string]: unknown} = {feed = feed, event_id = event, idempotency_key = key, event_type = "description.changed",
         expected_revision = expected, projection_key = "description", projection_value = value, tombstone = tombstone == true,
         payload = {schema = "bee.sync-test@1", actor_id = "node-test", causation_id = key, value = value}}
-    -- Lua's `flag and nil or value` evaluates to value; remove the field
-    -- explicitly so a tombstone exercises the contract rather than an
-    -- invalid mixed value/tombstone request.
+    -- `flag and nil or value` yields value, so the field is removed explicitly.
     if tombstone then request.projection_value = nil end
     return store:append(request)
 end

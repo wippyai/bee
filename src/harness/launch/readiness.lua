@@ -1,4 +1,4 @@
--- MIT. The launch selectors use the host's private probe and validate its result.
+-- MIT. Launch selectors use the host's private probe and validate its result.
 local bounds = require("bounds")
 local funcs = require("funcs")
 local driver_locate = require("driver_locate")

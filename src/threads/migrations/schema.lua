@@ -1,7 +1,4 @@
--- MIT. Schema of the thread store: thread heads, members, records and the work
--- lifecycle, delivery to recipients and subscribers, projections, carrier
--- events, notices, action inboxes, application aliases and the Sessions journal.
--- TABLES lists them in drop order.
+-- MIT. Schema of the thread store. TABLES lists the tables in drop order.
 local M = {}
 local STATEMENTS: {string} = {
     [[CREATE TABLE bee_thread_owner (
@@ -318,7 +315,6 @@ local STATEMENTS: {string} = {
   CHECK((phase='reserved' AND accept_record_id IS NULL AND settle_record_id IS NULL) OR (phase='accepted' AND accept_record_id IS NOT NULL AND settle_record_id IS NULL) OR (phase='settled' AND accept_record_id IS NOT NULL AND settle_record_id IS NOT NULL))
 )]],
     [[CREATE UNIQUE INDEX bee_session_live_turn ON bee_session_turns(session_ref) WHERE phase IN ('reserved','accepted')]],
-    -- One row per bounded await or join a session has in flight.
     [[CREATE TABLE bee_session_waits (
   wait_id TEXT PRIMARY KEY,
   session_ref TEXT NOT NULL REFERENCES bee_sessions(session_ref),

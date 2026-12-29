@@ -5,5 +5,5 @@ entries:
   kind: registry.entry
   meta:
     type: bee.resource_ref
-    comment: Linked carrier host; naming a host does not grant spawn permission
+    comment: Linked carrier host; spawn permission is granted separately
   host_ref: bee:workers

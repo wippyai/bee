@@ -1,6 +1,4 @@
--- MIT. Record families committed by the thread authority. Every value here is
--- produced by a decoder in this namespace; nothing outside it builds them from
--- raw input.
+-- MIT. Record families of the thread authority, built only by these decoders.
 type Source = "stream" | "hook" | "transcript" | "mcp" | "bee"
 type Outcome = "succeeded" | "failed" | "cancelled" | "uncertain"
 type Kind = "observation" | "message" | "action.admitted" | "attempt.prepared" | "attempt.started" | "turn.request" | "turn.end" | "receipt" | "delivery.mark" | "request.answered" | "approval.request" | "approval.transition"
@@ -71,7 +69,7 @@ type Admitted = {
     input: Content,
 }
 type ExecutionKind = "process" | "runner"
--- The pinned execution plan of an attempt before anything external exists.
+-- An attempt's pinned plan before anything external exists.
 type Prepared = {
     binding_ref: string,
     binding_digest: string,
@@ -98,8 +96,7 @@ type DeliveryMark = {
     evidence_ref: string?,
 }
 type Answered = {request_message_id: string, recipient_id: string, reply_message_id: string, outcome: Outcome}
--- Approval records are projections of the owner-scoped approval store;
--- they never commit a decision here.
+-- Projections of the owner's approval store.
 type ApprovalKind = "permission" | "question"
 type ApprovalState = "approved" | "denied" | "expired" | "cancelled"
 type ApprovalRequest = {

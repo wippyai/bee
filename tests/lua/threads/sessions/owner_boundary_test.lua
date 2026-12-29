@@ -1,4 +1,4 @@
--- MIT. Public owner operations reject malformed input before touching state.
+-- MIT.
 local test = require("test")
 local funcs = require("funcs")
 local bounds = require("bounds")
@@ -126,7 +126,6 @@ local function define_tests()
             local astra = "01a2957e-30d6-7851-99c5-44174a70f1c7"
             local def = "bee.driver.codex.profiles:default_window"
 
-            -- session_run cannot bypass session_open approval.
             local run_raw = assert(exec:call("bee.threads.sessions.binding:run", {
                 spec = {definition = def, overrides = {resume_ref = astra}},
                 input = "hello",
@@ -136,7 +135,6 @@ local function define_tests()
             test.eq(run_reply.ok, false)
             test.contains(tostring(assert(bounds.object(run_reply.error)).message), "session_open")
 
-            -- Cross-workspace resume over MCP is refused.
             local cross_raw = assert(exec:call("bee.threads.sessions.binding:open", {
                 spec = {definition = def, workspace = other_ws, overrides = {resume_ref = astra}},
                 operation_key = "cross-open:" .. assert(uuid.v7()),
@@ -145,7 +143,6 @@ local function define_tests()
             test.eq(cross_reply.ok, false)
             test.eq(assert(bounds.object(cross_reply.error)).code, "DENIED")
 
-            -- First open without approval_id files a Needs-you request and starts nothing.
             local first_raw = assert(exec:call("bee.threads.sessions.binding:open", {
                 spec = {definition = def, overrides = {resume_ref = astra}},
                 operation_key = "propose:" .. assert(uuid.v7()),
@@ -158,7 +155,6 @@ local function define_tests()
             test.eq(proposal.definition, def)
             test.eq(proposal.resume_ref, astra)
 
-            -- Retrying while pending refuses cleanly.
             local pending_raw = assert(exec:call("bee.threads.sessions.binding:open", {
                 spec = {definition = def, overrides = {resume_ref = astra}},
                 approval_id = approval_id,
@@ -168,7 +164,6 @@ local function define_tests()
             test.eq(pending_reply.ok, false)
             test.contains(tostring(assert(bounds.object(pending_reply.error)).message), "pending")
 
-            -- Person approves the exact Needs-you request.
             local approver = assert(security.new_actor("bee.application:" .. ws .. ":needs-you", {workspace_id = ws, definition_id = "bee.approvals.inbox.app:app"}))
             local appr_exec = assert(funcs.new():with_actor(approver):with_scope(scope))
             local read_raw = assert(appr_exec:call("bee.approvals.binding:read", {approval_id = approval_id}))
@@ -182,7 +177,6 @@ local function define_tests()
             }))
             test.eq(assert(bounds.object(decided_raw)).ok, true)
 
-            -- Mismatched resume_ref under the approved ID is refused.
             local mismatch_raw = assert(exec:call("bee.threads.sessions.binding:open", {
                 spec = {definition = def, overrides = {resume_ref = "different-uuid"}},
                 approval_id = approval_id,
@@ -192,7 +186,6 @@ local function define_tests()
             test.eq(mismatch_reply.ok, false)
             test.eq(assert(bounds.object(mismatch_reply.error)).code, "CONFLICT")
 
-            -- Exact target consumes once, replays idempotently on same key, and rejects a second distinct key.
             local target = {workspace_id = ws, requester = "bs:node:" .. ws .. ":caller-1", definition = def, resume_ref = astra}
             local op1 = "consume-1:" .. assert(uuid.v7())
             local ok1, code1, err1 = resume_proposal.consume(target, approval_id, op1)

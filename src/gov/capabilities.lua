@@ -1,7 +1,6 @@
 -- SPDX-License-Identifier: MIT
--- Host capability realization, grant records, runtime gateway enforcement,
--- and attempt elevation. Applications receive dedicated SQLite databases,
--- bounded workspace folders, pinned executors, and host-generated policies.
+-- Capability realization, grant records, runtime enforcement and elevation:
+-- dedicated databases, bounded folders, pinned executors and generated policies.
 local hash = require("hash")
 local bounds = require("bounds")
 local canonical = require("canonical")
@@ -63,7 +62,6 @@ function M.reserved(raw: unknown): boolean return type(raw) == "string" and raw:
 function M.expression(capability: unknown): boolean return type(capability) == "string" and EXPRESSION_CAPABILITIES[capability] == true end
 function M.record_id(owner_raw: unknown): string? local o = bounds.id(owner_raw); local s = o and hash.sha256(o) or nil; return s and (M.PREFIX .. "record." .. s) or nil end
 
--- Subpath and workspace folder derivation.
 local function subpath_segments(value: unknown): ({string}?, string?)
     if type(value) ~= "string" or #value == 0 or #value > 160 or value:find("%c") then
         return nil, "workspace subpath is malformed"
@@ -276,8 +274,7 @@ function M.database(owner_raw: unknown, name_raw: unknown): (Object?, string?)
         data = {file = M.DATABASE_ROOT .. "/" .. suffix .. ".db"}}, nil
 end
 
--- library_database is the one database a library keeps its data in, named after
--- the owner its install belongs to.
+-- A library's one database, named after its owner.
 function M.library_database(owner_raw: unknown): (Object?, string?) return M.database(owner_raw, "library") end
 
 local SIMPLE_GRANTS: {[string]: {res: string?, op: string?, scope: string?, actions: {string}, resources: unknown, app: string?}} = {
@@ -307,7 +304,7 @@ local function process_policy_for(ex_id: string, cmd: string, pid: string): Obje
         data = {policy = {actions = {"funcs.call", "exec.get", "exec.run"}, resources = "*", expression = expr, effect = "allow"}}}
 end
 
--- Realize one resolved capability grant into host entries.
+-- One grant realized into host entries.
 type Generated = {policy: Object, volumes: {Object}?, database: Object?, executor: Object?}
 
 function M.realize(owner: string, grant: capability_model.Grant, id: string, folder: unknown, app: string): (Generated?, string?)
@@ -390,7 +387,7 @@ local function digest_shape(caps: {Object}, pols: {Object}, vols: {Object}, dbs:
     return s
 end
 
--- Extract and validate meta.application.capabilities from artifact entries.
+-- Capabilities declared in meta.application.capabilities.
 function M.extract_requests(vocabulary: capability_model.Vocabulary, entries: {{id: string, kind: string, meta: Object, data: Object}},
     pkg: string, lookup_fn: ((string) -> Object?)?): ({RequestItem}?, string?, {string}?)
     local by_id: {[string]: Object} = {}
@@ -430,7 +427,7 @@ function M.extract_requests(vocabulary: capability_model.Vocabulary, entries: {{
                 local params_raw = req.parameters == nil and {} or req.parameters
                 local params, perr = capability_model.normalize(vocabulary, cap_id, params_raw)
                 if not params then return nil, label .. ".parameters: " .. tostring(perr), nil end
-                -- Package-scoped parameter validation for agent.tools, agents.launch, hive.expose.
+                -- Package-scoped parameters of agent.tools, agents.launch and hive.expose.
                 if cap_id == "agent.tools" then
                     local aliases: {[string]: string} = {}
                     for _, tool_id in ipairs((params.tools :: {string}) or {}) do
@@ -901,7 +898,7 @@ function M.granted_resources(_request: unknown): Reply
     end
     return succeed({databases = databases, executors = executors})
 end
--- Agent attempt capability elevation (used by gateway/security/elevation.lua).
+-- Attempt elevation, used by gateway/security/elevation.lua.
 function M.request(entry_raw: unknown, ctx_raw: unknown, raw: unknown): (ElevationRequest?, string?)
     local obj = bounds.object(raw)
     if not obj then return nil, "capability request must be an object" end

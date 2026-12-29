@@ -1,5 +1,4 @@
 -- SPDX-License-Identifier: MIT
--- A container given a folder that holds a state folder cannot read it.
 local test = require("test")
 local exec = require("exec")
 local quote = require("quote")

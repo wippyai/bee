@@ -1,5 +1,4 @@
--- MIT. Pure kit: framing survives fragments and rejects oversized frames,
--- quoting is exact, builders emit observations the records decoder accepts.
+-- MIT.
 local test = require("test")
 local framing = require("framing")
 local quote = require("quote")
@@ -55,8 +54,6 @@ local function define_tests()
             for _, piece in ipairs(pieces) do test.not_nil(observation.decode(piece)) end
             test.is_nil(events.usage(nil, "many", nil))
             test.eq(events.usage(nil, nil, 3).cached_tokens, 3)
-            -- A payload beyond the record bound stays valid JSON: it names
-            -- how large the omitted payload was instead of cutting it.
             local large = events.extension("k8", "claude.system.status", "stream-json-2",
                 '{"padding":"' .. string.rep("x", events.MAX_TEXT_BYTES * 2) .. '"}')
             local decoded, decode_error = observation.decode(large)

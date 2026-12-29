@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: MIT
--- Public install owner (Install, Proposal, Choice, Outcome) and public MCP /
--- Library facades (destination_call, delivery_call, publish_call, kernel_area).
+-- Public install owner and MCP and Library facades (destination, delivery,
+-- publish, kernel_area).
 local security = require("security")
 local system = require("system")
 local registry = require("registry")
@@ -60,7 +60,7 @@ function M.list(workspace: string): ({Install}?, Refusal?)
     return store.list_installs(workspace)
 end
 
--- Propose an admitted artifact for installation (always requires person approval, G2 & G3).
+-- Propose an admitted artifact for installation, which always requires the person's approval.
 function M.propose(proposal: Proposal, opts: InstallOptions?): (Outcome?, Refusal?)
     local cfg = opts or {}
     local prop_rev, _, exp_gen, verr = approval.validate_proposal(proposal)
@@ -85,7 +85,6 @@ function M.propose(proposal: Proposal, opts: InstallOptions?): (Outcome?, Refusa
             {local_node = node_id, workspace_folder = ws_folder})
         if not profile then return nil, perr end
 
-        -- G2: verify proposed Review matches current host admission.
         local live_review, adm_err = admission.admission(art, profile, {workspace_folder = ws_folder})
         if not live_review then return nil, adm_err end
         if not admission.review_equal(live_review, prop_rev) then
@@ -108,7 +107,7 @@ function M.propose(proposal: Proposal, opts: InstallOptions?): (Outcome?, Refusa
     return out :: Outcome, nil
 end
 
--- Choose install, remove, or back for one slot (generation-fenced and lease-serialized, G1/G4/G5).
+-- Choose install, remove, or back for one slot, generation-fenced and lease-serialized.
 function M.choose(choice: Choice, opts: InstallOptions?): (Outcome?, Refusal?)
     local slot_obj = bounds.object(choice and choice.slot)
     local exp_gen = bounds.integer(choice and choice.expected_generation)
@@ -140,7 +139,7 @@ function M.choose(choice: Choice, opts: InstallOptions?): (Outcome?, Refusal?)
             local owner = admission.resolve_owner(slot, current.applied_review, current.review)
             if not owner then return nil, admission.refusal("INVALID", slot.name, "slot overlay owner is invalid") end
             local prev_approval = current.approval_id
-            -- G5: record the removal, then reconcile clears the overlay; the
+            -- Record the removal, then reconcile clears the overlay; the
             -- previous version and the databases stay.
             local intent, cas_err = store.cas_install(slot, exp_gen, {
                 wanted_digest = nil, set_wanted = true,
@@ -186,7 +185,6 @@ function M.set_follow(slot: admission.Slot, enabled: boolean, expected_generatio
     return updated :: Install, nil
 end
 
--- Public facade replies.
 type FacadeReply = {
     ok: boolean, value: unknown, replayed: boolean,
     code: string?, message: string?, error: Object?, commit: boolean?,
@@ -201,7 +199,7 @@ local function fail_reply(ref: Refusal): FacadeReply
     return transaction.failure(ref.code, ref.message, {target = ref.target, remedy = ref.remedy})
 end
 
--- Only destination_call returns the owner error envelope expected by gateway subject_call.call.
+-- destination_call returns the owner error envelope gateway subject_call.call expects.
 local function owner_reply(reply: FacadeReply): FacadeReply
     if reply.ok or reply.error or not reply.code or not reply.message then return reply end
     local err: Object = {code = reply.code, message = reply.message}
@@ -308,9 +306,8 @@ local function resolve_expected_generation(slot: admission.Slot, supplied: integ
     return existing and existing.generation or 0, nil
 end
 
--- Every operation of the destination runs in the install owner's own scope: it
--- reads folders and changes the registry, which the boundary an app runs in
--- refuses. The facade authorizes the caller before it enters.
+-- Destination operations run in the install owner's scope to read folders and
+-- change the registry; the facade authorizes first.
 local OWNER_SCOPE = "bee.gov:destination_scope"
 local EXECUTE = "bee.gov.destination.execute"
 
@@ -450,7 +447,7 @@ function M.destination_execute(raw: unknown): FacadeReply
     return transaction.failure("INVALID", "unknown destination operation " .. op)
 end
 
--- Destination facade (Library app & Gateway Hub installation).
+-- Destination facade for Library and Gateway Hub installs.
 local READ_OPS: {[string]: boolean} = {list = true, get = true, available = true, status = true, preflight = true, preview_hub = true}
 
 local function destination(raw: unknown): FacadeReply
@@ -475,7 +472,7 @@ function M.destination_call(raw: unknown): FacadeReply
     return owner_reply(destination(raw))
 end
 
--- Delivery & Publish MCP tool facade (keeps MCP tool names delivery & publish).
+-- Delivery and publish MCP facade.
 local DELIVERY_ACTIONS: {[string]: string} = {
     preflight = "bee.gov.delivery.manage",
     request = "bee.gov.delivery.activate",
@@ -521,7 +518,7 @@ function M.delivery_call(raw: unknown): FacadeReply
         return transaction.success({published = true, version = version, digest = dig, source_overlay_id = slot_name}, false)
     end
 
-    -- preflight or request: load frozen snapshot from caller's overlay staging.
+    -- preflight or request loads the frozen snapshot from the caller's staging.
     local snap_digest = bounds.digest_hex(req.snapshot_digest)
     if not snap_digest then return transaction.failure("INVALID", "snapshot_digest is required") end
     local art, aerr = author.load_snapshot(workspace, actor:id(), slot_name, snap_digest, node_id, version, meta and bounds.line(meta.name, 160) or "")
@@ -541,7 +538,6 @@ function M.delivery_call(raw: unknown): FacadeReply
         base.diagnostics = adm_err and {{code = adm_err.code, target = adm_err.target or slot_name, message = adm_err.message, remedy = adm_err.remedy}} or {}
         return transaction.success(base, false)
     end
-    -- op == "request"
     if not review then
         base.ready, base.pending_migrations = false, 0
         base.diagnostics = {{code = assert(adm_err).code, target = assert(adm_err).target or slot_name, message = assert(adm_err).message, remedy = assert(adm_err).remedy}}

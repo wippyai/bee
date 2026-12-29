@@ -5,8 +5,7 @@ local inventory = require("inventory")
 local seam = require("seam")
 local M = {}
 
--- captured reads the registry state and its revision; a seam point may
--- replace them.
+-- A test seam may replace the state and revision.
 function M.captured(point: string?): (unknown?, integer?, string?)
     local fixed = bounds.object(point and seam.call(point))
     if fixed then return fixed.state, bounds.count(fixed.revision), nil end

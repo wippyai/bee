@@ -15,8 +15,6 @@ end
 local function record(workspace: string, domain: string, now: integer): grants.Grant
     return {grant_id = assert(uuid.v4()),domain = domain,owner_node = "node",workspace_id = workspace,requester_id = "subject",granted_by = "another-person",subject = {principal_id = "subject",audience = "destination"},scope = {type = "exact",parameters = {path = "one"}},terms = {kind = "bounded",time_basis = "absolute"},provenance = {kind = "legacy",source = "test-domain"},metadata = {},state = "active",revision = 1,used = 0,until_ms = now + 100,max_uses = 1,created_at = clock.stamp(now)}
 end
--- connections opens the approvals store beside the gateway's, whose bindings a
--- grant of one connection names.
 local function connections(): sql.DB
     schema.open("bee.tests.approvals:test_db","bee.approvals.migrations"):release()
     return schema.open("bee.tests.approvals:test_db","bee.gateway.migrations")
@@ -25,7 +23,6 @@ local function connect(db: sql.DB, binding_id: string, sealed_at: string?)
     assert(db:execute("INSERT INTO bee_gateway_bindings (binding_id, subject, action_id, attempt_id, placement_backed, thread_id, owner_incarnation, carrier_epoch, tools_json, epoch, credential_generation, expires_at, sealed_at, created_at) " ..
         "VALUES (?, 's', 'a', ?, 0, 'th', 1, 1, '[]', 1, 0, '2099-01-01T00:00:00.000Z', ?, '2026-10-01T00:00:00.000Z')",{binding_id,binding_id,sealed_at or sql.NULL}))
 end
--- run_attempt records a running placement attempt named like its binding.
 local function run_attempt(db: sql.DB, attempt_id: string)
     assert(db:execute("INSERT INTO bee_attempts (attempt_id, owner_id, owner_incarnation, thread_id, action_id, prepared_record_id, request_key, request_digest, placement_kind, execution_state, capability, required_cleanup, exit_observation, control_token, created_at, updated_at) " ..
         "VALUES (?, 'owner', 1, 'thread', ?, ?, ?, 'digest', 'native', 'running', 'direct_process', 'direct_process', 'independent', ?, '2026-10-01T00:00:00.000Z', '2026-10-01T00:00:00.000Z')",
@@ -76,7 +73,6 @@ local function define_tests()
             assert(tx:commit())
 
             local digest_a, digest_b = string.rep("a",64),string.rep("b",64)
-            -- Rollback inside a caller transaction leaves neither used nor grant_uses mutated.
             tx = assert(db:begin())
             local rolled = assert(grants.read(tx,grant.grant_id))
             local replayed, err = grants.use(tx,rolled,"rolled-1",digest_a,rolled.revision,"subject",now)
@@ -87,7 +83,6 @@ local function define_tests()
             test.eq(untouched.revision,1)
             test.eq(#assert(db:query("SELECT * FROM bee_approval_grant_uses WHERE grant_id = ?",{grant.grant_id})),0)
 
-            -- Atomic consume increments used and revision by 1; identical retry replays without spending another use.
             tx = assert(db:begin())
             local live = assert(grants.read(tx,grant.grant_id))
             replayed, err = grants.use(tx,live,"use-1",digest_a,live.revision,"subject",now)
@@ -98,17 +93,14 @@ local function define_tests()
             assert(retry == true,retry_err)
             test.eq(live.used,1)
             test.eq(live.revision,2)
-            -- Same effect_key with a different digest conflicts.
             local conflict, conflict_err = grants.use(tx,live,"use-1",digest_b,live.revision,"subject",now)
             test.is_nil(conflict)
             test.contains(tostring(conflict_err),"CONFLICT:")
-            -- Exact expiry boundary blocks new effects while already-admitted effect still replays.
             local expired_use, expired_err = grants.use(tx,live,"use-expired",digest_a,live.revision,"subject",now + 100)
             test.is_nil(expired_use)
             test.contains(tostring(expired_err),"DENIED:")
             local expired_retry, expired_retry_err = grants.use(tx,live,"use-1",digest_a,live.revision,"subject",now + 100)
             assert(expired_retry == true,expired_retry_err)
-            -- Revocation blocks remaining uses while preserving admitted replay.
             assert(not grants.revoke(tx,live,live.revision,"person",now + 1))
             test.eq(live.state,"revoked")
             local after_revoke, revoke_use_err = grants.use(tx,live,"use-2",digest_a,live.revision,"subject",now + 2)
@@ -229,25 +221,20 @@ local function define_tests()
             assert(not grants.create(tx,grant))
             assert(tx:commit())
 
-            -- Observed state is revoked due to sealed binding, while physical row is still active.
             test.eq(assert(grants.read(db,grant.grant_id)).state,"revoked")
             test.eq(assert(db:query("SELECT state FROM bee_approval_grants WHERE grant_id = ?",{grant.grant_id}))[1].state,"active")
 
-            -- Stale revision must still conflict without mutating the grant.
             test.eq(service.execute(db,"person","grant",{operation = "revoke",grant_id = grant.grant_id,expected_revision = 2},now).code,"CONFLICT")
             test.eq(assert(db:query("SELECT state FROM bee_approval_grants WHERE grant_id = ?",{grant.grant_id}))[1].state,"active")
 
-            -- Revoking at the live revision persists revocation.
             local revoked = service.execute(db,"person","grant",{operation = "revoke",grant_id = grant.grant_id,expected_revision = 1},now)
             test.eq(revoked.ok,true,tostring(revoked.message))
             test.eq(revoked.replayed,false)
             test.eq(assert(db:query("SELECT state FROM bee_approval_grants WHERE grant_id = ?",{grant.grant_id}))[1].state,"revoked")
 
-            -- Unsealing the binding cannot resurrect the explicitly revoked grant.
             assert(db:execute("UPDATE bee_gateway_bindings SET sealed_at = NULL,expires_at = '2099-01-01T00:00:00.000Z' WHERE binding_id = ?",{binding_id}))
             test.eq(assert(grants.read(db,grant.grant_id)).state,"revoked")
 
-            -- Repeated revoke replays.
             local replayed = service.execute(db,"person","grant",{operation = "revoke",grant_id = grant.grant_id,expected_revision = 1},now)
             test.eq(replayed.ok,true,tostring(replayed.message))
             test.eq(replayed.replayed,true)

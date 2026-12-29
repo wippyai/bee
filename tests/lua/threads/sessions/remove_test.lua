@@ -1,6 +1,4 @@
--- MIT. Removing a session deletes what Bee keeps for it; its thread stays,
--- or goes with it when the removal asks for its history and no one else
--- takes part in the thread.
+-- MIT.
 local test = require("test")
 local harness = require("harness")
 local funcs = require("funcs")
@@ -36,7 +34,6 @@ local function count(statement: string, params: {unknown}): integer
     return math.floor(tonumber(rows[1].count) or -1)
 end
 
--- kept_rows counts every row Bee keeps only for session.
 local function kept_rows(session: string): integer
     local total = 0
     for _, statement in ipairs({
@@ -55,8 +52,6 @@ local function kept_rows(session: string): integer
     return total
 end
 
--- seed_session_state writes the trait, hook and carrier rows a running
--- session accumulates, so removal is proven against each of them.
 local function seed_session_state(session: string, thread: string)
     local db = harness.open()
     harness.execute(db, "INSERT INTO bee_session_traits(session_ref, trait_id, thread_id, workspace_id, declaration_json, grant_id, selected, revision) VALUES (?, 'trait', ?, ?, '{}', 'grant', 1, 1)",
@@ -70,8 +65,6 @@ local function seed_session_state(session: string, thread: string)
     harness.execute(db, "INSERT INTO bee_session_waits(wait_id, session_ref, owner_epoch, deadline_ms) VALUES (?, ?, 1, 1)",
         {harness.key(), session})
     db:release()
-    -- A carrier checkpoint belongs to an attempt the lifecycle admits; the
-    -- checkpoint alone is what removal must forget.
     db = harness.open()
     local attempt = "attempt-" .. harness.key()
     harness.execute(db, "PRAGMA foreign_keys = OFF")
@@ -83,8 +76,6 @@ local function seed_session_state(session: string, thread: string)
     db:release()
 end
 
--- with_placement runs body with the fixture placement reconcile answering
--- as handler names, then restores it.
 local function with_placement(handler: string, body: () -> ())
     local original = assert(registry.get("bee.tests.threads.sessions:removal_placement"))
     local replaced = assert(registry.get("bee.tests.threads.sessions:" .. handler))
@@ -99,8 +90,6 @@ local function with_placement(handler: string, body: () -> ())
     if not ok then error(tostring(failure)) end
 end
 
--- thread_rows counts the rows any table keeps for thread: every column that
--- names a thread, in every table the database holds.
 local function thread_rows(thread: string): integer
     local db = harness.open()
     local total = 0

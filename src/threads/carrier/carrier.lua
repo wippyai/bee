@@ -1,7 +1,6 @@
 -- MIT. Carrier operations: a fenced epoch per attempt, and one transaction
--- that commits every record derived from a slice of runner output together
--- with the checkpoint that makes acknowledging that output safe. The
--- carrier keeps nothing the checkpoint does not hold.
+-- that commits the records of a slice of runner output with the checkpoint that
+-- makes acknowledging the output safe.
 local sql = require("sql")
 local json = require("json")
 local bounds = require("bounds")
@@ -70,8 +69,7 @@ local function named(request: unknown, fields: {string}): ({[string]: unknown}?,
     if not attempt_id then return nil, nil, failure("INVALID_ARGUMENT", "attempt_id is not an identifier") end
     return object, attempt_id, nil
 end
--- claim: a new carrier epoch on a live attempt; the previous carrier's
--- subsequent commits are refused.
+-- claim opens a new carrier epoch on a live attempt and fences the previous carrier.
 function M.claim(db: sql.DB, actor: string, request: unknown): Result
     local mutation, invalid = authority.mutation(request)
     if not mutation then return invalid or failure("INVALID_ARGUMENT", "invalid request") end
@@ -114,8 +112,8 @@ local function decode_provenance(value: unknown): (Provenance?, string?)
     if not envelope or envelope < 0 or not event or event < 0 then return nil, "envelope_index and event_index must be nonnegative integers" end
     return {stream_id = stream_id, source_first_sequence = first, source_last_sequence = last, envelope_index = envelope, event_index = event}, nil
 end
--- The event key the authority derives: attempt, stream, envelope and event.
--- The chunk range is provenance, never identity.
+-- The authority derives the event key from attempt, stream, envelope and event;
+-- the chunk range is provenance.
 function M.event_key(attempt_id: string, provenance: Provenance): string
     return table.concat({"carrier", attempt_id, provenance.stream_id, tostring(provenance.envelope_index), tostring(provenance.event_index)}, ":")
 end
@@ -127,9 +125,8 @@ local function control_key(decoded: record_types.Observation): string?
     if extension.event_revision ~= revision then return "control event " .. extension.event_name .. " revision must be " .. revision end
     return nil
 end
--- named is the provider conversation a hook names. A session start, a resume
--- inside the window too, moves the agent to it; a turn reports the one it ran
--- in. Tool hooks may belong to a provider's own child session and name none.
+-- The provider conversation a hook names. A session start moves the agent to it
+-- and a turn reports the one it ran in; a child session's tool hooks name none.
 local function named_conversation(decoded: record_types.Observation): (string?, boolean)
     if decoded.type ~= "extension" or decoded.data.event_name ~= "bee.harness.hook" then return nil, false end
     local hook = bounds.object((json.decode(tostring(decoded.data.payload_json))))
@@ -158,8 +155,8 @@ local function decode_entries(value: unknown): ({Entry}?, string?)
             if problem then return nil, "records[" .. tostring(index) .. "]: " .. problem end
             if object.provenance ~= nil then return nil, "records[" .. tostring(index) .. "]: control records carry no provenance" end
         elseif source == "hook" then
-            -- What a harness reported through a hook is a typed observation
-            -- keyed by its occurrence; its raw event stays a bee control record.
+            -- A hook report is a typed observation keyed by its occurrence; its raw event
+            -- stays a bee control record.
             if decoded.type == "extension" then return nil, "records[" .. tostring(index) .. "]: a hook-sourced carrier record is a typed observation" end
             if object.provenance ~= nil then return nil, "records[" .. tostring(index) .. "]: hook records carry no stream provenance" end
         else
@@ -185,9 +182,8 @@ local function encode_checkpoint(value: unknown): (string?, string?)
     if #encoded > M.MAX_CHECKPOINT_BYTES then return nil, "checkpoint exceeds " .. tostring(M.MAX_CHECKPOINT_BYTES) .. " bytes" end
     return encoded, nil
 end
--- commit: every record and the next checkpoint in one transaction, fenced
--- by epoch and revision. Records already committed under their event keys
--- replay; the checkpoint still advances.
+-- commit stores every record and the next checkpoint in one transaction, fenced
+-- by epoch and revision. Committed event keys replay and the checkpoint advances.
 function M.commit(db: sql.DB, actor: string, request: unknown): Result
     local mutation, invalid = authority.mutation(request)
     if not mutation then return invalid or failure("INVALID_ARGUMENT", "invalid request") end
@@ -253,7 +249,7 @@ function M.commit(db: sql.DB, actor: string, request: unknown): Result
         return authority.remember(tx, actor, "carrier_commit", mutation, {attempt_id = attempt_id, carrier_epoch = epoch, checkpoint_revision = next_revision, records = committed})
     end)
 end
--- checkpoint: what the last commit stored, for a carrier resuming.
+-- checkpoint reads what the last commit stored, for a resuming carrier.
 function M.checkpoint(db: sql.DB, actor: string, request: unknown): Result
     local object, attempt_id, refused = named(request, {"thread_id", "attempt_id"})
     if not object or not attempt_id then return refused or failure("INVALID_ARGUMENT", "invalid request") end

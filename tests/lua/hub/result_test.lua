@@ -1,4 +1,4 @@
--- MIT. Resolver failures remain definite across the Hub boundary.
+-- MIT.
 local test = require("test")
 local hub_result = require("hub_result")
 local function define_tests()

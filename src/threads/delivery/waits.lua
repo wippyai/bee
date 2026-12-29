@@ -1,7 +1,6 @@
--- MIT. thread_wait: check, subscribe to the thread's commit events, check
--- again, wait for an event or the deadline, and check once more before
--- reporting a timeout (commits.await). No transaction spans a wait; an event is a hint that
--- the check decides.
+-- MIT. thread_wait: check, subscribe to the thread's commit events, check again,
+-- wait for an event or the deadline, and check once more before a timeout
+-- (commits.await). Waiting happens outside transactions.
 local sql = require("sql")
 local commits = require("commits")
 local bounds = require("bounds")
@@ -21,8 +20,8 @@ local function failure(code: string, message: string): Result
     return transaction.failure(code, message)
 end
 local storage = transaction.statement_failure
--- Phase A: one transaction that claims what is pending and pages what is
--- new. Only a nonempty outcome is remembered under the wait's key.
+-- One transaction claims what is pending and pages what is new. A nonempty
+-- outcome is remembered under the wait's key.
 local function check(db: sql.DB, actor: string, mutation: authority.Mutation, wait: Wait, digest: string, final: boolean): Result
     return transaction.write(db, function(tx: sql.Transaction): Result
         local head, incarnation, stop = claims.open_for_claim(tx, actor, "wait", mutation)
@@ -58,10 +57,7 @@ end
 local function pending(result: Result): boolean
     return result.ok and not result.replayed and type(result.value) == "table" and (result.value).status == "empty"
 end
--- Phase A for a read-only change-wait: one read transaction that reports
--- whether the thread has moved past the caller's cursor. It claims
--- nothing and writes nothing; a viewer learns only that there is more to
--- page, never taking an obligation.
+-- One read transaction reporting whether the thread moved past the cursor.
 local function watch_check(db: sql.DB, actor: string, thread_id: string, after: integer): Result
     return transaction.read(db, function(tx: sql.Transaction): Result
         local head, member, denied = authority.membership(tx, thread_id, actor)
@@ -84,15 +80,12 @@ local function await(thread_id: string, wait_ms: integer, pending: (Result) -> b
         return failure("INTERNAL", message)
     end)
 end
--- watch: a bounded, read-only wait for the thread to move past a cursor. It
--- hears the same commit events as wait, but every check is a read and no
--- obligation is ever claimed, so a viewer's reading leaves delivery state and
--- history unchanged.
+-- A bounded read-only wait for the thread to move past a cursor; delivery state
+-- stays as it is.
 function M.watch(db: sql.DB, actor: string, request: unknown): Result
     local object = bounds.object(request)
     if not object then return failure("INVALID_ARGUMENT", "request must be an object") end
-    -- caller_node_id is the node the Threads service authenticated for a
-    -- forwarded request.
+    -- The node the Threads service authenticated for a forwarded request.
     local unknown_field = bounds.fields(object, {"thread_id", "after_sequence", "wait_ms", "transport_budget_ms", "caller_node_id"})
     if unknown_field then return failure("INVALID_ARGUMENT", unknown_field) end
     if object.caller_node_id ~= nil and not bounds.id(object.caller_node_id) then

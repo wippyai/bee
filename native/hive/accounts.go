@@ -48,9 +48,8 @@ var accountProviders = map[string]accountProvider{
 	},
 }
 
-// RealUserHome returns the OS user's real home directory (from BEE_USER_HOME,
-// /etc/passwd via os/user, or HOME fallback), so existing ~/.agy-profiles/*
-// and ~/.gemini/antigravity-cli are found even when invoked from an agyp shell.
+// RealUserHome returns the OS user's home (BEE_USER_HOME, passwd or HOME), so
+// existing agy profiles are found from an agyp shell.
 func RealUserHome() string {
 	if override := strings.TrimSpace(os.Getenv(userHomeEnv)); override != "" && filepath.IsAbs(override) {
 		return filepath.Clean(override)
@@ -64,9 +63,8 @@ func RealUserHome() string {
 	return ""
 }
 
-// AccountsDir returns the machine-level directory holding isolated official
-// provider account homes. When BEE_ACCOUNTS_ROOT is set, that absolute path is
-// used; otherwise it lives beside the machine's hive under os.UserConfigDir().
+// AccountsDir holds isolated provider account homes: BEE_ACCOUNTS_ROOT, else
+// beside the machine's hive under os.UserConfigDir().
 func AccountsDir() (string, error) {
 	if override := strings.TrimSpace(os.Getenv(accountsRootEnv)); override != "" {
 		if !filepath.IsAbs(override) {
@@ -81,7 +79,6 @@ func AccountsDir() (string, error) {
 	return filepath.Join(config, "bee", accountsDirName), nil
 }
 
-// ValidateAccountName checks that name is a safe single-segment account label.
 func ValidateAccountName(name string) error {
 	if name == "default" {
 		return errors.New(`account name "default" is reserved for the machine login`)
@@ -92,7 +89,6 @@ func ValidateAccountName(name string) error {
 	return nil
 }
 
-// AccountHome returns the Bee-managed isolated HOME directory for (provider, name).
 func AccountHome(root, provider, name string) (string, error) {
 	if _, ok := accountProviders[provider]; !ok {
 		return "", fmt.Errorf("unsupported account provider %q (supported: agy)", provider)
@@ -103,7 +99,7 @@ func AccountHome(root, provider, name string) (string, error) {
 	return filepath.Join(root, provider, name), nil
 }
 
-// AccountStatus summarizes one configured account without reading token bytes.
+// AccountStatus summarizes a configured account from metadata.
 type AccountStatus struct {
 	Provider string
 	Name     string
@@ -111,8 +107,7 @@ type AccountStatus struct {
 	Source   string // "bee" or "host:<path>"
 }
 
-// AccountSignedIn checks whether any official login token file exists for the
-// account. It checks file metadata only and never reads token bytes.
+// AccountSignedIn checks for a login token file by metadata only.
 func AccountSignedIn(home, provider string) bool {
 	spec, ok := accountProviders[provider]
 	if !ok {
@@ -127,9 +122,8 @@ func AccountSignedIn(home, provider string) bool {
 	return false
 }
 
-// ResolveAgyAccountHome returns the existing official account home for name,
-// preferring an already signed-in Bee account, then an existing ~/.agy-profiles/<name>
-// profile, and finally the user's real ~/.gemini/antigravity-cli for "a".
+// ResolveAgyAccountHome returns name's home: a signed-in Bee account, an
+// ~/.agy-profiles/<name> profile, or ~/.gemini/antigravity-cli for "a".
 func ResolveAgyAccountHome(root, userHome, name string) (home string, source string, err error) {
 	beeHome, err := AccountHome(root, "agy", name)
 	if err != nil {
@@ -152,14 +146,12 @@ func ResolveAgyAccountHome(root, userHome, name string) (home string, source str
 	return beeHome, "bee", nil
 }
 
-// ListAccounts returns configured accounts for provider (or all supported
-// providers when provider is empty), including existing host ~/.agy-profiles/*
-// and ~/.gemini/antigravity-cli ("a") accounts so users never need to re-auth.
+// ListAccounts lists configured accounts of provider (all when empty), including
+// existing host agy accounts.
 func ListAccounts(root, provider string) ([]AccountStatus, error) {
 	return ListAccountsWithUserHome(root, RealUserHome(), provider)
 }
 
-// ListAccountsWithUserHome lists Bee-managed and existing host accounts under userHome.
 func ListAccountsWithUserHome(root, userHome, provider string) ([]AccountStatus, error) {
 	var providers []string
 	if provider != "" {
@@ -260,7 +252,6 @@ func runProviderAuth(ctx context.Context, home, executable string, args []string
 	return cmd.Run()
 }
 
-// RunAccountCommand handles `bee account <login|list|logout> ...`.
 func RunAccountCommand(ctx context.Context, root string, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
 		return errors.New("bee account: usage: bee account login agy NAME [--no-browser] | bee account list [agy] | bee account logout agy NAME")

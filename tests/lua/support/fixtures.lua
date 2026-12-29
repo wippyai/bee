@@ -1,5 +1,4 @@
--- MIT. Typed views of fixture lists a suite asserts over: each helper fails
--- the case when the value is not the list it expects.
+-- MIT.
 local bounds = require("bounds")
 local registry = require("registry")
 local sql = require("sql")
@@ -208,7 +207,6 @@ function M.count(list: {string}, wanted: string): integer
     end
     return total
 end
--- at reads the value a dotted path names in an untyped reply.
 function M.at(value: unknown, path: string): unknown
     local found: unknown = value
     for name in path:gmatch("[^.]+") do found = type(found) == "table" and found[name] or nil end

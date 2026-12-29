@@ -1,5 +1,4 @@
--- MIT. Machine names come from the cluster's gossip: one name per machine, the
--- same on every node, and a name two machines claim is told apart by machine id.
+-- MIT.
 local test = require("test")
 local machines = require("machines")
 

@@ -1,9 +1,6 @@
--- MIT. One-shot notices. A member asks the owner to tell it once, on its own
--- thread, when an action it may read ends a turn or an attempt. The owner
--- commits that notification after the ending record lands, under the
--- watcher's own identity and the notice's key, so a repeated check or a
--- replayed registration never tells twice. A watcher that cannot
--- receive on its thread has its notice cancelled rather than delivered.
+-- MIT. One-shot notices: a member asks to be told on its thread when an action it
+-- may read ends a turn or attempt. The notice key makes delivery happen once. A
+-- watcher that cannot receive has its notice cancelled.
 local sql = require("sql")
 local uuid = require("uuid")
 local bounds = require("bounds")
@@ -24,9 +21,8 @@ local function failure(code: string, message_text: string): Result
     return transaction.failure(code, message_text)
 end
 local storage = transaction.statement_failure
--- Whether a committed record ends a turn or an attempt of its action: a
--- turn.end or a stream turn signal that ended closes a turn; a receipt or an
--- observed execution exit closes the attempt. Pure.
+-- Whether a record ends a turn or attempt of its action: a turn end, a receipt or
+-- an observed execution exit. Pure.
 function M.ending(stored: record_types.Record): Ending?
     if stored.kind == "turn.end" then
         return {what = "turn", outcome = (stored.body).outcome}
@@ -48,9 +44,8 @@ local function text_of(action_id: string, ending: Ending): string
     if ending.what == "turn" then return "Action " .. action_id .. " ended its turn." end
     return "Action " .. action_id .. " exited."
 end
--- Commits the notification on the watcher's thread, or cancels the notice
--- when the watcher cannot receive there. Returns the watcher thread
--- when a record was committed.
+-- Commits the notification, or cancels the notice; returns the watcher thread
+-- when a record committed.
 local function deliver(tx: sql.Transaction, notice: reader.Notice, cause: record_types.Record, ending: Ending): (string?, Result?)
     local head, head_err = reader.head(tx, notice.watcher_thread_id)
     if head_err then return nil, storage(head_err) end
@@ -77,9 +72,8 @@ local function deliver(tx: sql.Transaction, notice: reader.Notice, cause: record
     if fire_err then return nil, storage(fire_err) end
     return notice.watcher_thread_id, nil
 end
--- Scans the target action's records after the notice's cursor; the first
--- ending record delivers the notice, otherwise the cursor advances past
--- what was scanned.
+-- Scans the action's records after the cursor: the first ending record delivers,
+-- otherwise the cursor advances.
 local function settle(tx: sql.Transaction, notice: reader.Notice): (string?, Result?)
     if notice.target_attempt_id and not notice.target_action_id then
         local attempt, attempt_err = reader.attempt(tx, notice.target_thread_id, notice.target_attempt_id)
@@ -124,14 +118,10 @@ local function settle(tx: sql.Transaction, notice: reader.Notice): (string?, Res
     end
     return nil, nil
 end
--- fire: settles pending notices that watch actions on one thread, or on
--- every thread when none is named, in one owner transaction. The Threads
--- service runs it after records commit on the target thread and when it
--- starts. Each delivered notice is a record on its watcher's thread, which
--- announces itself like any commit.
+-- Settles pending notices of one thread, or of all, in one owner transaction, at
+-- start and after commits.
 function M.fire(db: sql.DB, target_thread_id: string?): string?
-    -- Most commits watch nothing; a read decides that without taking the
-    -- store's write lock.
+    -- A read first avoids the store's write lock when nothing is watched.
     local waiting = transaction.read(db, function(tx: sql.Transaction): Result
         local pending, pending_err = reader.pending_notices(tx, target_thread_id, 1)
         if not pending then return storage(pending_err or "read pending notices") end
@@ -151,16 +141,13 @@ function M.fire(db: sql.DB, target_thread_id: string?): string?
     if not result.ok then return result.message or "fire notices" end
     return nil
 end
--- notify: registers a notice on the caller's own thread for an action of a
--- thread the caller may read. The recipient action, when named, must be
--- the caller's own action on its thread. An action with no live attempt
--- has already ended, so its latest settlement is delivered at once.
+-- Registers a notice for an action of a readable thread. A named recipient action
+-- is the caller's own. An already ended action delivers its settlement at once.
 function M.notify(db: sql.DB, actor: string, request: unknown): Result
     local mutation, invalid = authority.mutation(request)
     if not mutation then return invalid or failure("INVALID_ARGUMENT", "invalid request") end
     local object = bounds.object(request) or {}
-    -- caller_node_id is the node the Threads service authenticated for a
-    -- forwarded request.
+    -- The node the Threads service authenticated for a forwarded request.
     local unknown_field = bounds.fields(object, {"thread_id", "idempotency_key", "target_thread_id", "target_action_id", "target_attempt_id", "watcher_action_id", "caller_node_id"})
     if unknown_field then return failure("INVALID_ARGUMENT", unknown_field) end
     if object.caller_node_id ~= nil and not bounds.id(object.caller_node_id) then

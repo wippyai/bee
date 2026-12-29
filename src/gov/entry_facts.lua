@@ -1,7 +1,5 @@
 -- SPDX-License-Identifier: MIT
--- What an entry declares, decoded once from its registry form as the runtime
--- reads it: identity, authority, startup and what it reaches. Admission alone
--- judges these facts.
+-- What an entry declares, decoded once as the runtime reads it; admission judges it.
 local funcs = require("funcs")
 local bounds = require("bounds")
 local canonical = require("canonical")
@@ -40,7 +38,7 @@ end
 
 local namespace_of = M.namespace_of
 
--- Optional Lua syntax check via bee.gov:source_load (eval_runner).
+-- Optional Lua syntax check through bee.gov:source_load.
 local function check_lua_source(source: string): string?
     local raw, err = funcs.call("bee.gov:source_load", {source = source})
     if err then return nil end
@@ -63,8 +61,7 @@ local function format_syntax_error(id: string, source: string, err: string): str
     return message
 end
 
--- An authority field is a list of names; any other shape reads as no
--- authority, so it is refused instead of skipped.
+-- A non-list authority field is refused.
 local function authority_names(id: string, field: string, raw: unknown): ({string}?, Refusal?)
     if raw == nil then return {}, nil end
     local rows = bounds.array(raw, 256)
@@ -82,10 +79,8 @@ local function authority_names(id: string, field: string, raw: unknown): ({strin
     return names, nil
 end
 
--- fields reads an object that decides authority. The runtime matches field
--- names in any letter case and, when an entry starts, fills in ${env:...}
--- values and *_env fields; content that relies on either is refused, since it
--- would run with other values than the ones judged here.
+-- The runtime matches field names case-insensitively and expands ${env:} and
+-- *_env at start, so content relying on either is refused.
 local function fields(id: string, label: string, raw: unknown, fixed: boolean): (Object?, Refusal?)
     local object = raw == nil and {} or bounds.object(raw)
     local problem = not object and "must be an object" or nil
@@ -101,7 +96,7 @@ local function fields(id: string, label: string, raw: unknown, fixed: boolean): 
     return object, nil
 end
 
--- The identities Bee looks a driver up by, which an entry takes.
+-- The identities Bee looks a driver up by.
 function M.identity_claims(meta: Object, data: Object): {string}
     local claims: {string} = {}
     local function claim(label: string, value: unknown)
@@ -132,8 +127,7 @@ function M.policy(raw: Object): Policy
     }
 end
 
--- named reports whether a rule's action or resource names one of names: one of
--- them exactly, or a pattern narrower than everything that matches one.
+-- Whether a rule names one of names exactly or by a narrower pattern.
 local function named(value: string, names: {string}): boolean
     if value == "*" then return false end
     local pattern = "^" .. value:gsub("[^%w*]", "%%%0"):gsub("%*", ".*") .. "$"
@@ -143,14 +137,13 @@ local function named(value: string, names: {string}): boolean
     return false
 end
 
--- The service list reads the supervisor, which holds services' raw error text.
+-- The service list reads the supervisor, holding raw error text.
 local DIAGNOSTIC_ACTIONS = {"bee.diagnostics.read", "bee.diagnostics.record", "bee.processes.services"}
 local DIAGNOSTIC_RESOURCES = {"bee.diagnostics:recent", "bee.diagnostics:record", "bee:diagnostics_files",
     "bee.apps.processes:services"}
 
--- diagnostics_authority is what of the authority over raw failure causes a rule
--- names. The person's shell alone holds it, so content that names it is
--- refused. A rule over everything names none of it and is broad authority.
+-- Failure-cause authority belongs to the person's shell; content naming it is
+-- refused. A match-all rule is broad authority.
 function M.diagnostics_authority(policy: Policy): string?
     if policy.effect == "deny" then return nil end
     for _, action in ipairs(policy.actions) do
@@ -162,8 +155,7 @@ function M.diagnostics_authority(policy: Policy): string?
     return nil
 end
 
--- covers reports whether a rule's list reaches name; an empty list is
--- everything.
+-- An empty list covers everything.
 local function covers(list: {string}, name: string): boolean
     for _, value in ipairs(list) do
         if value == "*" or named(value, {name}) then return true end
@@ -171,8 +163,7 @@ local function covers(list: {string}, name: string): boolean
     return #list == 0
 end
 
--- reaches_causes reports whether a rule that names no diagnostics authority
--- still lets its holder read the kept causes, so the person approving it is told.
+-- Whether a rule reads kept causes without naming diagnostics, so the person is told.
 function M.reaches_causes(policy: Policy): boolean
     if policy.effect == "deny" then return false end
     return (covers(policy.actions, "fs.get") or covers(policy.actions, "bee.diagnostics.read"))
@@ -182,9 +173,8 @@ end
 local LAUNCH_TYPES: {[string]: boolean} = {["bee.launch_definition"] = true, ["bee.launch_policy"] = true}
 local RUNS: {[string]: string} = {["http.endpoint"] = "func", ["process.service"] = "process"}
 
--- The fields that place an entry on the host or connect it to something
--- outside its package, each with the power it takes: refs name an entry, which
--- may be the package's own.
+-- Fields placing an entry on the host or connecting it outside its package, each
+-- with its power; refs may name own entries.
 type Reach = {field: string, power: string, ref: boolean?, meta: boolean?, list: boolean?}
 local MIDDLEWARE: Reach = {field = "middleware", power = "middleware", list = true}
 local REACH: {[string]: {Reach}} = {
@@ -211,7 +201,7 @@ function M.read(entry: artifact.Entry, pkg: string, check_source: boolean?): (En
     local mods, mods_err = authority_names(entry.id, "modules", data.modules)
     if not mods then return nil, mods_err end
 
-    -- A registry.entry runs nothing: only an object there reads as security.
+    -- Only an object in a registry.entry reads as security.
     local function scoped(raw: unknown): unknown return entry.kind == "registry.entry" and bounds.object(raw) or (entry.kind ~= "registry.entry" and raw or nil) end
     local lc, lc_err = fields(entry.id, "lifecycle", scoped(data.lifecycle), true)
     if not lc then return nil, lc_err end
@@ -258,7 +248,7 @@ function M.read(entry: artifact.Entry, pkg: string, check_source: boolean?): (En
         end
     end
 
-    -- An endpoint or a service runs the function it names.
+    -- An endpoint or service runs the function it names.
     local runs: {string} = {}
     local run_field = RUNS[entry.kind]
     local run = run_field and data[run_field] or nil
@@ -281,7 +271,7 @@ function M.read(entry: artifact.Entry, pkg: string, check_source: boolean?): (En
         end
     end
 
-    -- A store keeps its data in the database it names.
+    -- A store keeps data in the named database.
     local databases: {{of: string, ref: string?}} = {}
     if entry.kind == "store.sql" then
         local named, named_err = authority_names(entry.id, "database", data.database ~= nil and {data.database} or nil)
@@ -323,8 +313,7 @@ function M.read(entry: artifact.Entry, pkg: string, check_source: boolean?): (En
     local cfg_lst, cfg_emp, cfg_err = artifact.config_shapes(data)
     if not cfg_lst or not cfg_emp then return nil, M.refusal("INVALID", entry.id, cfg_err or "entry configuration shape is invalid") end
 
-    -- What a launch declares: the fields it sets, the entries it runs under
-    -- and the logins it asks for.
+    -- A launch's set fields, run entries and requested logins.
     local launch_fields: {string}, launch_refs: {string}, logins: {string}, executables: {string} = {}, {}, {}, {}
     if LAUNCH_TYPES[inc.meta_type or ""] then
         for field, value in pairs(data) do

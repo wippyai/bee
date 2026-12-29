@@ -64,8 +64,7 @@ function M.prepare(io: IO, selected: Selection): (Receipt?, string?)
     io.progress("Docker network and Bee gateway ready")
     return receipt, nil
 end
--- decided grants the requester the exact environment the person approved,
--- until it is revoked.
+-- Grants exactly the environment the person approved, until revoked.
 function M.decided(issue: grants.Issue, request: ended.Ended): string?
     if request.outcome ~= "approved" then return nil end
     local network = bounds.id(request.payload.network)

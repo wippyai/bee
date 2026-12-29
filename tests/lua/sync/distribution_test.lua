@@ -1,8 +1,4 @@
--- MIT. Distribution of exported feeds: a version appended to an exported feed
--- reaches each receiver route as soon as that receiver is ready, whatever
--- the others do, driven by the feed's committed changes; a destination behind
--- the feed's window receives the live versions of a pinned snapshot; the
--- node's receiver route accepts only versions the calling node owns.
+-- MIT.
 local test = require("test")
 local registry = require("registry")
 local completion = require("completion")
@@ -51,7 +47,6 @@ local function opened(events_capacity: integer?): sync.Store
     return store
 end
 
--- publish makes a version available on this node, then appends it to its feed.
 local function publish(store: sync.Store, feed: string, key: string, content: string): version.Descriptor
     local item = descriptor(store.owner, feed, key, content)
     local replica_store = assert(replicas.open())
@@ -98,7 +93,6 @@ local function start_peer(name: string)
     assert(changes:apply())
 end
 
--- next_event waits for an event on inbox that accept takes.
 local function next_event(inbox: unknown, label: string, accept: (unknown) -> boolean): {[string]: unknown}
     local subscription = inbox :: channel.Channel
     local deadline = time.after("10s")
@@ -110,7 +104,6 @@ local function next_event(inbox: unknown, label: string, accept: (unknown) -> bo
     end
 end
 
--- received waits until each peer announces it holds version key.
 local function received(inbox: unknown, peers: {string}, key: string): {[string]: string}
     local digests: {[string]: string} = {}
     local missing = #peers
@@ -127,7 +120,6 @@ local function received(inbox: unknown, peers: {string}, key: string): {[string]
     return digests
 end
 
--- distributed waits until distribution reports each route reached cursor.
 local function distributed(inbox: unknown, routes: {string}, reached: integer)
     local seen: {[string]: boolean} = {}
     local missing = #routes
@@ -143,8 +135,6 @@ local function distributed(inbox: unknown, routes: {string}, reached: integer)
     end)
 end
 
--- receive serves a replica receipt as this node's supervisor hands it over
--- when another node's supervisor relays it; the test speaks for its own node.
 local function receive(input: {[string]: unknown}): {[string]: unknown}
     local reply = peer_route.receive({op = "receive", args = input, caller = "{" .. node() .. "@bee:workers|0x1}",
         reply_topic = "bee.tests.sync.relayed", expires = 0, peer = node()})

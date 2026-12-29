@@ -1,4 +1,4 @@
--- MIT. Provider launch behaviour.
+-- MIT.
 local test = require("test")
 local carrier_fixtures = require("carrier_fixtures")
 local principals = require("principals")
@@ -29,7 +29,6 @@ local function define_tests()
         local workspace = fixture.prepare()
         test.it("refuses a launch the driver widens past what the person's policy names", function()
             local plain = carrier_io(workspace)
-            -- widened plans and prepares the launch a driver returns with changes of its own.
             local function widened(changes: {[string]: unknown}): string?
                 local admitted = value(call("bee.tests.harness.launch:admit", {request_id = fresh("driver-attack"), definition_ref = DEFINITION,
                     workspace_id = workspace, brief = "ping"}))
@@ -68,7 +67,6 @@ local function define_tests()
                 local boxed = carrier_fixtures.request(admitted.request)
                 boxed.choice.placement.kind = "container"
                 boxed.choice.placement_binding.placement_kind = "docker"
-                -- No bridge listener serves this node, so the plan is refused.
                 local planned, refused = planning.plan(carrier_io(workspace), boxed)
                 test.is_true(planned == nil)
                 test.contains(tostring(refused), "gateway listener is ")
@@ -308,16 +306,11 @@ local function define_tests()
             changed_policy.prepare_options = {sandbox = "read-only"}
             local ok, failure = pcall(function()
                 local workspace_id, saved_id = workspace, fresh("named-profile")
-                -- The named profile file lives in a throwaway Codex home, never
-                -- the owner's. Only existence is checked; the suite writes it.
                 local root = shell("pwd"):gsub("%s+$", "")
                 local codex_home = root .. "/.wippy/named-profile-" .. saved_id .. "/.codex"
                 shell("mkdir -p " .. codex_home)
-                -- shell() wraps this in sh -c '...'; a single-quoted printf
-                -- would close that wrapper and write nothing.
+                -- shell() wraps in sh -c '...', so printf avoids single quotes.
                 shell("printf \"model = \\\"fixture\\\"\\n\" > " .. codex_home .. "/fixture-profile.config.toml")
-                -- The throwaway home is committed with the policy, so the
-                -- prepared launch never falls back to the runner's own home.
                 changed_policy.environment = {CODEX_HOME = codex_home}
                 changed_policy.environment_refs = nil
                 definition_entry.data = changed_definition
@@ -342,7 +335,6 @@ local function define_tests()
                 local io = carrier_io(workspace)
                 local planned, plan_error = planning.plan(io, carrier_fixtures.request(admitted.request))
                 if not planned then error(tostring(plan_error)) end
-                -- Codex layers the named profile on its base user config.
                 test.eq(planned.launch.argv[1], "--profile")
                 test.eq(planned.launch.argv[2], "fixture-profile")
                 value(call("bee.tests.harness:record_attempt", admitted.request))
@@ -355,8 +347,6 @@ local function define_tests()
                 db:release()
                 if not stored then error(tostring(stored_error)) end
                 if not stored.delivery then error("configuration delivery missing") end
-                -- Bee's scoped MCP and hooks still arrive, layered on the named
-                -- profile by a later -c override.
                 local has_bee_mcp, has_bee_hooks = false, false
                 for _, argument in ipairs(stored.delivery.arguments) do
                     if argument:find("mcp_servers.bee=", 1, true) then has_bee_mcp = true end

@@ -1,19 +1,11 @@
--- MIT. The Sync service: one process per node that receives immutable
--- replicas other nodes deliver and distributes this node's exported feeds.
+-- MIT. The Sync service: receives replicas and distributes exported feeds.
 --
--- Receipt: operations arrive only from this node's Hive supervisor with the
--- caller's authenticated PID. The caller's node becomes the actor of the
--- replica receive operation, and the peer policy lets that actor deliver only
--- replicas its own node owns. Receipt writes into an inert cache only.
+-- Receipt: only from the Hive supervisor with the caller's PID; the caller's node
+-- becomes the actor and may deliver its own replicas into an inert cache.
 --
--- Distribution runs one worker per destination. A worker runs when something
--- can move its destination forward: an event committed to an exported feed of
--- this node (the feeds' change capture), a node joining or leaving the hive, a
--- registry change to exports or receiver routes, and the service's own start.
--- A request to a receiver that is restarting waits at its node's supervisor
--- until the receiver is ready. Another node is a destination while its
--- receiver holds its hive-wide name; until it does, the worker waits for that
--- name. Each run is announced on the event bus as DISTRIBUTED with the cursor
+-- Distribution: a worker per destination runs on a feed commit, hive join or
+-- leave, export or route change and start, waits for the receiver's hive name and
+-- announces DISTRIBUTED with the cursor.
 -- the destination reached.
 local worker = require("worker")
 local process = require("process")
@@ -34,11 +26,9 @@ type Worker = {destination: distributor.Destination, name: string, wake: channel
 
 local CHANGES = "bee:changes"
 local DISTRIBUTED = "distributed"
--- WAIT_SLICE bounds one wait for a receiver's name; the worker waits again
--- until the name is bound or the destination is gone.
+-- One bounded wait for a receiver's name.
 local WAIT_SLICE = "60s"
 
--- changes opens the capture of events committed to Sync feeds.
 local function changes()
     local stream, err = cdc.stream(CHANGES, {tables = {"bee_sync_events"}, ops = {"insert"}})
     if not stream then error("capture sync feed changes: " .. tostring(err)) end
@@ -53,8 +43,7 @@ local function load(): ({[string]: distributor.Export}?, string?)
     return exports, nil
 end
 
--- idle keeps an in-memory client's Sync service without serving: a client keeps
--- no feeds and no store of its own.
+-- A client's service idles.
 local idle = worker.idle
 
 local function main()
@@ -78,8 +67,7 @@ local function main()
     local exports = assert(load())
     local workers: {[string]: Worker} = {}
 
-    -- reachable waits until a remote worker's receiver holds its hive-wide
-    -- name, and reports false when the worker stops first.
+    -- False when the worker stops first.
     local function reachable(worker: Worker): boolean
         if worker.destination.node == node then return true end
         local name = worker.name .. "/" .. worker.destination.node
@@ -117,8 +105,7 @@ local function main()
         channel.select({worker.wake:case_send(true), default = true})
     end
 
-    -- destinations lists every receiver route on every other node, and the
-    -- receiver routes on this node other than its own store.
+    -- Receiver routes of other nodes, and local ones beyond the own store.
     local function destinations(): ({[string]: Worker}?, string?)
         local nodes: {string} = {node}
         if protocol.clustered() then
@@ -141,8 +128,6 @@ local function main()
         return found, nil
     end
 
-    -- refresh starts workers for new destinations, stops those of removed
-    -- ones and wakes every worker.
     local function refresh(): string?
         local found, found_error = destinations()
         if not found then return found_error end
@@ -176,8 +161,7 @@ local function main()
         if inspections then cases[#cases + 1] = inspections:case_receive() end
         local selected = channel.select(cases)
         if selected.channel == inspections then
-            -- An inspection settles the registry changes already queued and
-            -- reports to the seam, which answers once every worker is idle.
+            -- An inspection settles queued registry changes and reports once workers idle.
             while true do
                 local change = channel.select({registry_changes:case_receive(), default = true})
                 if change.default then break end

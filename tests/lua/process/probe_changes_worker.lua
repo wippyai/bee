@@ -1,5 +1,4 @@
--- MIT. A worker following one table's commits; its second pass is held until
--- the suite releases it, while commits pile up behind it.
+-- MIT. Follows one table; the second pass is held while commits pile up.
 local process = require("process")
 local worker = require("worker")
 local function main(suite: string)

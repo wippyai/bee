@@ -1,5 +1,4 @@
--- MIT. Cancellation stops the admitted placement attempt and reports only
--- evidence placement can prove.
+-- MIT. Stops the admitted placement attempt and reports placement's evidence.
 local bounds = require("bounds")
 local funcs = require("funcs")
 local security = require("security")
@@ -47,16 +46,14 @@ local function evidence(summary: string, attempt_id: string, state: string?, exi
     return {summary = summary, artifacts = artifacts}
 end
 
--- owner_actor restores the placement owner a session route names; placement
--- answers only the owner of an attempt.
+-- Placement answers only the owner of an attempt.
 local function owner_actor(route: journal.Route): (security.Actor?, string?)
     local actor, actor_error = security.new_actor(route.owner_id, {workspace_id = route.workspace_id})
     if not actor then return nil, "placement owner cannot be restored: " .. tostring(actor_error) end
     return actor, nil
 end
 
--- quiet reports whether placement proves the attempt's process alive with no
--- work of its own; anything it cannot prove is not quiet.
+-- Whether placement proves the process alive with no work of its own.
 function M.quiet(route: journal.Route, attempt_id: string): boolean
     local placement, actor = route.placement_methods, owner_actor(route)
     if not placement or not actor or not placement.activity then return false end

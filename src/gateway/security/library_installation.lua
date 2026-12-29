@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: MIT
--- Bound Hub requests for governed applications use the unified bee.gov destination.
+-- Bound Hub requests for governed applications use the bee.gov destination.
 local bounds = require("bounds")
 local installation = require("installation")
 local canonical = require("canonical")
@@ -9,7 +9,7 @@ local M = {}
 
 type Object = {[string]: unknown}
 type Reply = {ok: boolean, value: unknown, error: {code: string, message: string}?}
-type Binding = {binding_id: string, subject: string, action_id: string, attempt_id: string, thread_id: string, workspace_id: string?}
+type Binding = {binding_id: string, subject: string, action_id: string, attempt_id: string, thread_id: string, workspace_id: string}
 type Call = (Object) -> Reply
 
 local function fail(code: string, message: string): Reply

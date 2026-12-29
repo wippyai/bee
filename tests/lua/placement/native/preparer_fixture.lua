@@ -1,4 +1,4 @@
--- MIT. Host-selected preparer fault fixture.
+-- MIT.
 local registry = require("registry")
 local process = require("process")
 local M = {}

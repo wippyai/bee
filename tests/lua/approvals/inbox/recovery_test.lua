@@ -1,10 +1,4 @@
--- MIT. The local approvals presentation under interruption, against the
--- real owner and thread: one decision survives an interrupted delivery and
--- a restarted owner and inbox with the delivery replayed once; a page that
--- never arrived advances no cursor and a replayed page repeats nothing;
--- execution authority revoked after approval is refused without rewriting
--- the decision; and a headless owner restart with no inbox open recovers
--- requests, decisions and pending delivery on its own.
+-- MIT.
 local shared_authority = require("shared_authority")
 local test = require("test")
 local principals = require("principals")
@@ -72,8 +66,6 @@ local function install_policy()
     local applied, err = changes:apply()
     if not applied then error("install approver policy: " .. tostring(err)) end
 end
--- A request bound to a prepared attempt on a thread, so the owner projects
--- it and its decision onto that thread.
 local function file_on_thread(workspace: string): (string, string, string)
     local thread_id = thread_harness.thread(launcher, "Approvals")
     local action_id, attempt_id = "a-" .. key():sub(1, 8), "t-" .. key():sub(1, 8)
@@ -145,8 +137,7 @@ local function restart(name: string)
         if not selected.ok or selected.channel == deadline then error(name .. " did not come back") end
     end
 end
--- While the test holds PAUSED, the owner worker announces and delivers
--- nothing, whether it keeps running or its supervisor restarts it.
+-- While the test holds PAUSED, the owner worker announces and delivers nothing, across restarts.
 local PAUSED = "bee.test.approvals.delivery_paused"
 local function interrupt_delivery()
     assert(process.registry.register(PAUSED))
@@ -215,12 +206,10 @@ local function define_tests()
             refresh(state, owner)
             open(state, owner, approval_id)
             local reopened = model.new({workspace})
-            -- Delivery is interrupted when the decision commits.
             interrupted(function()
                 decide(state, owner, "approved")
                 test.eq((assert(bounds.object(state.detail))).decision, "approved")
                 wait_for_no_more_records(thread_id, 2)
-                -- The owner worker and the inbox both restart.
                 restart(WORKER)
                 refresh(reopened, owner)
                 open(reopened, owner, approval_id)
@@ -258,7 +247,6 @@ local function define_tests()
             test.is_true(advanced >= 1)
             open(state, flaky, approval_id)
             decide(state, flaky, "approved")
-            -- The same pages delivered again change nothing.
             model.reset_cursor(state, workspace)
             refresh(state, flaky)
             test.eq(#model.rows(state), 1)

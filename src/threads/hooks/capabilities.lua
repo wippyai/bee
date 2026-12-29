@@ -1,5 +1,5 @@
 -- MIT. A driver's hook semantics come from its bee.driver_hooks declaration,
--- found by meta.driver_id. A driver without one answers no hook point.
+-- found by meta.driver_id. A driver without one has no hook points.
 local registry = require("registry")
 local bounds = require("bounds")
 local hook_limits = require("hook_limits")
@@ -14,14 +14,12 @@ type Capability = {point: string, supported: boolean, allowed_results: {string},
 type Point = {results: {string}, reason: string, transport: string?}
 type McpMeta = {hook: {string}, model: {string}}
 -- response: the bee.driver_hook_response entry that shapes the driver's answers.
--- host: the host answers the driver's hook points in process, over no transport.
--- reader: the function that reads the driver's hook stdin as the Bee payload
--- for a hook command whose event the driver qualifies with its id.
--- prompt_sources: the session start sources after which the agent waits at its
--- prompt; a driver whose session start does not prove that names none.
--- prompt_states: the agent states of the driver's Status reports after which the
--- agent waits at its prompt (ready) or on a screen only the person answers
--- (waiting).
+-- host: the host answers the driver's hook points in process.
+-- reader: reads the driver's hook stdin as the Bee payload for a hook command
+-- whose event the driver qualifies with its id.
+-- prompt_sources: session start sources after which the agent waits at its prompt.
+-- prompt_states: Status report states after which the agent waits at its prompt
+-- (ready) or on a screen only the person answers (waiting).
 type PromptStates = {ready: {string}, waiting: {string}}
 type PromptFact = "ready" | "waiting" | "busy"
 type Declaration = {
@@ -50,8 +48,7 @@ local function transport(raw: unknown, label: string): (string?, string?)
     return raw, nil
 end
 
--- decode reads one declaration's data strictly; a field it does not know is
--- refused rather than ignored.
+-- Decodes one declaration strictly: an unknown field is refused.
 function M.decode(raw: unknown): (Declaration?, string?)
     local data = bounds.object(raw)
     if not data then return nil, "hook declaration data must be an object" end
@@ -146,8 +143,7 @@ local function declarations(query: {[string]: unknown}): ({unknown}?, string?)
     return found, nil
 end
 
--- declaration returns the driver's hook declaration; a driver that declares
--- none has no hook points.
+-- The driver's hook declaration; an undeclared driver has no hook points.
 function M.declaration(driver: string): (Declaration, string?)
     local none: Declaration = {unsupported = M.UNDECLARED, points = {}, host = false}
     local found, find_error = declarations({["meta.driver_id"] = driver})
@@ -160,12 +156,10 @@ function M.declaration(driver: string): (Declaration, string?)
     return decoded, nil
 end
 
--- PROMPT_REPORT is the boundary of a driver's Status report; it is no point a
--- trait hook can register for.
+-- The boundary of a driver's Status report; trait hooks cannot register for it.
 M.PROMPT_REPORT = "prompt.report"
 
--- prompt_fact reads what a session start or a Status report says about the
--- agent's prompt under the driver's declaration, or nothing.
+-- What a session start or Status report says about the prompt, or nil.
 function M.prompt_fact(declared: Declaration, point: string, input: unknown): PromptFact?
     local reported = bounds.object(input)
     if not reported then return nil end
@@ -206,7 +200,7 @@ function M.allows(capability: Capability, result: string): boolean
     for _, allowed in ipairs(capability.allowed_results) do if allowed == result then return true end end
     return false
 end
--- seconds bounds a hook chain by the transport the driver answers the point on.
+-- The bound of a hook chain, set by the transport the driver answers on.
 function M.seconds(driver: string, point: string): integer?
     local declared = M.declaration(driver)
     local selected = declared.points[point]
@@ -214,8 +208,8 @@ function M.seconds(driver: string, point: string): integer?
     if not name then return nil end
     return M.TRANSPORTS[name]
 end
--- mcp_meta lists the request metadata fields each driver answering over the
--- MCP hook transport sets on its hook-engine and model calls.
+-- The request metadata fields each MCP-hook driver sets on its hook-engine
+-- and model calls.
 function M.mcp_meta(): ({McpMeta}?, string?)
     local found, find_error = declarations({})
     if not found then return nil, find_error end

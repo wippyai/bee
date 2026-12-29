@@ -1,5 +1,4 @@
--- MIT. A session's next attempt takes over from the one before it: only after
--- its proven end, settled and cleaned, and with the conversation its row names.
+-- MIT.
 local test = require("test")
 local carrier_fixtures = require("carrier_fixtures")
 local spec_fixture = require("spec_fixture")
@@ -18,8 +17,6 @@ local fixture = require("fixture")
 local PLACEMENT = placement_fixture.resolve()
 local PLACEMENT_METHODS = PLACEMENT.methods
 local OWNER = fixture.REQUESTER
--- dispatched: the request the shared dispatch method reads, after it checks
--- that the host named the binding's descriptor.
 local function dispatched(input: unknown): {[string]: unknown}
     local request: {[string]: unknown} = {}
     for key, value in pairs(assert(bounds.object(input))) do request[key] = value end
@@ -27,8 +24,6 @@ local function dispatched(input: unknown): {[string]: unknown}
     request.descriptor_ref = nil
     return request
 end
--- Previous is a window's attempt as a start records it, and what its session
--- asks with to follow it.
 type Previous = {id: string, thread: string, request: continuation.Request}
 local function previous(fields: {[string]: unknown}?): Previous
     local id = fixture.fresh("previous")
@@ -59,7 +54,6 @@ local function define_tests()
             test.is_true(put.ok, put.message)
         end
         local evidence = {kind = "fixture", detail = "arranged"}
-        -- hooks commits what the window's carrier heard.
         local function hooks(item: Previous, events: {{event: string, session: string}}, binding: string?): integer
             local claimed = ask("claim", {thread_id = item.thread, attempt_id = item.id, idempotency_key = fixture.fresh("claim")})
             local items: {{[string]: unknown}} = {}
@@ -266,7 +260,6 @@ local function define_tests()
             local claude_launch = claude.specification(claude_request)
             test.eq(table.concat(claude_launch.argv, " "), "--permission-mode manual -r provider-session")
             test.is_nil(claude_launch.stdin)
-            -- A recorded reference is one argument, never an extra CLI flag.
             for _, reference in ipairs({"--dangerously-bypass-approvals-and-sandbox", "--dangerously-skip-permissions", "--", "-p"}) do
                 test.is_nil(codex.decode({profile_id = "window", brief = "", resume_ref = reference}))
                 test.is_nil(claude.decode({profile_id = "window", brief = "", resume_ref = reference}))

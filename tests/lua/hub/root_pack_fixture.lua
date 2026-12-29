@@ -1,4 +1,4 @@
--- MIT. Published package inspection uses an immutable snapshot, independent of the live registry.
+-- MIT.
 local json = require("json")
 local bounds = require("bounds")
 local inspection = require("inspection")

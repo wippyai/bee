@@ -1,5 +1,4 @@
--- MIT. The delivery boundary admits only an agent's own operations and bounds
--- every field; authority stays with the facade and the owner services.
+-- MIT.
 local test = require("test")
 local principals = require("principals")
 local bounds = require("bounds")

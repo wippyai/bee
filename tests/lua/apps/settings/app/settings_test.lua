@@ -1,5 +1,4 @@
--- MIT. Settings shows the latest appearance chosen while the node applies the
--- earlier ones, and the node's appearance once the latest request settles.
+-- MIT.
 local test = require("test")
 local choice = require("choice")
 local appearance = require("appearance")

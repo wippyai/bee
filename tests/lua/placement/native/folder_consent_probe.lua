@@ -1,5 +1,4 @@
--- MIT. The folder consent step of a person's window start, run as the Agents
--- app for a saved profile of one driver.
+-- MIT.
 local bounds = require("bounds")
 local descriptors = require("descriptors")
 local folder_consent = require("folder_consent")

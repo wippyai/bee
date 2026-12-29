@@ -27,8 +27,7 @@ type Profile = {schema_revision: string, definition_ref: string, driver_binding_
     workdir: Workdir?, thread: Thread?, agent_ref: string?, owner_component_revision: integer?, spec_digest: string?}
 type Request = {operation: string, workspace_id: string, profile_id: string, profile: Profile?, expected_revision: integer,
     idempotency_key: string, approval_id: string?, after_key: string, expected_cursor: integer?, limit: integer, definition_ref: string?, query: string?, sort: string?}
--- The provider options a profile names itself; every other option of the
--- driver's schema sits in provider.options.
+-- Named provider options; the rest sit in provider.options.
 M.NAMED_OPTIONS = {"model", "effort", "permission_mode", "tool_allow", "tool_deny", "env"}
 local MAX_STRINGS = 64
 local MAX_STRING_BYTES = 512
@@ -114,8 +113,7 @@ function M.provider(value: unknown): (Provider?, string?)
     return result, nil
 end
 M.bee = access.decode
--- A folder under an admitted node root: the root's ref and a relative path
--- that stays inside it.
+-- A root ref and a relative path inside it.
 function M.workdir(value: unknown): Workdir?
     local item = bounds.object(value)
     local root = item and bounds.id(item.root_ref)
@@ -124,13 +122,10 @@ function M.workdir(value: unknown): Workdir?
     return {root_ref = root, path = path}
 end
 type Overrides = {name: string?, role: string?, traits: {string}?, context: Context?, workdir: Workdir?, worktree: string?, workspace: string?, input: unknown, resume_ref: string?, account: string?}
--- A field is one thing a profile holds, declared once: how its value is
--- decoded, what a person reads of it when an agent proposes the profile, and
--- the title and bound a form shows. start marks what a start may set over the
--- profile it starts from.
+-- One profile field: decoder, proposal wording, form title and bound; start marks
+-- overridable fields.
 type Field = {id: string, title: string, limit: integer?, start: boolean?,
     decode: (value: unknown) -> (unknown, string?), shown: ((profile: Profile) -> {string})?}
--- role is the trimmed role, absent when it is blank.
 function M.role(value: unknown): (string?, string?)
     local role = bounds.text(value, 256)
     if not role or role:find("%c") then return nil, "role must contain at most 256 printable bytes" end
@@ -165,8 +160,7 @@ function M.placement(value: unknown): (Placement?, string?)
 
 end
 local INVISIBLE = {"\194[\128-\159]", "\226\128[\139-\143\168-\174]", "\226\129[\166-\169]", "\239\187\191"}
--- name is one printable line: no control characters, including the Unicode
--- ones that move the cursor or reorder text, and not only spaces.
+-- One printable line without controls, cursor or reorder characters, or blankness.
 function M.name(value: unknown): string?
     local line = bounds.line(value, M.MAX_NAME_BYTES)
     if not line or line:match("^%s*$") then return nil end
@@ -178,17 +172,14 @@ end
 local function trimmed(name: string): string
     return (name:match("^%s*(.-)%s*$")) or name
 end
--- Two profile names are the same when they differ only in letter case or
--- surrounding spaces; a driver's saved profiles carry distinct names.
+-- Case and surrounding space are ignored; names are unique per driver.
 function M.same_name(left: string, right: string): boolean
     return trimmed(left):lower() == trimmed(right):lower()
 end
--- The name Bee proposes for a profile: its agent's title and where it runs.
 function M.default_name(title: string, docker: boolean): string
     local suffix = docker and " · Docker" or " · local"
     return M.bounded_name(title, suffix)
 end
--- name, or name followed by the first number that no taken name holds.
 function M.free_name(name: string, taken: {string}): string
     local function used(candidate: string): boolean
         for _, other in ipairs(taken) do
@@ -204,7 +195,7 @@ function M.free_name(name: string, taken: {string}): string
     end
     return name
 end
--- base shortened at a character boundary so base .. suffix fits a name.
+-- Cuts at a character boundary so base .. suffix fits.
 function M.bounded_name(base: string, suffix: string): string
     local room = M.MAX_NAME_BYTES - #suffix
     if #base <= room then return base .. suffix end
@@ -335,7 +326,7 @@ M.FIELDS = {
         return digest, not digest and "spec_digest must be a lowercase SHA-256 hex digest" or nil
     end},
 } :: {Field}
--- What a start sets: the fields it may override and what only a start names.
+-- Fields a start may set.
 local START: {Field} = {RESUME,
     {id = "traits", title = "Traits", start = true, decode = traits("traits")},
     {id = "workspace", title = "Workspace", start = true, decode = function(value: unknown): (unknown, string?)
@@ -382,7 +373,6 @@ function M.overrides(value: unknown): (Overrides?, string?)
     if not result then return nil, err end
     return result :: Overrides, nil
 end
--- shown is what a person reads of the named fields a profile holds.
 function M.shown(profile: Profile, ids: {string}): {string}
     local lines: {string} = {}
     for _, id in ipairs(ids) do
@@ -391,7 +381,7 @@ function M.shown(profile: Profile, ids: {string}): {string}
     end
     return lines
 end
--- describe is every line a person reads of a profile before approving it.
+-- Lines the person reads before approving.
 function M.describe(profile: Profile): {string}
     local lines: {string} = {}
     for _, field in ipairs(M.FIELDS) do

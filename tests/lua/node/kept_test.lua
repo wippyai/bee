@@ -45,8 +45,6 @@ local function service(updates: events.Subscription, target: string)
     end
 end
 
--- restart stops the node owner service and starts it again, returning once
--- the new owner is ready.
 local function restart()
     local updates = assert(events.subscribe("supervisor", "service.update"))
     assert(events.send("supervisor", "service.stop", NODE))
@@ -83,8 +81,6 @@ local function define_tests()
             db:release()
             call("leave", {})
             restart()
-            -- The stopped owner service leaves its app processes to the node
-            -- process, which outlives it only in this fixture.
             process.cancel(previous)
             local after = assert(client.state(call("watch", {})))
             test.neq(after.owner, before.owner)

@@ -45,9 +45,7 @@ func denied(l *lua.LState, action string) bool {
 	return true
 }
 
-// machineInfo() returns {id, name, hive}: the machine's id and name, and
-// whether it has a hive. A machine without a hive is named by its host name
-// and has no id.
+// machineInfo() returns {id, name, hive}; without a hive the host name and no id.
 func machineInfo(l *lua.LState) int {
 	if denied(l, ReadAction) {
 		return 2
@@ -82,8 +80,8 @@ func machineInfo(l *lua.LState) int {
 	return 1
 }
 
-// machineRename(name, live) renames the machine, or returns nil and the
-// reason; live lists the names the running hive reports for other machines.
+// machineRename(name, live) renames, or returns nil and why; live lists other
+// machines' names.
 func machineRename(l *lua.LState) int {
 	name := l.CheckString(1)
 	var live []string

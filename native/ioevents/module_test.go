@@ -186,8 +186,7 @@ func TestLuaWatchRefusesInvalidOptionsWithoutYield(t *testing.T) {
 	}
 }
 
-// driveWatch runs script, serving its watch yields from a manager;
-// started runs once the first watch is installed.
+// driveWatch serves a script's watch yields; started runs after the first watch.
 func driveWatch(t *testing.T, script string, registry volumes, started func()) {
 	t.Helper()
 	p := watchTestProcess(t, script, "", registry)

@@ -1,6 +1,5 @@
--- MIT. The operations of the placement contract on a recorded attempt. Each
--- authenticates the owner, reads the attempt and changes it only through a
--- transition with evidence; the run does the external work.
+-- MIT. Placement contract operations on a recorded attempt: each authenticates
+-- the owner and changes it only through an evidenced transition.
 local process = require("process")
 local seam = require("seam")
 local reasons = require("reasons")
@@ -27,7 +26,6 @@ local load = service.load
 local named = service.named
 local recorded_row = service.recorded_row
 local M = {}
--- spec is what the attempt runs, for the process that carries it.
 function M.spec(value: unknown): Reply
     local id, invalid = named(value)
     if not id then return invalid end
@@ -37,8 +35,7 @@ function M.spec(value: unknown): Reply
     if not spec then return fail("STORAGE", spec_error or "attempt spec unreadable") end
     return succeed(spec)
 end
--- outcome is how an attempt stands, with the conversation its agent reported,
--- for its owner to follow it with another.
+-- Attempt state with the conversation its agent reported.
 function M.outcome(value: unknown): Reply
     local id, invalid = named(value)
     if not id then return invalid end
@@ -53,11 +50,8 @@ function M.activity(value: unknown): Reply
     if not attempt then return assert(denied) end
     return fail("UNSUPPORTED_CAPABILITY", "runtime exposes no native descendant activity measurement")
 end
--- forget_session removes the files a removed session's home holds under a
--- retained digest, which are the admitted login initializers, and their
--- records. Everything else stays: the login and its marker, the agent's own
--- files, and the configuration placement publishes without a digest, among
--- them the composed trust file.
+-- Removes retained-digest files (login initializers) and records of a removed
+-- session; login, agent files and undigested configuration stay.
 function M.forget_session(value: unknown): Reply
     local object = bounds.object(value)
     if not object then return fail("INVALID", "request must be an object") end
@@ -91,8 +85,8 @@ function M.forget_session(value: unknown): Reply
     db:release()
     return succeed({session = session_ref, files = #paths})
 end
--- measure_executable: a read-only measurement of one host path, for the
--- plan and the acceptance record; the runner repeats it before exec.
+-- Read-only measurement for plan and acceptance record; the runner repeats it
+-- before exec.
 function M.measure_executable(value: unknown): Reply
     local object = bounds.object(value)
     if not object then return fail("INVALID", "measure_executable request must be an object") end
@@ -103,10 +97,8 @@ function M.measure_executable(value: unknown): Reply
     if not measured then return fail("UNAVAILABLE", err or "measurement failed") end
     return succeed(measured)
 end
--- close_stdin: the owner ends a settled session whose harness reads stdin
--- until end of file; the runner closes it and answers, and its evidence
--- records closure apart from input acceptance and exit. Signalling and
--- cleanup stay with stop and cleanup.
+-- Closes a settled session's stdin and records closure apart from input
+-- acceptance and exit.
 function M.close_stdin(value: unknown): Reply
     local object = bounds.object(value)
     if not object then return fail("INVALID", "close_stdin request must be an object") end
@@ -146,10 +138,8 @@ function M.evidence(value: unknown): Reply
     if not page then return fail("STORAGE", page_error or "read evidence") end
     return succeed(page)
 end
--- attach: bind the recipient under a generation the owner supplies (its
--- carrier epoch); a generation at or below the current one is a stale
--- carrier and is refused. The runner resends what the previous recipient
--- never acknowledged.
+-- Binds the recipient under the owner's carrier epoch; stale generations are
+-- refused and unacknowledged output resent.
 function M.attach(value: unknown): Reply
     local object = bounds.object(value)
     if not object then return fail("INVALID", "attach request must be an object") end
@@ -161,9 +151,7 @@ function M.attach(value: unknown): Reply
     if not generation or generation < 1 then return fail("INVALID", "generation must be a positive integer") end
     local attempt, denied, row = load(object.attempt_id, store.RUN)
     if not attempt or not row then return assert(denied) end
-    -- A runner outlives an exited child while it holds unacknowledged
-    -- output or an unanswered write, so an exited attempt is attachable
-    -- exactly as long as its runner still answers the fence.
+    -- An exited attempt is attachable while its runner answers the fence.
     local exited = attempt.execution_state == "exited"
     if not transitions.live(attempt.execution_state) and attempt.execution_state ~= "intended" and not exited then return fail("CONFLICT", "the attempt is not live") end
     if generation <= attempt.attachment_generation then return fail("CONFLICT", "generation " .. tostring(generation) .. " is not newer than " .. tostring(attempt.attachment_generation)) end
@@ -172,8 +160,7 @@ function M.attach(value: unknown): Reply
     if type(row.recipient) == "string" then previous_recipient = row.recipient end
     if exited and (type(runner) ~= "string" or runner == "") then return fail("CONFLICT", "the attempt has exited and its runner is gone") end
     if type(runner) == "string" and runner ~= "" then
-        -- Startup is supervised and unbounded. The fence protocol begins
-        -- only once the runner can receive controls after materialization.
+        -- Startup is unbounded; the fence starts once the runner takes controls.
         local feed = attempt_feed.open()
         local events = assert(process.events())
         local monitored, monitor_error = process.monitor(runner)
@@ -210,9 +197,8 @@ function M.attach(value: unknown): Reply
     local result = transition(attempt.attempt_id, {change = "attach", facts = {attachment_generation = generation, recipient = recipient}, evidence = {kind = "attach", detail = "generation " .. tostring(generation)}})
     if not result.ok then return result end
     if type(runner) == "string" and runner ~= "" then
-        -- Success requires the runner's fence reply after its installation
-        -- evidence commits. A deadline records uncertainty and refuses attach;
-        -- it cannot acknowledge replacement of the execution-channel recipient.
+        -- Success needs the runner's committed fence reply; a deadline records
+        -- uncertainty and refuses.
         local fences = assert(process.listen(protocol.TOPIC_FENCED, {message = true}))
         process.send(runner, protocol.TOPIC_CONTROL, {command = "attach", control_token = row.control_token, recipient = recipient, generation = generation})
         local timer = seam.after("bee.placement.native.service.service.fence_timer", tostring(protocol.FENCE_TIMEOUT_MS) .. "ms", {attempt_id = attempt.attempt_id})
@@ -257,7 +243,7 @@ function M.attach(value: unknown): Reply
     end
     return result
 end
--- A start answers once its runner claimed the attempt, before any child runs.
+-- Answers once the runner claimed, before any child.
 function M.start_local(value: unknown, runner_ref: string?): Reply
     local object = bounds.object(value)
     if not object then return fail("INVALID", "start request must be an object") end
@@ -280,7 +266,7 @@ function M.start_local(value: unknown, runner_ref: string?): Reply
     local reply_topic = "bee.placement.start." .. (uuid.v7() or attempt.attempt_id)
     local replies = assert(process.listen(reply_topic, {message = true}))
     local events = assert(process.events())
-    -- A runner of a container placement is another entry with more rights.
+    -- Container runners are another entry with more rights.
     local runner, spawn_error = process.spawn_monitored(runner_ref or (row.placement_kind == "docker" and resources.DOCKER_RUNNER or resources.RUNNER), host,
         attempt.attempt_id, process.pid(), reply_topic, gateway_binding, materialization_key)
     if not runner then
@@ -309,7 +295,7 @@ function M.start_local(value: unknown, runner_ref: string?): Reply
     end
     process.unlisten(replies)
     process.unmonitor(runner)
-    -- Another start of the same attempt may have won the claim.
+    -- Another start may have won the claim.
     if not outcome.ok and outcome.error and outcome.error.code == "CONFLICT" then
         local current = load(attempt.attempt_id)
         if current and current.execution_state ~= "intended" then return succeed(current) end
@@ -330,8 +316,7 @@ function M.stop(value: unknown): Reply
     if not attempt then return assert(denied) end
     return service.stop_attempt(attempt, mode)
 end
--- status is an attempt as it stands. No event tells when a group empties, so
--- one that waits for that is settled by whoever reads it.
+-- No event tells when a group empties, so readers settle it.
 function M.status(value: unknown): Reply
     local id, invalid = named(value)
     if not id then return invalid end
@@ -354,12 +339,9 @@ function M.status(value: unknown): Reply
     end
     return succeed({attempt = attempt, liveness = liveness})
 end
--- clear ends an attempt on the word of the person who looked: one whose agent
--- ended and left processes, by ending those; one whose end nobody can prove,
--- because the person says its agent is gone. The second is refused while a
--- runner answers or the recorded process group still has members. Where Bee
--- could not end what an agent left, only the person's explicit leave gives the
--- session back; the attempt keeps saying that those processes may still run.
+-- Ends an attempt on the person's word: ending leftover processes, or when no
+-- runner answers and the group is empty. Leaving leftovers running needs the
+-- person's explicit choice and stays recorded.
 function M.clear(value: unknown): Reply
     local object = bounds.object(value)
     local id = object and bounds.id(object.attempt_id)
@@ -406,9 +388,8 @@ function M.cleanup(value: unknown): Reply
     if not attempt then return assert(denied) end
     return service.cleanup_attempt(attempt)
 end
--- What this placement is: its measured capability, its interim authority
--- limits and its bounds. Roots are host policy, grants are correlation
--- data, and no credential broker exists yet.
+-- Measured capability, authority limits and bounds; roots are host policy and
+-- grants correlation data.
 function M.capabilities(): Reply
     local measured = capability.measure()
     local measurement = executable.capabilities()

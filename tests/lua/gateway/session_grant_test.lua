@@ -1,6 +1,4 @@
--- MIT. An access grant to an agent session belongs to that session: another
--- session of the same profile does not hold it, and a restart of the session
--- that holds it does.
+-- MIT.
 local test = require("test")
 local schema = require("schema")
 local store = require("store")

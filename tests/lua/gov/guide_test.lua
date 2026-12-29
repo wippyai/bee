@@ -1,6 +1,4 @@
 -- SPDX-License-Identifier: MIT
--- The authoring guide is a product surface: bounded, self-describing and
--- derived from the rules admission actually enforces.
 local test = require("test")
 local bounds = require("bounds")
 local guide = require("guide")

@@ -1,7 +1,4 @@
 -- SPDX-License-Identifier: MIT
--- A runner outside the runner service, so the case that owns it decides when
--- its end is observed. It raises the cause it is sent, and until then lives to
--- be killed.
 local process = require("process")
 local runs = require("run")
 local executors = require("executor")

@@ -1,6 +1,4 @@
--- MIT. A second display for owner tests: it runs each node operation a
--- message asks for and replies with the result, so the owner sees a caller
--- other than the test.
+-- MIT.
 local process = require("process")
 local channel = require("channel")
 local system = require("system")

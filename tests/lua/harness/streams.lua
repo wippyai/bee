@@ -1,4 +1,4 @@
--- MIT. Carrier output collection for protocol assertions.
+-- MIT.
 local M = {}
 function M.read_all(stream): string
     local content = ""

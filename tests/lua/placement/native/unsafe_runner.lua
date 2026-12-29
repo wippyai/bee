@@ -1,5 +1,4 @@
 -- SPDX-License-Identifier: MIT
--- The real runner with a failing executor.
 local runner = require("runner")
 local unsafe = require("unsafe")
 local M = {}

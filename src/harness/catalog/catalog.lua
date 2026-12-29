@@ -1,8 +1,6 @@
--- MIT. The harness catalog: one immutable registry snapshot, every driver
--- binding with its profiles and methods read from that same snapshot,
--- classified as compatible or not, and marked activated only when the
--- host's activation entry in the same snapshot names it. Discovery proves
--- neither activation nor launch permission.
+-- MIT. The harness catalog: one registry snapshot with every driver binding,
+-- classified and activated only when the host's activation entry names it.
+-- Discovery proves neither activation nor permission.
 local classify_types = require("classify_types")
 local registry = require("registry")
 local bounds = require("bounds")
@@ -28,8 +26,7 @@ local function entry(pinned: Pinned, id: string): Entry?
     if err or not found then return nil end
     return bounds.object(found)
 end
--- The host's activation declaration. A missing declaration activates nothing;
--- a malformed one is visible in diagnostics and likewise activates nothing.
+-- A missing or malformed declaration activates nothing; malformed is diagnosed.
 local function active_bindings(pinned: Pinned, diagnostics: {string}): {[string]: boolean}
     local active, decode_error = resolver.active(pinned)
     if not active then
@@ -38,8 +35,7 @@ local function active_bindings(pinned: Pinned, diagnostics: {string}): {[string]
     end
     return active
 end
--- The permission adapters the declaration's profiles pin, read from the
--- same pinned snapshot so a profile cannot enable an unmeasured adapter.
+-- Adapters come from the same snapshot.
 local function adapter_entries(pinned: Pinned, declaration: Entry?): {[string]: Entry?}
     local adapters: {[string]: Entry?} = {}
     if not declaration then return adapters end
@@ -72,16 +68,14 @@ local function method_targets(pinned: Pinned, candidate: Entry): {[string]: Entr
     end
     return methods
 end
--- Reads the catalog from one pinned registry snapshot. A limit below the
--- number of bindings leaves the catalog incomplete: an unseen binding could
--- share a driver_id with a visible one, so uniqueness is not certified.
+-- A limit below the binding count leaves the catalog incomplete: uniqueness of
+-- driver_id is uncertified.
 type BindingSortKey = {binding_id: string}
 local function binding_order(left: BindingSortKey, right: BindingSortKey): boolean
     return left.binding_id < right.binding_id
 end
 
--- Launch readers classify the selected driver and its competitors; the global
--- count still detects truncation before certifying uniqueness.
+-- Readers classify the selected driver and competitors; the global count detects truncation.
 local function read_pinned(pinned: Pinned, limit: integer?, selected_binding: string?): (Snapshot?, string?)
     local current, generation_error = generation(pinned)
     if not current then return nil, generation_error end
@@ -119,9 +113,7 @@ local function read_pinned(pinned: Pinned, limit: integer?, selected_binding: st
     classify.disambiguate(snapshot.bindings)
     return snapshot, nil
 end
--- A pinned registry is immutable, so one read per selection and limit serves
--- every caller of that pin. Only the latest pin read is kept: Lua tables here
--- hold their keys strongly, so a table keyed by pin would keep every pin.
+-- Only the latest pin's read is cached, since Lua tables hold keys strongly.
 local read_pin: Pinned? = nil
 local reads: {[string]: Snapshot} = {}
 function M.read(pinned: Pinned, limit: integer?, selected_binding: string?): (Snapshot?, string?)
@@ -136,14 +128,12 @@ function M.read(pinned: Pinned, limit: integer?, selected_binding: string?): (Sn
     reads[key] = snapshot
     return snapshot, nil
 end
--- Pins the current registry and reads it.
 function M.snapshot(): (Snapshot?, string?)
     local pinned, pin_error = registry.snapshot()
     if pin_error or not pinned then return nil, "pin the registry" end
     return M.read(pinned, nil)
 end
--- pin: the immutable registry a caller reads everything from, so a plan
--- measures its policy, adapter and acceptance at one generation.
+-- Plan reads policy, adapter and acceptance from one generation.
 function M.pin(): (Pinned?, string?)
     local pinned, pin_error = registry.snapshot()
     if pin_error or not pinned then return nil, "pin the registry" end
@@ -152,14 +142,12 @@ end
 function M.entry(pinned: Pinned, id: string): Entry?
     return entry(pinned, id)
 end
--- binding: the driver binding a reference names, declared or implied by a
--- descriptor that is its own driver.
+-- The named binding, declared or implied by a self-driving descriptor.
 function M.binding(pinned: Pinned, id: string): Entry?
     local found = resolver.binding(pinned, id)
     return found
 end
--- Compatible and activated bindings only: what a launch may resolve. An
--- incomplete catalog resolves nothing.
+-- An incomplete catalog resolves nothing.
 function M.usable(snapshot: Snapshot): ({classify_types.Binding}?, string?)
     if not snapshot.complete then return nil, "the catalog is incomplete; uniqueness is not certified" end
     local result: {classify_types.Binding} = {}

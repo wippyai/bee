@@ -1,4 +1,4 @@
--- MIT. Fixture producer and viewer exercise independent terminal lifetimes.
+-- MIT.
 local process = require("process")
 local tty = require("tty")
 local channel = require("channel")

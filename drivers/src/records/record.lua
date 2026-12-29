@@ -1,5 +1,4 @@
--- MIT. The record envelope: family decoding and the canonical encoding used
--- for storage, identity comparison and size limits.
+-- MIT. Record envelope: family decoding and canonical encoding.
 local json = require("json")
 local types = require("types")
 local bounds = require("bounds")
@@ -419,8 +418,7 @@ function M.decode_json(text: string): (types.Record?, string?)
     if decode_error then return nil, "record is not valid JSON" end
     return M.decode(decoded)
 end
--- Revalidates, then emits sorted keys without whitespace so equal records
--- always produce equal bytes.
+-- Revalidates and emits sorted compact keys, so equal records give equal bytes.
 function M.encode(value: types.Record): (string?, string?)
     local decoded, decode_error = M.decode(value)
     if not decoded then return nil, decode_error end

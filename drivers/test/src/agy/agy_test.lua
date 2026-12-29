@@ -1,4 +1,4 @@
--- MIT. Focused tests for the Bee Antigravity CLI (agy) harness child component.
+-- MIT.
 local test = require("test")
 local fixtures = require("fixtures")
 local hash = require("hash")
@@ -72,7 +72,6 @@ local function define_tests()
             test.eq(binding.kind, "harness")
             test.eq(binding.default_profile, "session")
 
-            -- session profile: stream-json with per-process resume
             local session_p = profile.find(binding, "session")
             if not session_p then error("session profile missing") end
             test.eq(session_p.mode, "session")
@@ -91,13 +90,11 @@ local function define_tests()
             test.eq(#session_p.hooks.events, 1)
             test.eq(session_p.hooks.events[1], "PermissionRequest")
 
-            -- MCP client transports verified: stdio and streamable_http, no speculative sse/ws
             test.is_true(has(session_p.mcp.client_transports, "stdio"))
             test.is_true(has(session_p.mcp.client_transports, "streamable_http"))
             test.is_false(has(session_p.mcp.client_transports, "sse"))
             test.is_false(has(session_p.mcp.client_transports, "ws"))
 
-            -- batch and window profiles
             local batch_p = profile.find(binding, "batch")
             if not batch_p then error("batch profile missing") end
             test.eq(batch_p.mode, "batch")
@@ -241,7 +238,6 @@ local function define_tests()
             test.is_true(line:find("%-%-conversation f30fe2e7%-e321%-4839%-8e4c%-bbda9d2f9c4b") ~= nil)
             test.is_true(spec.stdin:find("continue turn") ~= nil)
 
-            -- Dispatch method requires resume_ref
             local fail_reply, call_err = funcs.call("bee.drivers.universal:dispatch", {descriptor_ref = "bee.drivers.agy.descriptor:cli", 
                 profile_id = "session",
                 brief = "missing resume",
@@ -338,7 +334,6 @@ local function define_tests()
         end)
 
         test.it("structurally validates incoming state against malformed shapes and bounds", function()
-            -- Non-object state
             local not_obj, err1 = funcs.call("bee.drivers.universal:normalize", {descriptor_ref = "bee.drivers.agy.descriptor:cli", 
                 index = 1,
                 state = "invalid",
@@ -348,7 +343,6 @@ local function define_tests()
             test.is_false(not_obj.ok)
             test.eq(not_obj.error, "state must be an object")
 
-            -- Unknown fields in state
             local unknown_state, err2 = funcs.call("bee.drivers.universal:normalize", {descriptor_ref = "bee.drivers.agy.descriptor:cli", 
                 index = 1,
                 state = {started = true, resumed = false, foreign_key = "leak"},
@@ -358,7 +352,6 @@ local function define_tests()
             test.is_false(unknown_state.ok)
             test.eq(unknown_state.error, "state: unknown field foreign_key")
 
-            -- Non-boolean started / resumed in state
             local bad_started, err3 = funcs.call("bee.drivers.universal:normalize", {descriptor_ref = "bee.drivers.agy.descriptor:cli", 
                 index = 1,
                 state = {started = "yes", resumed = false},
@@ -368,7 +361,6 @@ local function define_tests()
             test.is_false(bad_started.ok)
             test.eq(bad_started.error, "state.started must be a boolean")
 
-            -- Invalid session_id in state
             local bad_session, err4 = funcs.call("bee.drivers.universal:normalize", {descriptor_ref = "bee.drivers.agy.descriptor:cli", 
                 index = 1,
                 state = {started = true, resumed = false, session_id = ""},
@@ -378,7 +370,6 @@ local function define_tests()
             test.is_false(bad_session.ok)
             test.eq(bad_session.error, "state.session_id is not an identifier")
 
-            -- Oversized answer in state
             local bad_answer, err5 = funcs.call("bee.drivers.universal:normalize", {descriptor_ref = "bee.drivers.agy.descriptor:cli", 
                 index = 1,
                 state = {started = true, resumed = false, answer_truncated = false, answer = string.rep("x", record_bounds.MAX_RECORD_BYTES + 1)},
@@ -388,7 +379,6 @@ local function define_tests()
             test.is_false(bad_answer.ok)
             test.eq(bad_answer.error, "state.answer exceeds maximum record bytes")
 
-            -- Valid bounded state succeeds
             local valid_reply, err6 = funcs.call("bee.drivers.universal:normalize", {descriptor_ref = "bee.drivers.agy.descriptor:cli", 
                 index = 1,
                 state = {started = true, resumed = false, answer_truncated = false, session_id = "conv-valid", answer = "prior"},
@@ -407,8 +397,6 @@ local function define_tests()
             test.is_true(valid_reply.ok)
             test.eq(valid_reply.state.answer, "prior delta")
 
-            -- Terminal checkpoints are decoded field by field, including
-            -- nested usage and fault values.
             local terminal_reply, terminal_err = funcs.call("bee.drivers.universal:normalize", {descriptor_ref = "bee.drivers.agy.descriptor:cli", 
                 index = 1,
                 state = {
@@ -486,7 +474,6 @@ local function define_tests()
         end)
 
         test.it("refuses malformed init and does not claim readiness", function()
-            -- Missing conversation_id in init
             local state1 = protocol.new(false)
             local step1 = protocol.normalize(state1, 1, {
                 event = "init",
@@ -498,7 +485,6 @@ local function define_tests()
             test.eq(step1.observations[1].type, "notice")
             test.eq(step1.observations[1].data.code, "malformed_init")
 
-            -- Empty conversation_id in init
             local state2 = protocol.new(false)
             local step2 = protocol.normalize(state2, 1, {
                 event = "init",
@@ -519,7 +505,6 @@ local function define_tests()
             })
             test.eq(state.session_id, "pinned-conv-1")
 
-            -- step_update with foreign conversation ID is refused and emits warning notice
             local step2 = protocol.normalize(state, 2, {
                 event = "step_update",
                 step_update = {
@@ -533,9 +518,8 @@ local function define_tests()
             test.eq(#step2.observations, 1)
             test.eq(step2.observations[1].type, "notice")
             test.eq(step2.observations[1].data.code, "conflicting_conversation_id")
-            test.is_nil(state.answer) -- delta was not applied
+            test.is_nil(state.answer)
 
-            -- result with foreign conversation ID fails and must not succeed
             local step3 = protocol.normalize(state, 3, {
                 event = "result",
                 result = {
@@ -548,8 +532,7 @@ local function define_tests()
             test.eq(step3.terminal.outcome, "failed")
             test.eq(step3.terminal.error.code, "conflicting_conversation_id")
 
-            -- The actual wire can carry an envelope identity and a nested
-            -- result identity; they must agree before either is trusted.
+            -- The wire can carry both an envelope and a nested result identity; they must agree.
             local state2 = protocol.new(false)
             protocol.normalize(state2, 1, {event = "init", conversation_id = "nested-conflict", init = {}})
             local nested_conflict = protocol.normalize(state2, 2, {
@@ -574,7 +557,6 @@ local function define_tests()
         end)
 
         test.it("enforces that malformed results must not succeed", function()
-            -- Result received on unstarted session fails
             local unstarted = protocol.new(false)
             local unstarted_step = protocol.normalize(unstarted, 1, {
                 event = "result",
@@ -588,7 +570,6 @@ local function define_tests()
             test.eq(unstarted_step.terminal.outcome, "failed")
             test.eq(unstarted_step.terminal.error.code, "unstarted_session")
 
-            -- Result with status SUCCESS but error object present fails
             local state = protocol.new(false)
             protocol.normalize(state, 1, {event = "init", conversation_id = "c1", init = {}})
             local corrupt_step = protocol.normalize(state, 2, {
@@ -608,12 +589,9 @@ local function define_tests()
             local state = protocol.new(false)
             protocol.normalize(state, 1, {event = "init", conversation_id = "c1", init = {}})
 
-            -- verify tools map is nil / not accumulating
             test.is_nil((assert(bounds.object(state))).tools)
 
-            -- Stream delta chunks totaling > the retained answer bound. Every
-            -- bounded frame must remain present in observations even though
-            -- the checkpointed summary is omitted after overflow.
+            -- Delta chunks past the retained answer bound stay in observations while the summary is omitted.
             local chunk = string.rep("A", 5000)
             local observed = {}
             for i = 1, 5 do
@@ -638,8 +616,6 @@ local function define_tests()
             test.is_nil(state.answer)
             test.is_true(state.answer_truncated)
 
-            -- An oversized terminal response is omitted rather than silently
-            -- sliced; the bound is signaled as an observation.
             local notices = 0
             local result_step = protocol.normalize(state, 10, {
                 event = "result",
@@ -657,8 +633,6 @@ local function define_tests()
             end
             test.is_true(notices >= 1)
 
-            -- A provider output field does not imply a completed tool call
-            -- while the step remains active.
             local live_state = protocol.new(false)
             protocol.normalize(live_state, 1, {event = "init", conversation_id = "tool-state", init = {}})
             local live_step = protocol.normalize(live_state, 2, {
@@ -673,7 +647,6 @@ local function define_tests()
             local state = protocol.new(false)
             protocol.normalize(state, 1, {event = "init", conversation_id = "conv-wire", init = {}})
 
-            -- agent response with thinking
             local step2 = protocol.normalize(state, 2, {
                 event = "step_update",
                 step_update = {
@@ -689,7 +662,6 @@ local function define_tests()
             test.eq(step2.observations[1].type, "text")
             test.eq(step2.observations[2].type, "text")
 
-            -- tool call and tool result using wire schema fields
             local step3 = protocol.normalize(state, 3, {
                 event = "step_update",
                 step_update = {
@@ -722,7 +694,6 @@ local function define_tests()
             test.eq(step4.observations[1].type, "tool.result")
             test.eq(step4.observations[1].data.outcome, "succeeded")
 
-            -- permission denials
             local step5 = protocol.normalize(state, 5, {
                 event = "step_update",
                 step_update = {
@@ -736,7 +707,6 @@ local function define_tests()
             test.eq(step5.observations[1].type, "notice")
             test.eq(step5.observations[1].data.code, "permission_denied")
 
-            -- result with usage
             local step6 = protocol.normalize(state, 6, {
                 event = "result",
                 result = {
@@ -872,7 +842,6 @@ local function define_tests()
             test.eq(#reply_mcp.delivery.files, 1)
 
             local file = reply_mcp.delivery.files[1]
-            -- Agy loads the user-level MCP file of its own HOME.
             test.eq(file.path, ".gemini/config/mcp_config.json")
             test.eq(file.revision, "bee.agy-mcp@3")
             test.eq(file.provider_ref, "bee.drivers:gateway_endpoint")
@@ -883,8 +852,7 @@ local function define_tests()
             if hash_err then error(tostring(hash_err)) end
             test.eq(file.digest, expected_hash)
             test.is_true(content:find("http://127.0.0.1:18790/mcp/act-test", 1, true) ~= nil)
-            -- Agy sends literal headers. Placement fills the empty template
-            -- field from the admitted gateway credential immediately before exec.
+            -- Placement fills the empty header field with the admitted credential before exec.
             test.is_nil((content:find("${GATEWAY_TOKEN}", 1, true)))
             test.eq(file.secret_fields[1].environment, "GATEWAY_TOKEN")
             test.eq(file.secret_fields[1].prefix, "Bearer ")

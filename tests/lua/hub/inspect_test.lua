@@ -1,4 +1,4 @@
--- MIT. Requests cannot turn a package reader into a credential destination.
+-- MIT.
 local test = require("test")
 local bounds = require("bounds")
 local inspect = require("inspect")
@@ -93,10 +93,6 @@ local function define_tests()
                     entry_offset = manifest.next_offset, expected_revision = revision}))
             end
             test.is_true(found)
-            -- An entry is read page by page to its end, as an agent reads
-            -- it; where the API starts in the file is the library's own
-            -- layout. The toolkit surface names the painter that draws it,
-            -- whose implementation an agent reads the same way.
             local function read(id: string): string
                 local parts: {string} = {}
                 local offset, bytes = 0, -1

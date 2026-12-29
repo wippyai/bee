@@ -1,9 +1,6 @@
--- MIT. What content arriving from outside Bee may declare for the platform to
--- read. A meta.type of the platform vocabulary is one Bee code discovers and
--- must be one the host's ceiling lists; any other type is the content's own.
--- Bee alone runs a terminal command with its own security, assigns an
--- application role or a contract's default binding, and an entry speaks for
--- an application only of its own package.
+-- MIT. What outside content may declare: platform meta.types must be host-listed,
+-- other types are its own. Terminal commands run under their own security, and
+-- roles, default bindings and app speech stay within the package.
 local M = {}
 
 type Facts = {meta_type: string?, command: boolean, application_ref: string?, role: boolean, binding_default: boolean?}
@@ -32,8 +29,7 @@ function M.facts(entry: {[string]: unknown}): Facts
         role = application.role ~= nil}
 end
 
--- problems lists what an entry may not declare: types are the platform types
--- the host admits and owns answers whether an id is the package's own entry.
+-- types: host-admitted platform types; owns: whether an id is the package's.
 function M.problems(facts: Facts, types: {[string]: boolean}?, owns: (string) -> boolean): {Problem}
     local found: {Problem} = {}
     local declared = facts.meta_type

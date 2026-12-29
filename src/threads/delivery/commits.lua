@@ -1,6 +1,5 @@
--- MIT. The event that announces a commit on a thread. The Threads service
--- sends it for live records and recovered durable heads; a wait subscribes
--- to the threads it waits on, so it hears no other thread's commits.
+-- MIT. The event that announces a commit on a thread, sent by the Threads service
+-- for live and recovered records. A wait subscribes to the threads it waits on.
 local channel = require("channel")
 local time = require("time")
 local events = require("events")
@@ -11,8 +10,7 @@ M.BUDGET_MARGIN_MS = 1000
 function M.system(thread_id: string): string
     return "bee.threads/" .. thread_id
 end
--- Effective wait: the request, the 60 s ceiling, and the transport budget
--- minus a margin. A caller can only shorten its budget.
+-- The smallest of the request, the 60 s ceiling and the transport budget minus a margin.
 function M.effective_wait(wait_ms: integer, budget_ms: integer?): integer
     local effective = math.min(wait_ms, M.MAX_WAIT_MS)
     if budget_ms then effective = math.min(effective, math.max(0, budget_ms - M.BUDGET_MARGIN_MS)) end
@@ -21,7 +19,7 @@ end
 local function now_ms(): integer
     return math.floor(time.now():unix_nano() / 1000000)
 end
--- holding runs a wait and releases what was recorded for it, however it ends.
+-- Runs a wait and releases what was recorded for it, however it ends.
 function M.holding<T>(release: () -> (), wait: () -> T): T
     local ran, outcome = pcall(wait)
     release()
@@ -29,11 +27,9 @@ function M.holding<T>(release: () -> (), wait: () -> T): T
     return outcome
 end
 
--- await runs check until pending reports false: once after subscribing to
--- the commits of every thread, again after each commit, and finally at the
--- deadline. The subscriptions precede the first check, so a commit between a
--- caller's earlier read and this call is seen. An event is a hint; check
--- decides. A failed subscription is returned through failed.
+-- await subscribes, then runs check until pending reports false: at once, after
+-- each commit and at the deadline. An event is a hint and check decides; a failed
+-- subscription is returned through failed.
 function M.await<T>(thread_ids: {string}, wait_ms: integer, pending: (T) -> boolean, check: (boolean) -> T,
     failed: (string) -> T): T
     local deadline_at = now_ms() + wait_ms

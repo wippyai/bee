@@ -1,5 +1,4 @@
--- MIT. Records an attempt on an admitted action as a start does, for cases
--- that need one without an agent: its row, and what its thread keeps of it.
+-- MIT.
 local sql = require("sql")
 local bounds = require("bounds")
 local decoders = require("decoders")

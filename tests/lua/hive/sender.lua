@@ -1,5 +1,4 @@
--- MIT. A function that sends one message: the receiver sees the sender the
--- runtime gives the invocation.
+-- MIT.
 local process = require("process")
 
 local function send(request: {to: string, topic: string}): boolean

@@ -1,6 +1,5 @@
--- MIT. Destination-owned public replica receiver. The receiver service maps
--- the authenticated Hive caller to an actor; this operation applies that
--- actor's exact source policy.
+-- MIT. Public replica receiver: the service maps the Hive caller to an actor and
+-- this applies its source policy.
 local security = require("security")
 local protocol = require("protocol")
 local replicas = require("replicas")

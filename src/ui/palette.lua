@@ -1,15 +1,11 @@
--- MIT. A command palette: a fuzzy subsequence score, the ranked choices for
--- a query and the palette overlay that shows them.
+-- MIT. Command palette: subsequence score, ranked choices and overlay.
 local frame = require("frame")
 local M = {}
 
--- One command palette choice.
 type Choice = {label: string, key: string?, note: string?}
 type Palette = {query: string, choices: {Choice}, selected: integer, offset: integer}
 
--- A subsequence match score for a command palette: nil when query's
--- characters (case-folded) do not all appear in order within text, else a
--- score where a lower number ranks a tighter, earlier match higher.
+-- nil unless all query characters appear in order; lower ranks better.
 function M.fuzzy(query: string, text: string): integer?
     if query == "" then return 0 end
     local needle = query:lower()
@@ -27,8 +23,7 @@ function M.fuzzy(query: string, text: string): integer?
     return (last - (first or 1)) + (first or 1)
 end
 
--- The palette choices for query over labels: every label that fuzzy matches,
--- best match first and in list order among equal scores, each keyed by its label.
+-- Matching labels, best first, list order on ties.
 function M.ranked(query: string, labels: {string}): {Choice}
     local scored: {{score: integer, order: integer, label: string}} = {}
     for order, label in ipairs(labels) do
@@ -44,11 +39,7 @@ function M.ranked(query: string, labels: {string}): {Choice}
     return choices
 end
 
--- A command palette overlay: a modal titled "Command Palette" sized to
--- width by height, the query on its first content row with a block caret,
--- and the choices below as selectable rows carrying hit kind "choice" and
--- each choice's key. An empty choices list draws the empty state instead of
--- a list. Returns the visible window of choices.
+-- Modal with query, choice hits and an empty state; returns the window.
 function M.palette(painter: frame.Painter, width: integer, height: integer, value: Palette): frame.Window
     local content = frame.modal(painter, width, height, "Command Palette")
     if content.width <= 0 or content.height <= 0 then return {offset = 0, capacity = 0} end

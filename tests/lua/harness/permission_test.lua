@@ -1,10 +1,4 @@
--- MIT. The permission exchange adapter, pure: a definition decodes and
--- measures, a profile enables it only under the exact digest, a request
--- event yields a durable identity, the proposal binds the plan rather than
--- the carrier epoch, every key is qualified by owner, attempt and request,
--- responses take the adapter's shape, a transcript is checked for
--- consistency, a host acceptance record names what changed, and a
--- decision after settlement sends nothing.
+-- MIT.
 local adapter_types = require("adapter_types")
 local test = require("test")
 local bounds = require("bounds")

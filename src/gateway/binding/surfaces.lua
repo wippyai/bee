@@ -1,4 +1,4 @@
--- MIT. Surfaces for the gateway authority.
+-- MIT. Gateway surfaces.
 local sql = require("sql")
 local hash = require("hash")
 local json = require("json")
@@ -34,7 +34,7 @@ local integer = part_values.integer
 local open = part_values.open
 function M.check_hook_extensions(binding: Binding, hook_extensions: {agent_trait.Declaration}): Reply?
     if #hook_extensions == 0 then return nil end
-    local session, workspace = trait_access.session(binding), binding.workspace_id or ""
+    local session, workspace = trait_access.session(binding), binding.workspace_id
     for _, trait in ipairs(hook_extensions) do
         local unsupported = trait_access.supported(trait, session, workspace, binding.hooks)
         if unsupported then return fail("UNSUPPORTED_CAPABILITY", unsupported) end
@@ -42,7 +42,7 @@ function M.check_hook_extensions(binding: Binding, hook_extensions: {agent_trait
     return nil
 end
 function M.load_on(db: sql.DB, binding: Binding, check_external: boolean): (LoadedSurface?, Reply?)
-    local app_catalog = binding.workspace_id and bounds.member("app_tools", binding.tools) and app_traits.catalog(binding.workspace_id) or nil
+    local app_catalog = bounds.member("app_tools", binding.tools) and app_traits.catalog(binding.workspace_id) or nil
     local loader = trait_access.resolver(binding.workspace_id, app_catalog)
     local tx, tx_error = db:begin()
     if not tx or tx_error then return nil, fail("STORAGE", "open surface read") end
@@ -96,7 +96,7 @@ function M.load_on(db: sql.DB, binding: Binding, check_external: boolean): (Load
     if next(extensions) ~= nil then
         local session_tx, session_error = db:begin()
         if not session_tx then return nil, fail("STORAGE", tostring(session_error)) end
-        local allowed_ext, active_ext, trait_error = session_traits.selection(session_tx, trait_access.session(binding), binding.thread_id, binding.workspace_id or "", configured.catalog.traits)
+        local allowed_ext, active_ext, trait_error = session_traits.selection(session_tx, trait_access.session(binding), binding.thread_id, binding.workspace_id, configured.catalog.traits)
         if not allowed_ext or not active_ext then session_tx:rollback(); return nil, fail("STORAGE", trait_error or "read session selection") end
         local _, commit_error = session_tx:commit()
         if commit_error then return nil, fail("STORAGE", "commit trait consent check") end
@@ -129,10 +129,8 @@ function M.load_on(db: sql.DB, binding: Binding, check_external: boolean): (Load
     return {surface = bound, tools = available, context = values, is_external = is_external,
         hook_extensions = hook_extensions, loader = loader}, nil
 end
--- The tools the endpoint lists beside every surface: trait selection and the
--- call of a tool by name.
+-- Listed beside every surface: trait selection and call by name.
 M.CONTROL_TOOLS = {"session", "call_tool"}
--- served_names is what the endpoint lists for a surface with these tools.
 function M.served_names(available: {mcp.Tool}): {string}
     local names: {string} = {}
     for _, item in ipairs(available) do names[#names + 1] = item.name end
@@ -149,14 +147,9 @@ function M.surface(binding: Binding): (BoundSurface?, Reply?)
     if unsupported then return nil, unsupported end
     return loaded.surface, nil
 end
--- An application-open call is admitted through any active requestable trait
--- carrying application_open whose access the person approved. Access receipts
--- are immutable effects; more than one may legitimately contain the same trait
--- after separate approved requests. We choose the lexicographically first
--- approval ID under an explicit SQL order, so a retried call carries stable
--- provenance without inventing a second grant. Any malformed receipt remains a
--- storage failure, including one unrelated to the selected trait, because it
--- makes the binding's durable grant history untrustworthy.
+-- Application open is admitted by any approved active requestable trait with
+-- application_open; the lowest approval id in SQL order gives stable provenance, and
+-- a malformed receipt is a storage failure.
 function M.runtime_on(tx: sql.Transaction, binding: Binding, current: BoundSurface, now: integer, loader: trait_access.Loader?): (RuntimeGrant?, Reply?)
     local access = current.configuration.access
     local configured: {string} = {}
@@ -190,8 +183,8 @@ function M.application_runtime(binding: Binding, current: BoundSurface): (Runtim
     db:release()
     return grant, grant_error
 end
--- Only the authenticated HTTP handler invokes this library operation. The
--- binding row is rechecked inside the transaction before changing selection.
+-- The authenticated HTTP handler's operation; the binding is rechecked in the
+-- transaction.
 function M.select_surface(binding: Binding, expected_revision: integer, active: unknown, dynamic: unknown): Reply
     local current, current_error = M.surface(binding)
     if not current then return current_error or fail("STORAGE", "read surface") end
@@ -211,7 +204,7 @@ function M.select_surface(binding: Binding, expected_revision: integer, active: 
         local fault = authority_failure.error or {code = "DENIED", message = "binding was revoked or credential replaced"}
         return abort(fault.code, fault.message)
     end
-    local trait_error = session_traits.select(tx, trait_access.session(binding), binding.thread_id, binding.workspace_id or "", current.configuration.catalog.traits, selected.active)
+    local trait_error = session_traits.select(tx, trait_access.session(binding), binding.thread_id, binding.workspace_id, current.configuration.catalog.traits, selected.active)
     if trait_error then return abort("DENIED", trait_error) end
     local updated, update_error = surface_store.replace(tx, binding.binding_id, expected_revision, active_json, context_json)
     if not updated then return abort(update_error and update_error.code or "STORAGE", update_error and update_error.message or "update surface") end
@@ -220,7 +213,7 @@ function M.select_surface(binding: Binding, expected_revision: integer, active: 
     if commit_error then return fail("STORAGE", "commit surface selection") end
     return succeed({revision = updated.revision, active_traits = selected.active, context = selected.context})
 end
--- These methods are called only after bearer authentication by the MCP endpoint.
+-- Callers are bearer-authenticated by the MCP endpoint.
 function M.request_access(binding: Binding, request: unknown): Reply
     local current, failure = M.surface(binding)
     if not current then return failure or fail("STORAGE", "read surface") end
@@ -235,7 +228,7 @@ function M.request_access(binding: Binding, request: unknown): Reply
     if authority_failure then return authority_failure end
     return access.request(binding, current.configuration, current.digest, request)
 end
--- access_status reports the decision and, once it granted, the traits.
+-- The decision and, once granted, the traits.
 function M.access_status(binding: Binding, approval_id: string): Reply
     local status, message, refused = access.status(binding, approval_id)
     if not status then return refused or fail("UNAVAILABLE", "approval status missing") end

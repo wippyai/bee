@@ -1,4 +1,4 @@
--- MIT. Delivery method close_subscription: the caller's actor, the linked store, one operation.
+-- MIT.
 local boundary = require("boundary")
 local subscriptions = require("subscriptions")
 local types = require("types")

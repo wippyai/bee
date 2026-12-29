@@ -1,5 +1,4 @@
--- MIT. Load and save Agent form values through the existing profile authority.
--- Saving preferences never starts a harness or creates a thread.
+-- MIT. Loads and saves Agent form values through the profile authority.
 local funcs = require("funcs")
 local uuid = require("uuid")
 local bounds = require("bounds")
@@ -20,14 +19,11 @@ local app_traits = require("app_traits")
 local credential_sources = require("credential_sources")
 local M = {}
 type Object = {[string]: unknown}
--- What a profile form opens: a definition for a new profile, or a saved
--- profile, whose own definition applies.
+-- A definition for a new profile, or a saved profile with its own.
 type Subject = {definition_ref: string?, title: string, saved_profile_id: string?, saved_profile_revision: integer?}
--- How the form shows one of the driver's options.
 type Option = {label: string, section: string, order: integer, group: string?, default: unknown, default_source: string?, value_schema: Object?}
 type TraitRow = {id: string, title: string, gated: boolean}
--- How Bee named a new profile: the name it proposed among the names the
--- driver's saved profiles hold, and the agent title a proposal derives from.
+-- The proposed name among the driver's taken ones, and the title it derives from.
 type Naming = {title: string?, taken: {string}, proposed: string}
 type Form = {naming: Naming?, traits: {TraitRow}?,permission_transport: boolean?, driver_name: string?, placement_names: {[string]: string}?, leases: {string}?, readiness: string?, credentials: {string}?,conflict: boolean?, workspace_id: string, profile_id: string, revision: integer, draft: editor.Draft,
     credential_keys: {[string]: boolean}?, credential_set: {[string]: boolean}?, definition_digest: string?, credential_definition: definition.Definition?, default_private_home: boolean?,
@@ -42,8 +38,7 @@ function M.permission_summary(form: Form): string?
     return descriptor and selected and preferences.permission_summary(descriptor, selected.options) or nil
 end
 
--- review is what the person approves before a profile that reaches past its
--- confinement is saved, or nil when nothing needs approval.
+-- What the person approves before saving a profile that exceeds confinement, or nil.
 function M.review(form: Form): (string?, string?)
     local profile, invalid = editor.result(form.draft)
     if not profile then return nil, invalid end
@@ -84,7 +79,6 @@ local function call(request: unknown): (Object?, string?, string?)
     return value, nil
 end
 
--- The names the workspace's saved profiles of one driver hold.
 local function names(workspace: string): ({string}?, string?)
     local taken: {string} = {}
     local after: string? = nil
@@ -108,8 +102,7 @@ local function docker(profile: protocol.Profile): boolean
     return profile.placement ~= nil and profile.placement.kind == "docker"
 end
 
--- The name a new profile takes after its placement changes: Bee's proposal
--- follows the placement until the person writes a name of their own.
+-- The proposed name follows placement until the person types one.
 function M.placement_name(form: Form, current: string): string
     local naming = form.naming
     if not naming or not naming.title or current ~= naming.proposed then return current end
@@ -117,7 +110,6 @@ function M.placement_name(form: Form, current: string): string
     return naming.proposed
 end
 
--- The saved profile at the selected revision, or the reason it cannot be used.
 function M.refresh(form: Form): (Form?, string?)
     if form.pending or form.diagnostic then return nil, "Finish the pending save or definition repair first" end
     local profile, err = editor.snapshot(form.draft)
@@ -141,8 +133,6 @@ function M.saved(workspace: string, id: string, revision: integer): (protocol.Pr
     return protocol.profile(saved.profile)
 end
 
--- profile_line words the saved profile a session started from: its stored
--- name and the revision the session recorded.
 function M.profile_line(workspace: string, saved: {id: string, revision: integer}?): string
     if not saved then return "Profile: none" end
     local stored = call({operation = "get", workspace_id = workspace, profile_id = saved.id})
@@ -163,8 +153,7 @@ function M.load(workspace: string, choice: Subject, duplicate: boolean, initial:
     end
     local repair_draft = diagnostic and bounds.object(diagnostic.draft)
     local definition_ref = profile and profile.definition_ref or choice.definition_ref or (repair_draft and bounds.id(repair_draft.definition_ref))
-    -- repair_only opens stored values that cannot be used as they are, for
-    -- the person to repair.
+    -- Opens unusable stored values for repair.
     local function repair_only(reason: string?): (Form?, string?)
         local stored_reasons = diagnostic and bounds.array(diagnostic.reasons, 64)
         local cause = reason or (stored_reasons and bounds.text(stored_reasons[1], 1024)) or "Agent definition is missing"
@@ -194,10 +183,8 @@ function M.load(workspace: string, choice: Subject, duplicate: boolean, initial:
     if not tools then return repair_only(tools_error) end
     local mcp: {protocol.Mcp} = {}
     for _, tool in ipairs(tools) do mcp[#mcp + 1] = {tool = tool, scope = {}} end
-    -- A tool a requestable trait of the host surface gates is gated in this
-    -- launch; a new profile offers it the same way. The application tools
-    -- trait is host-managed: the form presents the installed applications'
-    -- own traits in its place.
+    -- A tool a host requestable trait gates is gated in a new profile too. The
+    -- application tools trait is host-managed, shown as installed apps' traits.
     local hosts, hosts_error = trait_access.hosts(pinned)
     if not hosts then return nil, hosts_error end
     local surface = host == nil and bounds.object(policy_data.gateway_surface) or {}
@@ -229,8 +216,7 @@ function M.load(workspace: string, choice: Subject, duplicate: boolean, initial:
             naming = {title = title, taken = taken, proposed = base.name}
         end
     end
-    -- A folder or thread choice is offered only where the definition and its
-    -- launch policy both allow the override; admission checks it again.
+    -- Folder and thread choices need definition and launch policy to allow the override.
     local function allows(name: string): boolean
         return definition.allows(decoded, name) and definition.policy_admits(policy_data.allowed_overrides, name)
     end
@@ -351,10 +337,8 @@ function M.option_errors(form: Form): ({[string]: string}, string?)
     return preferences.option_errors(selected.descriptor, selected.policy, assert(protocol.preferences(profile)).options, selected.placement)
 end
 
--- change_driver opens the chosen driver's form with what the person set that
--- does not depend on a driver: name, role, instructions, context, folder, thread
--- and the traits the new driver offers. Its model and provider options start
--- from the new driver's defaults; driver_note says what did not carry over.
+-- Carries driver-independent choices; model and provider options take the new
+-- driver's defaults and driver_note names what was dropped.
 function M.change_driver(form: Form, choice: Subject): (Form?, string?)
     if form.pending then return nil, "Finish the pending profile operation first" end
     local selected, err = M.load(form.workspace_id, choice, true)
@@ -385,8 +369,7 @@ function M.change_driver(form: Form, choice: Subject): (Form?, string?)
         end
         return kept
     end
-    -- The new driver's form starts with its consent traits requestable behind
-    -- its chosen tools; a carried choice keeps a trait active.
+    -- Consent traits start requestable behind chosen tools; a carried choice stays active.
     local consent_defaults = next_draft.requestable or {}
     next_draft.active_traits = carry(previous.active_traits)
     next_draft.requestable = carry(previous.requestable)

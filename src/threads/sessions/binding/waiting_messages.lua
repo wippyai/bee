@@ -1,6 +1,4 @@
--- MIT. At start the node takes up the messages its sessions held when it
--- stopped: an agent that was still starting, such as one that waited for the
--- person, starts again and answers them.
+-- MIT. At start the node takes up the messages its sessions held when it stopped.
 local env = require("env")
 local funcs = require("funcs")
 local logger = require("logger")

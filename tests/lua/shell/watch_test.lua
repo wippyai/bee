@@ -1,6 +1,4 @@
--- MIT. What a display does when the node it shows goes quiet: only the node's
--- supervisor exiting means the node stopped; an owner that exits restarts, and
--- a node that becomes unreachable may still run, so the display reconnects.
+-- MIT.
 local test = require("test")
 local watch = require("watch")
 

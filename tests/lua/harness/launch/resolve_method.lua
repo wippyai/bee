@@ -1,4 +1,4 @@
--- MIT. Resolve a measured definition or an authorized saved profile without effects.
+-- MIT.
 local resolution = require("resolution")
 local bounds = require("bounds")
 local function invalid(message: string): resolution.Reply

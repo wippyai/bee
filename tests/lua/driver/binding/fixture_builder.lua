@@ -1,4 +1,4 @@
--- MIT. Fixture instruction builders for driver configuration tests.
+-- MIT.
 local M = {}
 
 function M.build_ok(args: unknown): string

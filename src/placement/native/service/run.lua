@@ -1,7 +1,6 @@
 -- SPDX-License-Identifier: MIT
--- One run of an attempt, the same whether its child has pipes or a terminal:
--- the claim, the files, the child and its identity, the control messages it
--- is asked with, and what is left to do once it ended.
+-- One run of an attempt, piped or terminal: claim, files, child, identity,
+-- control messages and teardown.
 local process = require("process")
 local logger = require("logger")
 local sql = require("sql")
@@ -16,19 +15,17 @@ local materialization = require("materialization")
 local executors = require("executor")
 local seam = require("seam")
 local M = {}
--- created: a child may exist, so only its observed end settles the attempt.
+-- created: a child may exist, so only an observed end settles.
 type Run = {db: sql.DB, attempt_id: string, attempt: types.Attempt, spec: types.Spec, executor: executors.Executor, token: string, group: boolean,
     generation: integer, recipient: string?, binding: string?, writebacks: {materialization.WriteBack}, home_path: string, ready: executors.Ready?,
     created: boolean, close: (() -> ())?, facts: store.Facts}
--- What an opened child answers: its pid, or why the executor refused it and
--- whether that refusal proves that no child exists.
+-- An opened child's pid, or the refusal and whether it proves no child.
 type Opened = {pid: integer?, refused: string?, absent: boolean?}
 type Status = {execution: protocol.Execution, exit_code: integer?, eof_seen: integer, pending_outputs: integer, remembered_writes: integer, truncated: boolean}
 function M.note(run: Run, kind: string, detail: string)
     store.transition(run.db, run.attempt_id, {change = "note", evidence = {kind = kind, detail = detail}})
 end
--- claim makes this process the only one that runs the attempt. A window's
--- claim is another change of the state machine; nothing else differs.
+-- Claims the attempt for this process.
 function M.claim(attempt_id: string, executor: executors.Executor, change: "claim" | "open_window", detail: string): (Run?, string?, string?)
     local db, open_error = store.open()
     if not db then return nil, "STORAGE", open_error or "open placement store" end
@@ -45,14 +42,12 @@ function M.claim(attempt_id: string, executor: executors.Executor, change: "clai
         group = attempt.capability == "process_group", generation = attempt.attachment_generation, recipient = bounds.id(held.recipient),
         writebacks = {}, home_path = "", created = false, facts = {}}, nil, nil
 end
--- end_binding ends the gateway binding the run holds, once. A sealed one is
--- still drained by its carrier.
+-- Ends the gateway binding once; a sealed one is still drained.
 function M.end_binding(run: Run, how: "revoke" | "seal", why: string)
     local binding = run.binding
     if how == "revoke" then run.binding = nil end
     if binding then service.end_binding(run.attempt_id, how, binding, why) end
 end
--- refuse ends a start and answers why, with whatever else failed on the way.
 function M.refuse(run: Run, reason: string): string
     if run.created and run.close then run.close() end
     local ready = run.ready
@@ -75,8 +70,7 @@ function M.refuse(run: Run, reason: string): string
     run.db:release()
     return reason
 end
--- record_failed_start records a raise as the failure of a start that is still
--- starting and asked for no child, and answers why it could not.
+-- Records a raise as start failure while no child was asked for.
 local function record_failed_start(db: sql.DB, run: Run, cause: string): string?
     local row, row_error = store.row(db, run.attempt_id)
     if not row then return row_error or "attempt is not recorded" end
@@ -90,12 +84,8 @@ local function record_failed_start(db: sql.DB, run: Run, cause: string): string?
     service.tell_carrier(run.attempt_id)
     return nil
 end
--- settling runs the work of a claimed start. An error that ends the work while
--- the attempt is still starting and asked for no child is recorded here as the
--- start's failure. Once a child was asked for, the rules of its placement
--- decide. The error raised from here carries what is recorded of the one that
--- ended the work, so no monitor of the runner receives its text. A failure to
--- record is logged.
+-- Runs a claimed start; an error before a child is requested records start failure,
+-- and later ones follow placement rules. Only the recorded reason is raised.
 function M.settling(run: Run, work: () -> ())
     local completed, failure = pcall(work)
     if completed then return end
@@ -109,8 +99,7 @@ function M.settling(run: Run, work: () -> ())
     if problem then logger:error("A failed start was not recorded", {attempt_id = run.attempt_id, cause = problem}) end
     error(raised, 0)
 end
--- launch takes a claimed attempt to its child, which open starts, and answers
--- why there is none.
+-- Takes a claimed attempt to its child.
 function M.launch(run: Run, gateway_binding: string?, key: string?, terminal: boolean, open: (executors.Ready) -> Opened): string?
     local db, id, spec = run.db, run.attempt_id, run.spec
     seam.hold("bee.placement.native.service.runner.claimed", {attempt_id = id, environment = spec.environment})
@@ -137,8 +126,8 @@ function M.launch(run: Run, gateway_binding: string?, key: string?, terminal: bo
     run.facts = facts
     return nil
 end
--- started records the child. It is false when a stop was recorded while the
--- child started: the attempt stays stopping, with the child's identity.
+-- False when a stop arrived while the child started; the attempt stays stopping
+-- with its identity.
 function M.started(run: Run, detail: string): (boolean?, string?)
     local running = store.transition(run.db, run.attempt_id, {change = "started", facts = run.facts, evidence = {kind = "child.started", detail = detail}})
     if running.ok then return true, nil end
@@ -147,9 +136,8 @@ function M.started(run: Run, detail: string): (boolean?, string?)
     if stopping.ok then return false, nil end
     return nil, running.message or "record start"
 end
--- control reads one control message. The attempt's token authenticates the
--- placement that sent it. A status request is answered here; what is
--- returned is for the holder of the child.
+-- The token authenticates the sender; status is answered here, the rest goes to
+-- the child's holder.
 function M.control(run: Run, message: process.Message, status: () -> Status): {[string]: unknown}?
     local data = bounds.object(message:payload():data())
     if not data or data.control_token ~= run.token then return nil end
@@ -162,7 +150,6 @@ function M.control(run: Run, message: process.Message, status: () -> Status): {[
     end
     return nil
 end
--- finish lets go of an ended child and cleans up after the attempt.
 function M.finish(run: Run, whole: boolean): string?
     local ready = assert(run.ready)
     if ready.stop then ready.stop() end

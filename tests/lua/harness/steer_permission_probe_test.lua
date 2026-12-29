@@ -1,4 +1,4 @@
--- MIT. Probe child-thread messaging through the exact generated app grant.
+-- MIT.
 local test = require("test")
 local test_fixtures = require("test_fixtures")
 local bounds = require("bounds")

@@ -1,10 +1,6 @@
--- MIT. Settings: the node's appearance and About. Themes, backgrounds and tab
--- style are node settings; choosing one asks the node, which restyles every
--- display and app. About reads installed Bee packs and their Hub releases
--- through the Hub facade when it opens, on R, and again after each registry
--- commit, which is when installed packs change. Edit mode asks the person,
--- through the node's dialogs, which namespaces this workspace may edit and
--- for how long, and governance admits them. view owns geometry.
+-- MIT. Settings: node appearance, About and edit mode. The node restyles every
+-- display; About reads Hub releases at open, on R and after registry commits;
+-- edit mode asks the person and governance admits namespaces.
 local tty = require("tty")
 local channel = require("channel")
 local process = require("process")
@@ -42,8 +38,7 @@ local function main(options: unknown)
     local changes = assert(process.listen(appearance.TOPIC, {message = true}))
     local launch = app.launch(options)
     local answers = assert(process.listen("bee.app.query.result", {message = true}))
-    -- edit_query is the dialog edit mode waits on and edit_operation what its
-    -- answer continues; edit_input is the namespace list being confirmed.
+    -- The dialog edit mode waits on, what its answer continues and the namespaces.
     local edit_query, edit_operation, edit_input = "", "", ""
     local registry_changes = assert(eventbus.subscribe("registry", "registry.commit"))
     local commits = registry_changes:channel()
@@ -125,8 +120,7 @@ local function main(options: unknown)
         reveal()
         dirty = true
     end
-    -- request_live_updates reads the update status; a request while one is in
-    -- flight runs once more after it when forced.
+    -- A forced request during flight runs again.
     local function request_live_updates(force: boolean)
         if update_read then
             if force then refresh_again = true end
@@ -158,8 +152,6 @@ local function main(options: unknown)
         end
         dirty = true
     end
-    -- apply_edit_mode asks governance to change or report this workspace's
-    -- edit mode and shows its answer.
     local function apply_edit_mode(operation: string, input: string?): boolean
         if not launch then status = "Open Settings from the desktop to use edit mode"; dirty = true; return false end
         local request: {[string]: unknown} = {operation = operation, workspace_id = launch.workspace_id}
@@ -177,7 +169,6 @@ local function main(options: unknown)
         read_edit_mode()
         return true
     end
-    -- ask_edit_mode puts an edit-mode question to the person.
     local function ask_edit_mode(operation: string, initial: string?)
         if not launch then status = "Open Settings from the desktop to use edit mode"; dirty = true; return end
         if edit_query ~= "" then status = "Finish the current confirmation first"; dirty = true; return end
@@ -323,7 +314,7 @@ local function main(options: unknown)
                         edit_action("edit_disable")
                     elseif pane == "edit_mode" and key == "runes" and (data.key == "r" or data.key == "R") then edit_action("edit_refresh")
                     elseif pane == "edit_mode" and key ~= "tab" then
-                        -- Edit mode has no cards to choose or page.
+                        -- Edit mode has no cards.
                     elseif pane == "about" and key == "runes" and data.key == "r" and not data.ctrl and not data.alt then request_live_updates(true)
                     elseif pane == "about" and (key == "up" or key == "down") then browse(key == "up" and -1 or 1)
                     elseif pane == "about" and (key == "pgup" or key == "pgdown") then

@@ -1,5 +1,4 @@
--- MIT. What the Sessions owner answers from the rows it keeps: a corrupt row is
--- refused, and an operation reports what it did.
+-- MIT.
 local test = require("test")
 local harness = require("harness")
 local bounds = require("bounds")

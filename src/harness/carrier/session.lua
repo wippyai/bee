@@ -1,5 +1,4 @@
--- MIT. What a carrier holds while it runs one attempt: the attempt's spec, the
--- checkpoint it commits, and what it observed since.
+-- MIT. A carrier's per-attempt state: spec, checkpoint and observations.
 local checkpoint = require("checkpoint")
 local driver_types = require("driver_types")
 local placement_types = require("placement_types")
@@ -14,7 +13,7 @@ type Session = {
     turn_open: boolean,
     epoch: integer,
     revision: integer,
-    -- A commit whose answer was lost; its records may already stand.
+    -- A commit whose answer was lost.
     unanswered: {[string]: unknown}?,
     checkpoint: checkpoint.Checkpoint,
     decoder: stream_json.Decoder,
@@ -33,7 +32,7 @@ type Session = {
     recovered: boolean,
     output: OutputState,
     pending_hint: {page_id: string, scanned_through: integer}?,
-    -- What the person reads of the last hook its agent reported.
+    -- The last hook's text for the person.
     activity: string?,
     stderr_sequence: integer,
     last_sequence: {stdout: integer, stderr: integer},

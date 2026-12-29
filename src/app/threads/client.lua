@@ -5,9 +5,7 @@ local client = require("client")
 local thread_protocol = require("thread_protocol")
 local M = {}
 
--- Queue one operation through the broker-bound thread facade. The caller
--- supplies operation data only; the broker authenticates this execution and
--- injects the durable thread and stable application actor.
+-- Queues one operation; the broker authenticates and injects thread and actor.
 function M.request(launch: client.Launch, operation: thread_protocol.Operation, values: unknown): (string?, string?)
     local request_id = uuid.v7()
     local request = thread_protocol.request({version = 1, request_id = request_id,

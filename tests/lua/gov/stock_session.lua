@@ -1,8 +1,4 @@
--- MIT. A stock Claude Code session in a workspace, for suites that drive the
--- gateway as an agent: the shipped window launch policy as a launch without a
--- saved profile decodes it, its gateway binding admitted with that policy's
--- own surface, and an MCP client over the gateway listener with the binding's
--- token.
+-- MIT.
 local funcs = require("funcs")
 local security = require("security")
 local registry = require("registry")
@@ -31,29 +27,21 @@ local function gateway_call(subject: string, workspace: string, target: string, 
     return harness.value(harness.reply(executor:call(target, request)))
 end
 
--- Opening the listener starts a new epoch that retires earlier bindings, so
--- the sessions of one suite share one opening.
+-- A new listener epoch retires earlier bindings, so a suite's sessions share one opening.
 local listener_open = false
 
--- open starts the session label names in workspace; label keeps subjects,
--- threads and actions of different suites apart.
--- A restored session keeps its subject and thread; Restore names them.
+-- A restored session keeps its subject and thread.
 type Restore = {subject: string, thread_id: string?}
 
 local function endpoint(): string
     return tostring((assert(bounds.object((assert(registry.get("bee.gateway.api:gateway_endpoint"))).data))).address)
 end
 
--- restart opens the listener again as a restarted node does: a new epoch
--- that retires every earlier binding.
 function M.restart(workspace: string, subject: string)
     gateway_call(subject, workspace, "bee.gateway.binding:open", {address = endpoint()})
     listener_open = true
 end
 
--- A session with selectable names only those traits as its profile's
--- active and requestable set. A session with a profile launches under the
--- launch policy that profile's preferences resolve.
 function M.open(workspace: string, label: string, restore: Restore?, selectable: {string}?, profile: Object?): Session
     local decoded = assert(launch_policy.decode(STOCK_POLICY, assert(registry.get(STOCK_POLICY)),
         function(_ref: string): (string?, string?) return "/usr/bin/claude-fixture", nil end, profile))
@@ -101,7 +89,6 @@ function M.rpc(session: Session, method: string, params: Object): Object
     return assert(bounds.object(json.decode(tostring(response.body))))
 end
 
--- listed names the tools the session lists.
 function M.listed(session: Session): {[string]: boolean}
     local names: {[string]: boolean} = {}
     local answer = M.rpc(session, "tools/list", {})
@@ -114,7 +101,6 @@ function M.tool_call(session: Session, name: string, arguments: Object): Object
     return M.rpc(session, "tools/call", {name = name, arguments = arguments})
 end
 
--- structured is a successful tool result's value; a tool error raises.
 function M.structured(answer: Object): Object
     local result = assert(bounds.object(answer.result), tostring(json.encode(answer)))
     if result.isError == true then error("tool refused: " .. tostring(json.encode(result))) end

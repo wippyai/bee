@@ -1,6 +1,4 @@
 -- SPDX-License-Identifier: MIT
--- The window constructors with a native executor that refuses the terminal
--- with a cause that carries the sentinels.
 local window = require("window")
 local unsafe = require("unsafe")
 local M = {}

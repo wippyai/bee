@@ -1,5 +1,4 @@
--- MIT. The credentials a workspace has: named from a source the host admits,
--- given a value by the person, listed.
+-- MIT. A workspace's credentials: named from admitted sources and valued by the person.
 local sql = require("sql")
 local security = require("security")
 local bounds = require("bounds")
@@ -28,11 +27,8 @@ local function view(source: store.Source): {[string]: unknown}
     return {workspace_id = source.workspace_id, name = source.name, revision = source.revision, provider = source.provider, form = source.form,
         source_ref = source.source_ref, destination = source.destination, optional = source.optional, digest = source.digest}
 end
--- define names a credential, or replaces the source of one and ends the
--- attempts that were given it. Replacing names the revision it replaces, so
--- two managers cannot overwrite each other unseen. With keep, a name that already has this source
--- stays as it is while the host says the same of it, and one that has another
--- source is refused.
+-- Names a credential or replaces its source, ending attempts given it; replacing
+-- names the revision. keep holds a matching source and refuses a different one.
 function M.define(value: unknown): Reply
     local object = bounds.object(value)
     if not object then return fail("INVALID", "request must be an object") end
@@ -81,8 +77,7 @@ function M.define(value: unknown): Reply
     if not result.ok then return fail(result.code or "STORAGE", result.message or "define failed") end
     return succeed(result.value)
 end
--- set_value keeps what the person entered for a credential, or clears it with
--- an empty value. A changed value ends the attempts that hold the old one.
+-- Keeps or clears the person's value; a change ends attempts holding the old one.
 function M.set_value(value: unknown): Reply
     local request = bounds.object(value)
     if not request or bounds.fields(request, {"workspace_id", "name", "value"}) then return fail("INVALID", "credential value request is malformed") end

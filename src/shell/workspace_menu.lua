@@ -1,41 +1,23 @@
 -- SPDX-License-Identifier: MIT
--- The display's workspace menu, a dropdown under the bar's desktop label.
--- When the hive has more than one node, a strip of node tabs heads it: ←→ or
--- Tab browse another node's desktops and folders without leaving the node
--- this display shows. Below the strip it lists the browsed node's desktops
--- with a row to make a new one, then the folders that node works in with a
--- row to add one. Enter on a desktop shows it on this display (switching the
--- display to the browsed node) unless another display shows it; Enter on a
--- folder makes the shown desktop work there. On the shown node N makes a new
--- desktop, A adds a folder, R renames the selected desktop and X closes a
--- desktop or forgets a folder, and M renames the machine of the browsed node;
--- / searches. The line above the footer names
--- the keys that act on the selected row. The menu holds only what the nodes
--- answered; every change is a request the shell sends to a node.
+-- The display's workspace menu under the desktop label: node tabs (←→ or Tab)
+-- when the hive has several nodes, the node's desktops and folders. Enter shows a
+-- free desktop or sets a folder; N new desktop, A add folder, R rename, X close or
+-- forget, M rename machine, / search. Contents are the nodes' answers and changes
+-- are requests.
 local tty = require("tty")
 local appearance = require("appearance")
 type Workspace = {id: string, path: string, label: string}
 type Desktop = {id: string, title: string, workspace: string, shown: boolean}
--- A row is a desktop, a folder or one of the two actions that make a desktop
--- or add a folder.
 type Row = {kind: "desktop" | "workspace" | "new_desktop" | "add_folder", desktop: Desktop?, workspace: Workspace?}
--- The desktops and folders are the browsed node's, counts how many apps each
--- of its desktops runs, and loaded whether that node has answered. nodes are
--- the hive's nodes, node the one this display shows, tab the one browsed,
--- labels the folder each node runs in and machines the name of its machine,
--- once known.
+-- desktops, workspaces, counts and loaded describe the browsed node (tab); node is
+-- the shown one; labels and machines name them.
 type Menu = {current: string, desktops: {Desktop}, workspaces: {Workspace}, counts: {[string]: integer}, loaded: boolean, rows: {Row},
     nodes: {string}, node: string, tab: string, labels: {[string]: string}, machines: {[string]: string}, selected: integer, query: string, editing: boolean, status: string}
--- browse asks the shell for a node's catalog; switch names the desktop to
--- show, on node when the display moves to another node; use names the folder
--- for the shown desktop; create, rename, remove and add ask the shell for the
--- shown node's operation (rename and add first ask for text); machine names
--- the node whose machine to rename.
+-- browse, switch, use and create/rename/remove/add requests; machine renames a node.
 type Response = {close: boolean, browse: string?, node: string?, switch: string?, use: string?, create: boolean, rename: Desktop?, machine: string?,
     remove: Desktop?, add: boolean, forget: Workspace?}
--- body is the first row of the listed lines and capacity how many fit.
 type Panel = {x: integer, y: integer, width: integer, height: integer, body: integer, capacity: integer}
--- A drawn line is a section heading, a row or the gap before a heading.
+-- A heading, a row or a gap.
 type Line = {heading: string?, row: integer?}
 local M = {}
 M.MAX_QUERY = 120
@@ -57,15 +39,12 @@ local function matches(menu: Menu, text: string): boolean
     return menu.query == "" or text:lower():find(menu.query:lower(), 1, true) ~= nil
 end
 
--- place names the machine and the folder a node runs in, whichever is known.
 local function place(machine: string?, folder: string?): string?
     if machine and folder then return machine .. " · " .. folder end
     return machine or folder
 end
 
--- node_name is how the menu names a node: its machine and the folder it runs
--- in, with its identity only while both are unknown or another node shares
--- the name.
+-- Machine and folder, with identity while both are unknown or shared.
 local function node_name(menu: Menu, node: string): string
     local name = place(menu.machines[node], menu.labels[node])
     if not name then return node end
@@ -80,7 +59,6 @@ local function node_name(menu: Menu, node: string): string
     return name
 end
 
--- shown reports whether the browsed node is the one this display shows.
 local function shown(menu: Menu): boolean
     return menu.tab == menu.node
 end
@@ -107,8 +85,6 @@ local function rebuild(menu: Menu)
     elseif #rows == 0 then menu.status = menu.query ~= "" and "Nothing matches" or node_name(menu, menu.tab) .. " has no desktops" end
 end
 
--- current_workspace is the folder the shown desktop works in, while the shown
--- node is browsed.
 local function current_workspace(menu: Menu): string
     if not shown(menu) then return "" end
     for _, desktop in ipairs(menu.desktops) do
@@ -119,8 +95,7 @@ end
 
 function M.new(current: string, desktops: {Desktop}, workspaces: {Workspace}, counts: {[string]: integer},
     nodes: {string}, node: string): Menu
-    -- The node tabs keep one order: the shown node first, the others by
-    -- identity.
+    -- Shown node first, others by identity.
     local ordered: {string} = {node}
     local others: {string} = {}
     for _, item in ipairs(nodes) do
@@ -142,9 +117,7 @@ local function row_key(row: Row?): string?
     return (row.desktop and row.desktop.id) or (row.workspace and row.workspace.id) or row.kind
 end
 
--- update replaces node's catalog with its latest answer, keeping the
--- selection on the same row when it still exists; an answer from a node the
--- menu does not browse is dropped.
+-- Keeps the selection; answers from unbrowsed nodes drop.
 function M.update(menu: Menu, node: string, desktops: {Desktop}, workspaces: {Workspace}, counts: {[string]: integer}, current: string)
     if node ~= menu.tab then return end
     local keep = row_key(menu.rows[menu.selected])
@@ -156,8 +129,7 @@ function M.update(menu: Menu, node: string, desktops: {Desktop}, workspaces: {Wo
     end
 end
 
--- browse moves the node strip step tabs along and asks for that node's
--- catalog unless it is the node this display shows.
+-- Steps along tabs and asks for that catalog unless shown.
 local function browse(menu: Menu, step: integer): string?
     if #menu.nodes < 2 then return nil end
     local at = 1
@@ -171,8 +143,7 @@ local function browse(menu: Menu, step: integer): string?
     return next_tab
 end
 
--- join adds node, which joined the hive while the menu is open, to the
--- strip in identity order after the shown node.
+-- Identity order after the shown node.
 function M.join(menu: Menu, node: string)
     for _, item in ipairs(menu.nodes) do
         if item == node then return end
@@ -184,9 +155,7 @@ function M.join(menu: Menu, node: string)
     table.insert(menu.nodes, at, node)
 end
 
--- leave drops node, which left the hive, from the strip; the shown node
--- stays. It reports whether the menu browsed node and so returns to the
--- shown node, whose catalog the caller supplies again.
+-- Reports whether the browsed node left and returns to the shown one.
 function M.leave(menu: Menu, node: string): boolean
     if node == menu.node then return false end
     for index, item in ipairs(menu.nodes) do
@@ -202,24 +171,19 @@ function M.leave(menu: Menu, node: string): boolean
     return false
 end
 
--- label records the folder node runs in.
 function M.label(menu: Menu, node: string, label: string)
     menu.labels[node] = label
 end
 
--- name_machines records the name of the machine each node runs on.
 function M.name_machines(menu: Menu, machines: {[string]: string})
     menu.machines = machines
 end
 
--- machine_of is the name of the machine node runs on, once known.
 function M.machine_of(menu: Menu, node: string): string?
     return menu.machines[node]
 end
 
--- bar_machine is the machine a desktop's bar label names for node: the node's
--- machine whenever it is a remote node or its hive holds more than one
--- machine, and nothing for a lone machine.
+-- The machine for remote nodes or multi-machine hives.
 function M.bar_machine(machines: {[string]: string}, node: string, remote: boolean): string?
     local distinct: {[string]: boolean} = {}
     local count = 0
@@ -230,8 +194,7 @@ function M.bar_machine(machines: {[string]: string}, node: string, remote: boole
     return nil
 end
 
--- describe is the bar label of desktop id: its title, the machine when one is
--- given and its folder.
+-- Title, machine if given and folder.
 function M.describe(desktops: {Desktop}, workspaces: {Workspace}, id: string, machine: string?): string?
     for _, desktop in ipairs(desktops) do
         if desktop.id == id then
@@ -319,8 +282,7 @@ local function section_of(row: Row): string
     return "workspace"
 end
 
--- lines lays the rows out under a heading per section, a gap between
--- sections: the hive's nodes, the shown node's desktops and its folders.
+-- Sections: hive nodes, desktops and folders.
 local function lines(menu: Menu): {Line}
     local laid: {Line} = {}
     local section = ""
@@ -337,21 +299,15 @@ local function lines(menu: Menu): {Line}
     return laid
 end
 
--- searching reports whether the search line shows: while typing or while a
--- query filters the rows.
 local function searching(menu: Menu): boolean
     return menu.editing or menu.query ~= ""
 end
 
--- strip reports whether the node tabs show: when the hive has more than one
--- node.
 local function strip(menu: Menu): boolean
     return #menu.nodes > 1
 end
 
--- panel is the dropdown's frame for menu: as tall as its lines, within the
--- screen, at the right edge under the bar. The node tabs and the search
--- line, when they show, sit above the listed lines.
+-- As tall as its lines at the right edge under the bar, tabs and search above.
 local function selected_path(menu: Menu): string
     local row = menu.rows[menu.selected]
     if not row then return "" end
@@ -375,7 +331,6 @@ end
 function M.panel(width: integer, height: integer, menu: Menu): Panel
     local w = math.floor(math.min(math.max(WIDTH, math.floor(width * 0.8)), width - 2))
     local top = (strip(menu) and 2 or 0) + (searching(menu) and 1 or 0)
-    -- Below the lines: a gap, the hints, the keys, and the bottom border.
     local detail_rows = #path_lines(menu, w)
     local wanted = 1 + top + #lines(menu) + 4 + detail_rows
     local h = math.floor(math.max(8, math.min(wanted, height - 2)))
@@ -385,8 +340,7 @@ end
 
 function M.available(width: integer, height: integer): boolean return width >= 24 and height >= 8 end
 
--- offset is the first drawn line that keeps the selected row, and its
--- heading when there is room, in view.
+-- Keeps the selected row and its heading in view.
 local function offset(laid: {Line}, selected: integer, capacity: integer): integer
     local at = 1
     for index, line in ipairs(laid) do
@@ -396,7 +350,6 @@ local function offset(laid: {Line}, selected: integer, capacity: integer): integ
     return at - capacity
 end
 
--- row_at returns the row index drawn at (x, y).
 function M.row_at(menu: Menu, width: integer, height: integer, x: integer, y: integer): integer?
     local panel = M.panel(width, height, menu)
     if x <= panel.x or x >= panel.x + panel.width - 1 then return nil end
@@ -415,8 +368,7 @@ end
 
 type TabSpan = {node: string, label: string, x: integer, width: integer}
 
--- tab_spans lays out the node strip tabs for both M.draw and M.tab_at,
--- keeping the active browsed tab visible when many nodes exceed the panel.
+-- Keeps the browsed tab visible.
 local function tab_spans(menu: Menu, panel: Panel): {TabSpan}
     if not strip(menu) then return {} end
     local right = panel.x + panel.width - 2
@@ -451,7 +403,6 @@ local function tab_spans(menu: Menu, panel: Panel): {TabSpan}
     return spans
 end
 
--- tab_at returns the node whose tab is drawn at column x on the strip row.
 function M.tab_at(menu: Menu, width: integer, height: integer, x: integer, y: integer): string?
     local panel = M.panel(width, height, menu)
     if not strip(menu) or y ~= panel.y + 1 then return nil end
@@ -461,7 +412,6 @@ function M.tab_at(menu: Menu, width: integer, height: integer, x: integer, y: in
     return nil
 end
 
--- choose browses node, as clicking its tab does.
 function M.choose(menu: Menu, node: string): string?
     for index, item in ipairs(menu.nodes) do
         if item == node then
@@ -476,7 +426,6 @@ function M.choose(menu: Menu, node: string): string?
     return nil
 end
 
--- hints are the keys that act on the selected row.
 local function hints(menu: Menu, row: Row?): string
     if not shown(menu) then
         if row and row.desktop and not row.desktop.shown then return "Enter show here (this display moves to " .. node_name(menu, menu.tab) .. ") · M machine name" end
@@ -495,7 +444,6 @@ local function hints(menu: Menu, row: Row?): string
     return "Enter work here · X forget · M machine name"
 end
 
--- fit pads or cuts text to exactly width columns.
 local function fit(text: string, width: integer): string
     if width <= 0 then return "" end
     local cut = tty.text.truncate(text, width, "…")
@@ -524,14 +472,14 @@ function M.draw(canvas: tty.Canvas, width: integer, height: integer, preferences
     local function put(line: integer, text: string, style: string)
         canvas:put(panel.x + 2, panel.y + line, style .. fit(text, text_width) .. reset, text_width)
     end
-    -- A row's columns: its name, then a detail, then its state at the right.
+    -- Name, detail and right-aligned state.
     local function columns(name: string, detail: string, state: string): string
         local state_width = tty.text.width(state)
         local left = text_width - state_width - (state_width > 0 and 1 or 0)
         return fit(name .. (detail ~= "" and " · " .. detail or ""), left) .. (state_width > 0 and " " .. state or "")
     end
     if strip(menu) then
-        -- The node tabs: the browsed node raised, the shown node marked.
+        -- Browsed tab raised, shown node marked.
         for _, span in ipairs(tab_spans(menu, panel)) do
             local style = span.node == menu.tab and chosen or muted
             canvas:put(span.x, panel.y + 1, style .. tty.text.truncate(span.label, span.width, "…") .. reset, span.width)

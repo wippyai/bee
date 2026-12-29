@@ -79,9 +79,7 @@ func Reach(ctx context.Context, addresses []string, port int, joiner ed25519.Pub
 	return netip.Addr{}, errors.Join(failures...)
 }
 
-// ServeProbe answers the hive node's reachability probes on listener until ctx
-// ends: it completes the TLS handshake as identity, which proves to the prober
-// that the address reaches the joiner.
+// ServeProbe answers reachability probes with identity until ctx ends.
 func ServeProbe(ctx context.Context, listener net.Listener, identity ed25519.PrivateKey) error {
 	own, err := certificate(identity)
 	if err != nil {

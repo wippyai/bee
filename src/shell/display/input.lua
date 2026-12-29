@@ -1,7 +1,5 @@
--- MIT. How a display routes the person's input: an open dialog, title editor,
--- copy mode, workspace menu or Start panel takes it first; then the display's
--- own keys and the mouse on the bar and window frames; everything else reaches
--- the focused window's app.
+-- MIT. Input routing: open dialog, title editor, copy mode, workspace menu or
+-- Start panel, then display keys and frame mouse, then the focused app.
 local tty = require("tty")
 local client = require("client")
 local model = require("model")
@@ -24,7 +22,6 @@ local APP_DIALOG = display_state.APP_DIALOG
 local scene, set_scene, input_focus = display_state.scene, display_state.set_scene, display_state.input_focus
 local run, invoke = actions.run, actions.invoke
 
--- answer applies the accepted answer of the dialog spec_id names.
 local function answer(state: State, spec_id: string, value: string, gesture: string)
     if spec_id:sub(1, #APP_DIALOG) == APP_DIALOG then
         actions.answer_app(state, spec_id, "accept", value, gesture)
@@ -58,8 +55,7 @@ local function answer(state: State, spec_id: string, value: string, gesture: str
     end
 end
 
--- F4 opens the request the focused window waits on in Needs you; Enter
--- and every typed key reach the window itself.
+-- F4 opens the focused window's pending request; other keys reach the window.
 local function open_focused_review(state: State): boolean
     local id = input_focus(state)
     for _, instance in ipairs(state.running) do
@@ -243,7 +239,6 @@ local function on_key(state: State, event: tty.KeyEvent)
     send_focused(state, event)
 end
 
--- on_dialog routes an event to the open dialog.
 local function on_dialog(state: State, current_modal: dialog.State, event: tty.TTYEvent)
     local response = dialog.respond(current_modal, event, state.width, state.height)
     state.modal = response.state
@@ -266,7 +261,7 @@ local function on_dialog(state: State, current_modal: dialog.State, event: tty.T
     end
 end
 
--- on_input routes one terminal event and reports whether the display quits.
+-- Reports whether the display quits.
 function M.on_input(state: State, event: tty.TTYEvent): boolean
     if event.type == "close" then return true end
     if event.type == "resize" then
@@ -274,6 +269,7 @@ function M.on_input(state: State, event: tty.TTYEvent): boolean
         copy.cancel(state.clip)
         state.capture, state.preview = nil, nil
         if state.workspaces_open and not workspace_menu.available(state.width, state.height) then state.workspaces_open = nil end
+        actions.report_sizes(state)
         return false
     end
     if event.type == "key" and event.ctrl == true and event.key == "q" and event.action ~= "release" then return true end

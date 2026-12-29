@@ -1,5 +1,4 @@
--- MIT. A codec library folded in process with the JSON paths of the CLI
--- descriptor that selects it, for suites that drive a codec directly.
+-- MIT.
 local descriptor = require("descriptor")
 local bounds = require("bounds")
 local M = {}

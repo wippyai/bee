@@ -1,8 +1,4 @@
--- MIT. Hook payloads at the size harnesses send them: a PostToolUse carries
--- the complete tool output, so a large Read reaches /hook/{action} as a body
--- far past the record the gateway keeps. The gateway accepts it up to its
--- transport ceiling and queues the bounded normalized fact: sizes and digests
--- of the content, never the content.
+-- MIT.
 local shared_authority = require("shared_authority")
 local test = require("test")
 local bounds = require("bounds")
@@ -15,6 +11,7 @@ local http_client = require("http_client")
 local hooks = require("hooks")
 local principals = require("principals")
 local ACTOR = "bee.test.hook_transport"
+local WORKSPACE = string.rep("c", 32)
 type Object = {[string]: unknown}
 local counter = 0
 local function fresh(prefix: string): string
@@ -42,8 +39,6 @@ local function address(): string
     if not entry then error("gateway endpoint entry") end
     return tostring((assert(bounds.object(entry.data))).address)
 end
--- A PostToolUse for a Read as Claude Code sends it: the tool input and the
--- complete file content the tool returned.
 local function read_event(tool_use_id: string, content_bytes: integer): string
     local line = string.rep("x", 79) .. "\n"
     local content = string.rep(line, content_bytes // #line) .. string.rep("y", content_bytes % #line)
@@ -52,7 +47,6 @@ local function read_event(tool_use_id: string, content_bytes: integer): string
         tool_response = {type = "text", file = {filePath = "/work/large.txt", content = content, numLines = content_bytes // #line,
             startLine = 1, totalLines = content_bytes // #line}}}))
 end
--- prepare records the action and the placement attempt a binding is bound to.
 local function prepare(thread_id: string, action_id: string, attempt_id: string)
     call("bee.threads.binding:admit_action", {thread_id = thread_id, action_id = action_id, idempotency_key = fresh("admit"),
         admitted = {request_id = fresh("request"), principal_id = ACTOR, binding_ref = "test-binding", binding_digest = "test-digest",
@@ -70,7 +64,7 @@ local function define_tests()
             local action_id = "action-" .. attempt_id
             prepare(tostring(thread.thread_id), action_id, attempt_id)
             local admitted = call("bee.gateway.binding:admit", {subject = ACTOR, action_id = action_id, attempt_id = attempt_id,
-                thread_id = thread.thread_id, owner_incarnation = 1, carrier_epoch = 1, ttl_ms = 600000, tools = {"thread_read"}, hooks = {"PostToolUse"}})
+                thread_id = thread.thread_id, owner_incarnation = 1, carrier_epoch = 1, workspace_id = WORKSPACE, ttl_ms = 600000, tools = {"thread_read"}, hooks = {"PostToolUse"}})
             local binding_id = tostring((assert(bounds.object(admitted.binding))).binding_id)
             local authorized = call("bee.gateway.binding:authorize_materialization", {attempt_id = attempt_id, carrier_epoch = 1, binding_id = binding_id})
             local minted = call("bee.gateway.binding:materialize", {attempt_id = attempt_id, carrier_epoch = 1, binding_id = binding_id,
@@ -82,14 +76,12 @@ local function define_tests()
                 if err or not response then error("hook post: " .. tostring(err)) end
                 return math.floor(tonumber(response.status_code) or 0)
             end
-            -- A new occurrence is queued (202) or, once committed, answered 200.
             local function accepted(status: integer)
                 test.is_true(status == 200 or status == 202, "hook answered " .. tostring(status))
             end
             local large = read_event("tool-large", 40 * 1024)
             test.is_true(#large > 32768)
             accepted(post(large))
-            -- Each 80-byte line gains one byte when its newline is escaped.
             local near = read_event("tool-near", (hooks.MAX_PAYLOAD_BYTES - 4096) * 80 // 81)
             test.is_true(#near <= hooks.MAX_PAYLOAD_BYTES and #near > hooks.MAX_PAYLOAD_BYTES - 8192, "near-ceiling body is " .. tostring(#near))
             accepted(post(near))
@@ -122,7 +114,7 @@ local function define_tests()
             local action_id = "action-" .. attempt_id
             prepare(tostring(thread.thread_id), action_id, attempt_id)
             local admitted = call("bee.gateway.binding:admit", {subject = ACTOR, action_id = action_id, attempt_id = attempt_id,
-                thread_id = thread.thread_id, owner_incarnation = 1, carrier_epoch = 1, ttl_ms = 600000, tools = {"thread_read"},
+                thread_id = thread.thread_id, owner_incarnation = 1, carrier_epoch = 1, workspace_id = WORKSPACE, ttl_ms = 600000, tools = {"thread_read"},
                 hooks = {"PostToolUse", "PreToolUse", "UserPromptSubmit", "Stop"}})
             local binding_id = tostring((assert(bounds.object(admitted.binding))).binding_id)
             local authorized = call("bee.gateway.binding:authorize_materialization", {attempt_id = attempt_id, carrier_epoch = 1, binding_id = binding_id})
@@ -169,7 +161,7 @@ local function define_tests()
                 local action_id = "action-" .. attempt_id
                 prepare(tostring(thread.thread_id), action_id, attempt_id)
                 local admitted = call("bee.gateway.binding:admit", {subject = ACTOR, action_id = action_id, attempt_id = attempt_id,
-                    thread_id = thread.thread_id, owner_incarnation = 1, carrier_epoch = 1, ttl_ms = 600000, tools = {"thread_read"}, hooks = admitted_hooks})
+                    thread_id = thread.thread_id, owner_incarnation = 1, carrier_epoch = 1, workspace_id = WORKSPACE, ttl_ms = 600000, tools = {"thread_read"}, hooks = admitted_hooks})
                 local binding_id = tostring((assert(bounds.object(admitted.binding))).binding_id)
                 local authorized = call("bee.gateway.binding:authorize_materialization", {attempt_id = attempt_id, carrier_epoch = 1, binding_id = binding_id})
                 local minted = call("bee.gateway.binding:materialize", {attempt_id = attempt_id, carrier_epoch = 1, binding_id = binding_id,
@@ -211,7 +203,7 @@ local function define_tests()
                 local action_id = "action-" .. attempt_id
                 prepare(tostring(thread.thread_id), action_id, attempt_id)
                 local admitted = call("bee.gateway.binding:admit", {subject = ACTOR, action_id = action_id, attempt_id = attempt_id,
-                    thread_id = thread.thread_id, owner_incarnation = 1, carrier_epoch = 1, ttl_ms = 600000, tools = {"thread_read"}, hooks = {"PreToolUse"}})
+                    thread_id = thread.thread_id, owner_incarnation = 1, carrier_epoch = 1, workspace_id = WORKSPACE, ttl_ms = 600000, tools = {"thread_read"}, hooks = {"PreToolUse"}})
                 local binding_id = tostring((assert(bounds.object(admitted.binding))).binding_id)
                 local authorized = call("bee.gateway.binding:authorize_materialization", {attempt_id = attempt_id, carrier_epoch = 1, binding_id = binding_id})
                 local minted = call("bee.gateway.binding:materialize", {attempt_id = attempt_id, carrier_epoch = 1, binding_id = binding_id,

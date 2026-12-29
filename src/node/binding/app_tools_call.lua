@@ -1,9 +1,6 @@
--- MIT. The application tools of the caller's workspace: list names the
--- tools its applications offer agents, call runs one of them. The workspace
--- is the authenticated caller's; a call re-reads discovery and the live
--- grant, then runs the tool function as the application, with the actor and
--- exact scope the node gives the application's own instances. The gateway
--- binding that asked travels in the call context and names the instance.
+-- MIT. Application tools of the caller's workspace: list and call. A call
+-- re-reads discovery and grant and runs as the app with its actor and scope; the
+-- gateway binding names the instance.
 local funcs = require("funcs")
 local security = require("security")
 local ctx = require("ctx")
@@ -41,8 +38,7 @@ local function list(raw: unknown): Reply
     return {ok = true, value = found, error = nil}
 end
 
--- The instance an agent's call runs as: one per gateway binding, so the
--- application can tell the agent sessions apart.
+-- One instance per gateway binding tells agent sessions apart.
 local function instance_id(): string
     local attribution = bounds.object(ctx.get(GATEWAY_BINDING))
     local binding = attribution and bounds.id(attribution.binding_id) or nil
@@ -50,8 +46,7 @@ local function instance_id(): string
     return "agent"
 end
 
--- call: {tool, arguments}. The tool's reply is the application's
--- {ok, value, error} envelope, returned as it is.
+-- {tool, arguments}; the reply is the app's envelope unchanged.
 call = function(raw: unknown): Reply
     local request = bounds.object(raw)
     if not request or bounds.fields(request, {"tool", "arguments"}) then

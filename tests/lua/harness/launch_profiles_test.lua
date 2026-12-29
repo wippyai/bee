@@ -1,4 +1,4 @@
--- MIT. Profiles launch behaviour.
+-- MIT.
 local test = require("test")
 local carrier_fixtures = require("carrier_fixtures")
 local principals = require("principals")
@@ -197,8 +197,6 @@ local function define_tests()
                 workspace_id = workspace_id, brief = "never launch", saved_profile_id = saved_id, saved_profile_revision = 1,
                 expected_plan_digest = original.plan_digest})
             test.eq(code(refused), "CONFLICT")
-            -- A start resolves after its setup, so one whose setup waited while
-            -- the profile changed is refused and leaves nothing behind.
             local waited = fresh("waited-profile")
             test.eq(code(call("bee.harness.launch:start", {request_id = waited, definition_ref = DEFINITION, workspace_id = workspace_id, brief = "never launch",
                 saved_profile_id = saved_id, saved_profile_revision = 1})), "CONFLICT")

@@ -1,5 +1,4 @@
 -- SPDX-License-Identifier: MIT
--- A profile is read in the current schema revision only.
 local test = require("test")
 local bounds = require("bounds")
 local funcs = require("funcs")
@@ -25,8 +24,6 @@ local function refusal(revision: string?): string
     local held = revision and "schema_revision " .. revision or "no readable schema_revision"
     return "profile has " .. held .. "; Bee reads bee.agent-profile@3"
 end
--- stored_refusal is what a stored value of another revision answers: it can
--- only be removed.
 local function stored_refusal(revision: string): string
     return refusal(revision) .. ". Remove it and create it again."
 end
@@ -37,8 +34,6 @@ local function call(request: Object): Object
     if reply.ok ~= true then error(tostring(reply.code) .. ": " .. tostring(reply.message)) end
     return assert(bounds.object(reply.value))
 end
--- record writes a stored value directly into the workspace feed, as a folder
--- written by another revision holds it.
 local function record(workspace: string, profile_id: string, value: Object)
     local store = assert(sync.open({owner = assert(system.node.id())}))
     local written = store:append({feed = "harness.profiles:" .. assert(hash.sha256(workspace)), projection_key = profile_id,

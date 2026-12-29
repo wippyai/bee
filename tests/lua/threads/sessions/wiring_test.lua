@@ -1,4 +1,4 @@
--- MIT. What the composed Sessions owner reaches and who may call it.
+-- MIT.
 local test = require("test")
 local registry = require("registry")
 local security = require("security")

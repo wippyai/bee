@@ -35,8 +35,7 @@ local function capture(image: string, runtime: string, raw: unknown): (string?, 
     end
     return output, failure
 end
--- A probe's output depends only on the immutable image and its arguments; it
--- is recorded once among the measurements under that address.
+-- Probe output depends on immutable image and arguments, recorded once.
 local function key_of(image: string, runtime: string, raw: unknown): string?
     local encoded = canonical.encode({image = image, runtime = runtime, args = raw})
     return encoded and hash.sha256(encoded) or nil

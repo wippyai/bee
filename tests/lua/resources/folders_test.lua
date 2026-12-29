@@ -1,5 +1,4 @@
--- MIT. The names a workspace gives its folders, under the roots the host
--- admits.
+-- MIT.
 local test = require("test")
 local uuid = require("uuid")
 local registry = require("registry")
@@ -80,7 +79,6 @@ local function define_tests()
                 test.eq(assert((folders.find(db, workspace, "session", "write", nil))).root_ref, STORE)
                 local _, code = folders.find(db, workspace, "session", "write", "sessions")
                 test.eq(code, "DENIED", "the store is found whole")
-                -- A row another writer left names the store otherwise.
                 assert(db:execute("INSERT INTO bee_node_folders (workspace_id, name, root_ref, subpath, access) VALUES (?, ?, ?, ?, ?)",
                     {workspace, "alias", STORE, "", "write"}))
                 for _, subpath in ipairs({"", "sessions"}) do

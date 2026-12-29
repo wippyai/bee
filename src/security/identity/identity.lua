@@ -1,4 +1,4 @@
--- MIT. Validated actor and native node identities for authority boundaries.
+-- MIT. Validated actor and node identities.
 local security = require("security")
 local system = require("system")
 local bounds = require("bounds")

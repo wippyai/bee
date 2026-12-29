@@ -1,6 +1,5 @@
--- MIT. The replica receipt another node's dispatch sends: it runs as that
--- node's peer actor, which receives only immutable replicas its own node
--- owns. No local caller reaches it.
+-- MIT. A peer node's replica receipt, run as its peer actor, which receives only
+-- immutable replicas that node owns; local callers cannot reach it.
 local funcs = require("funcs")
 local security = require("security")
 local eventbus = require("events")
@@ -11,8 +10,7 @@ local M = {}
 local OPERATION = "bee.sync.binding:replica_receive"
 local PEER_POLICY = "bee.sync.security:replica_peer"
 
--- receive runs a peer's replica receipt as that peer; a finished replica
--- announces its feed changed.
+-- A finished replica announces its feed changed.
 function M.receive(request: protocol.Forwarded): protocol.Reply
     if request.op ~= "receive" then return protocol.fail("unknown sync operation " .. request.op) end
     local peer = request.peer

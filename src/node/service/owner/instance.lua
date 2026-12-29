@@ -1,9 +1,10 @@
--- MIT. Launch an application execution into a new or retained viewport.
+-- MIT. Launches an app execution into a viewport of its window's size.
 local process = require("process")
 local registry = require("registry")
 local tty = require("tty")
 local uuid = require("uuid")
 local appearance = require("appearance")
+local client = require("client")
 local application = require("application")
 local workspaces = require("workspaces")
 local canonical = require("canonical")
@@ -14,7 +15,7 @@ type Instance = handover.Instance
 type AppAlias = handover.AppAlias
 local words = handover.words
 
-function M.start(id: string, app: string, desktop_id: string, app_args: {[string]: unknown}, workspace_id: string?, retained: Instance?, current: appearance.Preferences, attest: (string, string, string) -> (AppAlias?, string?), retire: (AppAlias) -> ()): (Instance?, string?)
+function M.start(id: string, app: string, desktop_id: string, app_args: {[string]: unknown}, workspace_id: string?, retained: Instance?, current: appearance.Preferences, size: client.Size?, attest: (string, string, string) -> (AppAlias?, string?), retire: (AppAlias) -> ()): (Instance?, string?)
     local before_version, version_error = registry.current_version()
     if not before_version then return nil, "registry version: " .. tostring(version_error) end
     local entry, entry_error = registry.get(app)
@@ -27,13 +28,12 @@ function M.start(id: string, app: string, desktop_id: string, app_args: {[string
     if not desktop then return nil, desktop_error end
     local workspace, workspace_error = workspaces.workspace(workspace_id or desktop.workspace_id)
     if not workspace then return nil, workspace_error end
-    -- A granted folder is judged again at every start: a link in it may have
-    -- been changed since the application was installed.
+    -- Granted folders are rechecked at each start since links may change.
     local private = application.private_refusal(definition.process, workspace.id)
     if private then return nil, definition.title .. " is not started: " .. private end
     local view, view_error = retained and retained.view or nil, nil
     if not view then
-        view, view_error = tty.viewport({width = 80, height = 24,
+        view, view_error = tty.viewport({width = size and size.width, height = size and size.height,
             page = appearance.page(current.theme, definition.terminal)})
     end
     if not view then return nil, "viewport: " .. tostring(view_error) end
@@ -80,10 +80,8 @@ function M.start(id: string, app: string, desktop_id: string, app_args: {[string
         definition_id = definition.process, execution_generation = 1, execution_id = execution_id, definition_revision = definition.revision,
         registry_revision = version:string(), launch_token = token, resume_schema = definition.resume_schema,
         resume_state = type(app_args.resume_state) == "string" and app_args.resume_state or "", arguments = words(app_args)}
-    -- The host context names the workspace; the functions an app calls
-    -- authorize workspace-bound operations by it, never by the request.
-    -- Spawn linked and monitored atomically in the owner process so an
-    -- immediate startup failure still delivers EXIT/LINK_DOWN to the owner.
+    -- Functions authorize by the host context's workspace; spawn is atomically linked
+    -- and monitored so an immediate failure still reaches the owner.
     local pid, spawn_error = process.with_options({terminal = grant}):with_context({["bee.workspace_id"] = workspace.id})
         :with_actor(actor):with_scope(scope)
         :spawn_linked_monitored(definition.process, "bee:workers", options)

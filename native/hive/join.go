@@ -31,15 +31,13 @@ const joinPort = 47931
 // maxProbeAddresses bounds the joiner addresses an invite probes.
 const maxProbeAddresses = 16
 
-// Invite creates the hive when this machine has none, prints an invite for
-// another machine and serves it until it is redeemed, expires or ctx ends.
-// The invite line goes to out; guidance goes to notes.
+// Invite creates the hive if needed, prints an invite to out (guidance to notes)
+// and serves it until redeemed, expired or ctx ends.
 func Invite(ctx context.Context, dir string, out, notes io.Writer) error {
 	return invitation(ctx, dir, InviteLifetime, out, notes)
 }
 
-// invitation serves an invite that expires after lifetime. The lifetime bounds
-// the setup only: what a join writes carries no expiry.
+// invitation serves an invite for lifetime, which bounds setup only.
 func invitation(ctx context.Context, dir string, lifetime time.Duration, out, notes io.Writer) error {
 	hive, err := Ensure(dir)
 	if err != nil {
@@ -124,8 +122,7 @@ func refuse(code, message string) invite.Decision {
 	return invite.Reject(invite.Refused{Code: code, Message: message})
 }
 
-// handle redeems the invite for one authenticated joiner. It runs under the
-// session lock, so one joiner redeems the single-use invite.
+// handle redeems the single-use invite under the session lock.
 func (s *inviteSession) handle(ctx context.Context, peer ed25519.PublicKey, request invite.Request) invite.Decision {
 	s.mu.Lock()
 	defer s.mu.Unlock()

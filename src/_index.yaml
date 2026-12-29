@@ -61,7 +61,7 @@ entries:
 - name: diagnostics_files
   kind: fs.directory
   meta:
-    comment: The diagnostics folder of the node's state, which holds the ring of raw failure causes and nothing else;
+    comment: The diagnostics folder of the node's state, which holds the ring of raw failure causes;
       the folder and every file made through it are their owner's alone
   directory: ${env:bee:diagnostics_root}
   base: project

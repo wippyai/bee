@@ -34,7 +34,7 @@ entries:
 - name: carrier_policy
   kind: security.policy
   meta:
-    comment: A carrier process calls the thread, placement and driver facades and reads the catalog and its launch policy; it holds no executor
+    comment: A carrier process calls the thread, placement and driver facades and reads the catalog and its launch policy
   policy:
     actions:
     - funcs.call

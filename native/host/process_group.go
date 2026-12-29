@@ -20,11 +20,8 @@ const ObserveGroupAction = "hostprocess.observe_group"
 // errGroupUnsupported reports a platform without process groups.
 var errGroupUnsupported = errors.New("process groups are not supported on this platform")
 
-// ProcessModule lets a component prove that a process group it recorded has
-// no members left. A group id stays allocated while any process belongs to
-// the group, so an empty group can never be refilled under the same id by the
-// recorded tree. A present group proves nothing about which processes are in
-// it.
+// ProcessModule proves a recorded process group is empty; a group id stays
+// allocated while any member lives, and presence says nothing about which.
 var ProcessModule = &luaapi.ModuleDef{
 	Name: "hostprocess", Description: "Membership of recorded host process groups",
 	Class: []string{luaapi.ClassIO, luaapi.ClassNondeterministic},

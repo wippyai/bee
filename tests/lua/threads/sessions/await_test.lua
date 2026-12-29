@@ -1,5 +1,4 @@
--- MIT. The Sessions owner waits for work within the caller's timeout and
--- wakes when the work settles; a timeout reports pending and cancels nothing.
+-- MIT.
 local test = require("test")
 local funcs = require("funcs")
 local security = require("security")

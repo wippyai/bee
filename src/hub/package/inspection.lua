@@ -39,8 +39,7 @@ function M.decode(raw: unknown): (Request?, string?)
         end
         entry_limit = declared
     end
-    -- Summaries travel first: entry source crosses only on explicit request
-    -- or through files and read_file windows.
+    -- Entry source travels only on request or through files windows.
     local include_data = false
     if value.include_data ~= nil then
         if type(value.include_data) ~= "boolean" then return nil, "include_data must be a boolean" end
@@ -49,7 +48,6 @@ function M.decode(raw: unknown): (Request?, string?)
     return {component = component, version = version, parameters = parameters,
         entry_offset = entry_offset, entry_limit = entry_limit, include_data = include_data}, nil
 end
--- entries decodes a package's entries once for every reader of an artifact.
 function M.entries(raw: unknown): ({Entry}?, string?)
     local rows, rows_error = bounds.dense_list(raw, requirements.MAX_PACKAGE_ENTRIES, "package entries")
     if not rows then return nil, rows_error end
@@ -69,10 +67,7 @@ function M.entries(raw: unknown): ({Entry}?, string?)
     return decoded, nil
 end
 
--- Summaries first: one page of entry identities without data, with the cursor
--- for the next page. A summary keeps the entry shape with no payload, so
--- planners that need source request it explicitly or read selected entries
--- through files and read_file.
+-- One page of entry identities without data, with a next cursor.
 function M.page(entries: {Entry}, offset: integer, limit: integer, include_data: boolean): {entries: {Entry}, next_offset: integer?, eof: boolean}
     local page: {Entry} = {}
     for index = offset + 1, math.min(offset + limit, #entries) do

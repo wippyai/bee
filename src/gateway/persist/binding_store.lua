@@ -1,8 +1,7 @@
 -- MIT. Binding row persistence.
 local liveness = require("liveness")
 local M = {}
--- BOUND reads a binding with what its attempt records, which decides with the
--- row whether the binding is live.
+-- A binding joined with its attempt, which together decide liveness.
 local BOUND = "SELECT b.*, a.execution_state AS attempt_state, " .. liveness.stopped .. " AS attempt_stopped FROM bee_gateway_bindings b LEFT JOIN bee_attempts a ON a.attempt_id = b.attempt_id WHERE "
 
 function M.by_id(db: sql.DB | sql.Transaction, binding_id: string)
@@ -13,7 +12,6 @@ function M.by_idempotency_key(db: sql.DB, subject: string, key: string)
     return db:query(BOUND .. "b.subject = ? AND b.idempotency_key = ?", {subject, key})
 end
 
--- connected_attempt reads the placement attempt a binding may be admitted for.
 function M.connected_attempt(tx: sql.Transaction, attempt_id: string)
     return tx:query("SELECT 1 FROM bee_attempts a WHERE a.attempt_id = ? AND " .. liveness.connected, {attempt_id})
 end
@@ -74,13 +72,11 @@ function M.advance_credential_generation(db: sql.DB, binding_id: string, expecte
     return db:execute("UPDATE bee_gateway_bindings SET credential_generation = ? WHERE binding_id = ? AND credential_generation = ?", {expected + 1, binding_id, expected})
 end
 
--- by_subject lists the bindings issued to one subject.
 function M.by_subject(db: sql.DB | sql.Transaction | sql.Transaction, subject: string)
     return db:query(BOUND .. "b.subject = ? ORDER BY b.created_at, b.binding_id", {subject})
 end
 
--- forget_subject deletes the bindings issued to one subject with their
--- credentials, hooks, surfaces and access receipts.
+-- Deletes the subject's bindings with credentials, hooks, surfaces and receipts.
 function M.forget_subject(tx: sql.Transaction, subject: string): (integer?, string?)
     local owned = "SELECT binding_id FROM bee_gateway_bindings WHERE subject = ?"
     for _, statement in ipairs({"DELETE FROM bee_gateway_credentials WHERE binding_id IN (" .. owned .. ")",

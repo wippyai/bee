@@ -1,5 +1,4 @@
 -- SPDX-License-Identifier: MIT
--- Library governed client projection and facade request builders.
 local test = require("test")
 local model = require("model")
 

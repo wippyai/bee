@@ -1,4 +1,4 @@
--- MIT. Bee's saved driver profiles launch through the drivers' effective options.
+-- MIT.
 local test = require("test")
 local descriptors = require("descriptors")
 local effective = require("effective")

@@ -1,7 +1,4 @@
 -- SPDX-License-Identifier: MIT
--- A named Codex config profile is a host file outside the private home.
--- Placement checks existence only, through the read-only host volume, and
--- refuses a launch whose named profile is absent.
 local test = require("test")
 local spec_fixture = require("spec_fixture")
 local types = require("types")

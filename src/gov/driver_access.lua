@@ -1,6 +1,5 @@
 -- SPDX-License-Identifier: MIT
--- What a driver's entries give it: the bindings and login formats it installs,
--- and what it reads in the person's home folder.
+-- A driver's installed bindings, login formats and home-folder reads.
 local bounds = require("bounds")
 local entry_facts = require("entry_facts")
 local driver_resolver = require("driver_resolver")
@@ -38,10 +37,8 @@ function M.logins(entries: {Object}): ({DriverLogin}?, string?)
     return logins, nil
 end
 
--- reads is what a driver reads in the person's home folder: the login
--- its credential format names and the hook files its CLI writes. Both lie under
--- the provider home its CLI descriptor declares and reach no other provider's
--- login. logins are the login files the host's own formats name.
+-- The login its credential format names and hook files its CLI writes, under its
+-- declared provider home only. logins are host format files.
 function M.reads(entries: {Object}, logins: {string}): ({string}?, Refusal?)
     local homes: {[string]: {string}} = {}
     local wanted: {{id: string, provider: string, path: string, words: string}} = {}

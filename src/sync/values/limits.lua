@@ -1,4 +1,4 @@
--- MIT. Sync capacities for durable feeds and their wire values.
+-- MIT. Sync capacities.
 local bounds = require("bounds")
 local M = {}
 M.MAX_JSON_BYTES = 16384

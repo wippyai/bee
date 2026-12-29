@@ -9,9 +9,9 @@ local capabilities = require("capabilities")
 local hook_response = require("hook_response")
 local subject_call = require("subject_call")
 type Object = {[string]: unknown}
--- A hook command names its event in X-Bee-Hook-Event, optionally qualified by
--- the id of the driver whose declared reader turns the CLI's stdin into the
--- Bee payload and whose response shapes a permission decision.
+-- X-Bee-Hook-Event names the event, optionally qualified by the driver whose
+-- reader turns CLI stdin into the Bee payload and whose response shapes a
+-- permission decision.
 local EVENT_HEADER = "X-Bee-Hook-Event"
 type Command = {event: string, driver: string?}
 local function command_of(request: http.Request): (Command?, string?)
@@ -23,11 +23,9 @@ local function command_of(request: http.Request): (Command?, string?)
     if not hooks.known(tostring(event)) then return nil, "hook command event is not in the hook catalog" end
     return {event = tostring(event), driver = driver}, nil
 end
--- command_payload reads a hook command's stdin: the driver's declared reader
--- maps it, running as the binding's subject under its own policies and the
--- read of the binding's own hook files, or it is the payload itself, whose
--- own event agrees with the command's. A nil payload with no error is an
--- invocation that holds no work.
+-- Reads a hook command's stdin through the driver's declared reader, under the
+-- binding's policies and hook files, or takes it as the payload, whose event must
+-- match. A nil payload without error holds no work.
 local function command_payload(command: Command, raw: string, binding: gateway.Binding): (Object?, string?)
     local reader = command.driver and capabilities.declaration(command.driver).reader or nil
     if reader then
@@ -101,8 +99,7 @@ local function submit(): nil
     end
     local outcome = reply.value
     response:set_header("X-Bee-Event", tostring(outcome.event_id))
-    -- A replay of a terminally rejected occurrence is told so with a status
-    -- and plain text, never a body a harness could act on.
+    -- A replay of a rejected occurrence gets a status and plain text a harness cannot act on.
     if outcome.status == "rejected" then refuse(response, http.STATUS.GONE, "rejected: " .. tostring(outcome.rejected_reason or "no reason")); return nil end
     local context, boundary_error = boundary.deliver(binding, outcome, payload, "hook_http")
     if not context then

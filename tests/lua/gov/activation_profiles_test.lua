@@ -1,6 +1,4 @@
 -- SPDX-License-Identifier: MIT
--- Shipped host activation ceilings in bee.gov:activation_profiles and profile
--- derivation for workspace apps, drivers, and Hub packages.
 local test = require("test")
 local bounds = require("bounds")
 local registry = require("registry")

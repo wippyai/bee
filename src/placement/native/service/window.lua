@@ -1,9 +1,7 @@
--- MIT. The runner of a managed window: the child has the terminal of the
--- process that opens it.
+-- MIT. The managed-window runner: the child gets the opening process's terminal.
 --
--- This is a library, because executor:terminal() consumes the terminal grant
--- of the calling process and no funcs.call boundary may lie between. The
--- caller keeps its own event loop and holds the window it gets.
+-- A library, since executor:terminal() consumes the caller's terminal grant, so
+-- the caller keeps its event loop and holds the window.
 local exec = require("exec")
 local tty = require("tty")
 local process = require("process")
@@ -35,9 +33,8 @@ local function error_text(value: unknown): string?
     return tostring(value)
 end
 
--- await says that this process is the window that will start the attempt.
--- Placement watches it from here on, so the attempt ends when the window goes
--- without starting it.
+-- Declares this process the window that starts the attempt; its exit ends the
+-- attempt.
 function M.await(attempt_id: string): string?
     local db, open_error = store.open()
     if not db then return open_error or "open placement store" end
@@ -84,9 +81,8 @@ local function open_attempt(id: string, value: unknown, executor: executors.Exec
     end
     local key, unauthorized = service.authorize_materialization(run.attempt, assert(store.row(run.db, id)), run.spec, chosen.expected_binding)
     if unauthorized then return nil, runs.refuse(run, unauthorized.error and unauthorized.error.message or "launch authorization failed") end
-    -- The handle exists only once executor:terminal() has returned. Until
-    -- then supervision hears that the child is starting, and a stop is read
-    -- from the committed row when the child is recorded.
+    -- Until executor:terminal() returns, supervision sees starting and stops come from
+    -- the row.
     local terminal: exec.TerminalProcess? = nil
     local closing = false
     local finished = false
@@ -117,7 +113,7 @@ local function open_attempt(id: string, value: unknown, executor: executors.Exec
         finished = true
         process.unlisten(controls)
     end
-    -- settle records the end of the child and cleans up after it.
+    -- Records the child's end and cleans up.
     local function settle(result: exec.TerminalResult?, detail: string): (boolean, string?)
         local exit = result and result.exit
         detail = detail .. (exit and "; exit code " .. tostring(exit.code) or "; exit status unavailable") .. (exit and exit.signal and "; exit signal " .. tostring(exit.signal) or "")
@@ -191,7 +187,7 @@ local function open_attempt(id: string, value: unknown, executor: executors.Exec
     }, nil
 end
 
--- guarded is the window whose methods raise only what is recorded.
+-- A window whose methods raise only recorded text.
 local function guarded(id: string, window: Window): Window
     return {
         send = function(_, event: tty.TTYEvent): (boolean, string?)
@@ -227,8 +223,6 @@ local function guarded(id: string, window: Window): Window
     }
 end
 
--- open_local claims the attempt for the calling process and starts its child
--- in that process's terminal.
 function M.open_local(attempt_id: string, value: unknown, executor: executors.Executor): (Window?, string?)
     local id = bounds.id(attempt_id)
     if not id then return nil, "attempt_id is invalid" end

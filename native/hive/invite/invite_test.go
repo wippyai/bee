@@ -209,8 +209,7 @@ func TestDialRedeemsAgainstThePinnedHiveNode(t *testing.T) {
 	}
 }
 
-// A listener whose identity differs from the invite fingerprint never receives
-// the secret.
+// The secret stays with a listener whose identity differs from the invite.
 func TestDialRefusesAnUnpinnedHiveNode(t *testing.T) {
 	impostor, expected := identity(t), identity(t)
 	var called atomic.Bool
@@ -239,7 +238,7 @@ func TestDialReportsTheHiveNodeRefusal(t *testing.T) {
 	}
 }
 
-// An admission for another node than the invite names is not accepted.
+// An admission for another node is refused.
 func TestDialRefusesAnAdmissionForAnotherNode(t *testing.T) {
 	hive := identity(t)
 	address := listen(t, hive, func(context.Context, ed25519.PublicKey, Request) Decision {

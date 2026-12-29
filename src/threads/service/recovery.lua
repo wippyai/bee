@@ -1,9 +1,8 @@
--- MIT. Durable recovery of thread commits and the store access it shares with
--- the Threads service.
+-- MIT. Durable recovery of thread commits and store access shared with the
+-- Threads service.
 local logger = require("logger")
 
--- Store is how recovery reaches the thread store: open a handle, settle the
--- notices watching a thread, and announce a recovered head.
+-- Store access for recovery: open a handle, settle notices, announce a head.
 type Store = {
     open: () -> (any, string?),
     fire: (any, string) -> string?,
@@ -12,7 +11,6 @@ type Store = {
 
 local M = {}
 
--- with_store runs action on an opened handle and releases it afterwards.
 function M.with_store(open: () -> (any, string?), action: (any) -> ())
     local db, err = open()
     if not db then
@@ -24,9 +22,8 @@ function M.with_store(open: () -> (any, string?), action: (any) -> ())
     if not handled then error(problem) end
 end
 
--- CDC is a bounded live feed. Reopening it precedes this durable scan so
--- commits during the scan remain observable. Each captured head is announced
--- only after its notices settle, including records lost with an old stream.
+-- CDC is a bounded live feed, reopened before this scan so commits during it are
+-- observed. Each head is announced after its notices settle.
 function M.recover(active: () -> boolean, store: Store): boolean
     if not active() then return false end
     M.with_store(store.open, function(db: any)

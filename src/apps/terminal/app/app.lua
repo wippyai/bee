@@ -1,6 +1,5 @@
--- MIT. Terminal: a native local shell in the desktop's workspace folder. The
--- node supplies its sole terminal producer capability and the workspace; the
--- shell's PTY renders in this app's terminal port.
+-- MIT. Terminal: a native shell in the desktop's workspace folder, rendered in
+-- this app's terminal port.
 local tty = require("tty")
 local exec = require("exec")
 local process = require("process")
@@ -16,7 +15,7 @@ local function main(value: unknown)
     local executor = assert(exec.get("bee.apps.terminal:executor"))
     local work_dir: string? = nil
     if options.workspace and type(options.workspace.path) == "string" then work_dir = options.workspace.path end
-    -- The PTY takes the current terminal geometry; the returned process owns the child.
+    -- The process owns the child.
     local terminal, start_error = executor:terminal(command.encode(options.arguments),
         {pty = {term = "xterm-256color"}, work_dir = work_dir})
     if not terminal then executor:release(); error(tostring(start_error)) end
@@ -35,7 +34,7 @@ local function main(value: unknown)
             end
         end
     end
-    -- The application owns its shell: it returns only after the child is reaped.
+    -- The app returns after the child is reaped.
     terminal:close()
     done:receive()
     executor:release()

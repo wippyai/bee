@@ -10,8 +10,7 @@ local configuration_check = require("configuration_check")
 local M = {}
 type Memo = {[string]: configuration_types.Delivery}
 type Requirement = {provider: string, base_path: string, launch: configuration_check.Context}
--- new_memo: the deliveries one listing reuses. A delivery depends only on the
--- driver call's inputs and the registry version that holds the driver.
+-- A delivery depends on the driver call inputs and the registry version.
 function M.new_memo(): Memo
     return {}
 end

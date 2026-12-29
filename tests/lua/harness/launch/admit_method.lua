@@ -1,5 +1,4 @@
--- MIT. What admission obtains for one start, by itself: the caller's actor,
--- one operation.
+-- MIT.
 local admission = require("admission")
 local part_request = require("part_request")
 local resolution = require("resolution")

@@ -1,4 +1,4 @@
--- MIT. Gateway binding values carried between module owners.
+-- MIT. Gateway binding values shared between modules.
 local bounds = require("bounds")
 local service_reply = require("service_reply")
 local M = {}
@@ -16,7 +16,7 @@ type Binding = {
     hooks: {string},
     epoch: integer,
     credential_generation: integer,
-    -- A binding of an attempt names no expiry: it lives as long as it.
+    -- An attempt's binding lives as long as the attempt.
     expires_at: string?,
     revoked: boolean,
     sealed: boolean,

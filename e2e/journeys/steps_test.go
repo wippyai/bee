@@ -20,7 +20,7 @@ func (j *journey) closeWindow(t *testing.T, d *bee.Display) {
 	j.do(t, d, "close the window", key(d, "ctrl+w"), windowClosed(d))
 }
 
-// windowClosed holds when the focused window of now has left the screen.
+// windowClosed holds when the bar has fewer windows than it has at the call.
 func windowClosed(d *bee.Display) term.Predicate {
 	before := len(ui.TopBar(d.Screen()).Tabs)
 	return term.Where("one window less", func(s term.Snapshot) bool { return len(ui.TopBar(s).Tabs) < before })

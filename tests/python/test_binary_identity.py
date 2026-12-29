@@ -28,6 +28,8 @@ class BinaryIdentityTest(unittest.TestCase):
             tree = directory / "archive"
             (tree / "build").mkdir(parents=True)
             shutil.copy2(ROOT / "build/binary_identity.py", tree / "build/binary_identity.py")
+            (tree / "native/host").mkdir(parents=True)
+            shutil.copy2(ROOT / "native/host/state_format.go", tree / "native/host/state_format.go")
             (tree / "wippy.build.json").write_text(json.dumps(self.manifest))
             binaries = tree / ".wippy/bin"
             binaries.mkdir(parents=True)

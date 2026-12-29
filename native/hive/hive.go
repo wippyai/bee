@@ -74,6 +74,13 @@ const clientCommand = "client"
 // nodeCommand runs the folder's node without a display.
 const nodeCommand = "node"
 
+// databaseVariable and databaseName are the application's binding of its state
+// database in wippy.build.json.
+const (
+	databaseVariable = "BEE_DB"
+	databaseName     = "bee.db"
+)
+
 // RoleVariable tells the application what this process is. An in-memory
 // client sets it to ClientRole: it displays another node and serves no node of
 // its own.
@@ -274,6 +281,13 @@ func (h *Host) Plan(_ context.Context, launch app.Launch) (app.Plan, error) {
 			return app.Plan{}, err
 		}
 	}
+	// The runtime writes to the state folder from its first step, so the folder's
+	// format is checked here. A running node and a client's private state pass.
+	if !owned && !explicit {
+		if err := host.CheckStateFormat(stateDatabase(launch.State)); err != nil {
+			return app.Plan{}, err
+		}
+	}
 	if launch.Op == app.OpRun && len(launch.Args) > 0 && launch.Args[0] == "mcp" {
 		name, workspace, err := connectArgs(launch.Args)
 		if err != nil {
@@ -325,6 +339,15 @@ func (h *Host) Plan(_ context.Context, launch app.Launch) (app.Plan, error) {
 		return app.Plan{}, nil
 	}
 	return h.nodePlan(dir, launch.State, hive), nil
+}
+
+// stateDatabase is the node's state database, where the application's data
+// bindings put it.
+func stateDatabase(state string) string {
+	if path, set := os.LookupEnv(databaseVariable); set {
+		return path
+	}
+	return filepath.Join(state, databaseName)
 }
 
 // nodePlan runs the folder's node under its identity, joining the machine's

@@ -350,7 +350,7 @@ local function define_tests()
         end)
         test.it("asks the person to trust a folder for the saved profile by its driver and name", function()
             local prompt = folder_consent.prompt("agy", "unsafe agy", "/work/bee")
-            test.eq(prompt, "Trust this folder for agy · unsafe agy?\n/work/bee")
+            test.eq(prompt, "Trust /work/bee for agy · unsafe agy?")
         end)
     end)
 end

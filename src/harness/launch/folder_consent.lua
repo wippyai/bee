@@ -16,7 +16,7 @@ local M = {}
 type Object = {[string]: unknown}
 local function invoke(target: string, request: Object): (unknown, unknown) return funcs.call(target, request) end
 function M.prompt(driver: string, profile: string, folder: string): string
-    return "Trust this folder for " .. driver .. " · " .. profile .. "?\n" .. folder
+    return "Trust " .. folder .. " for " .. driver .. " · " .. profile .. "?"
 end
 -- Returns why the start is refused. An opening by the person asks or says why it
 -- cannot; later starts ask where they can.

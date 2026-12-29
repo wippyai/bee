@@ -118,7 +118,7 @@ func TestFolderTrust(t *testing.T) {
 	}
 
 	j.run.Record.Phase("deny")
-	question := []string{"Trust this folder for", savedProfile}
+	question := []string{"Trust ", "/project for " + savedTitle + "?"}
 	card := j.do(t, d, "F4 opens the question", key(d, "f4"), ui.WindowReads("Needs you", append(slices.Clone(question), "A Approve D Deny")...))
 	j.expect(t, "the card states the grant once", card, statedOnce(card))
 	j.deny(t, d)

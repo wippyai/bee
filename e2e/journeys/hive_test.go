@@ -1,6 +1,8 @@
 package journeys
 
 import (
+	"errors"
+	"strings"
 	"testing"
 
 	"github.com/wippyai/bee/e2e/bee"
@@ -41,7 +43,29 @@ func TestHive(t *testing.T) {
 	j.do(t, first, "F3 shows this bee and the other", key(first, "f3"), term.Where("both bees and both displays", func(s term.Snapshot) bool {
 		return s.Contains("Desktop 2") && s.Contains("other display") && s.Contains("beta")
 	}))
+	j.do(t, first, "the other bee's tab browses it", func() (term.Mark, error) {
+		at := first.Screen().Find("e2e · beta")
+		if len(at) == 0 {
+			return term.Mark{}, errors.New("the panel has no tab of the other bee")
+		}
+		return first.Click(at[0], term.Left)
+	}, term.Where("the other bee's desktops", func(s term.Snapshot) bool { return s.Contains("Desktop 1 · 0 apps · beta") }))
 	j.do(t, first, "esc closes the panel", key(first, "esc"), term.Where("the panel is closed", func(s term.Snapshot) bool { return !s.Contains("DESKTOPS") }))
+
+	j.run.Record.Phase("folders")
+	gamma, err := j.run.Folder("gamma")
+	if err != nil {
+		t.Fatal(err)
+	}
+	panel := term.Where("the folders of this bee", func(s term.Snapshot) bool { return s.Contains("Add folder…") })
+	j.do(t, second, "F3 lists the folders", key(second, "f3"), panel)
+	j.do(t, second, "A asks for a folder", key(second, "a"), term.HasText("Add workspace"))
+	if _, err := second.Type(gamma); err != nil {
+		t.Fatal(err)
+	}
+	j.do(t, second, "the desktop works in the new folder", key(second, "enter"), term.Where("the bar names gamma", func(s term.Snapshot) bool {
+		return strings.HasSuffix(ui.TopBar(s).Desktop, "gamma") && s.Contains("✓ gamma")
+	}))
 
 	j.run.Record.Phase("processes")
 	j.openApp(t, first, "Processes", "PROCESSES")

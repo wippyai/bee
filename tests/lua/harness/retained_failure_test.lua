@@ -1,6 +1,4 @@
 -- SPDX-License-Identifier: MIT
--- A retained managed window whose terminal does not start keeps the cause for
--- the person under the authority its session owner and executor hold.
 local test = require("test")
 local registry = require("registry")
 local application = require("application")
@@ -27,8 +25,6 @@ local function apply(entry: {[string]: unknown})
     assert(changes:apply())
 end
 
--- owner_scope is what the session owner holds: its named execution scope and
--- the policies its process entry declares.
 local function owner_scope(): security.Scope
     local held = assert(security.named_scope("bee.harness.security:presentation_execution_scope"))
     local data = assert(bounds.object(assert(registry.get("bee.harness.service:presentation_owner")).data))

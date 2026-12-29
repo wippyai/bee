@@ -1,9 +1,4 @@
--- MIT. Runs the managed window runtime with a placement constructor that
--- reports when the launch reaches it and holds the launch there until the
--- test releases it, so the test controls how long durable launch work lasts.
--- With an exit report the provider draws its last lines and ends on its own
--- with that report and no turn result. A retained run leaves the receipt to
--- the test, which holds the screen as a session owner does.
+-- MIT.
 local process = require("process")
 local runtime = require("runtime")
 local tty = require("tty")

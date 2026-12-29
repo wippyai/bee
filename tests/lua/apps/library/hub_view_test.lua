@@ -1,4 +1,4 @@
--- MIT. The Hub package screens scale down without allowing package text to escape the canvas.
+-- MIT.
 local test = require("test")
 local tty = require("tty")
 local appearance = require("appearance")

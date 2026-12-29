@@ -1,6 +1,4 @@
 -- SPDX-License-Identifier: MIT
--- Admission checks: application descriptor & menu, capabilities, protected
--- kernel, auto_start, config shapes, migrations, and Lua syntax.
 local test = require("test")
 local admission = require("admission")
 local artifact = require("artifact")

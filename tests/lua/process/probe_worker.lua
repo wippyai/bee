@@ -1,5 +1,4 @@
--- MIT. A worker that reports each pass to the process that started it; its
--- second pass asks for a retry.
+-- MIT.
 local process = require("process")
 local worker = require("worker")
 local function main(parent: string)

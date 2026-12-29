@@ -1,7 +1,4 @@
--- MIT. The ten default session tools: closed schemas, mandatory operation
--- keys, identity refused in payloads, exact projection onto a fake owner
--- binding, and owner replies held to the published output schema. A case
--- names a tool, or session_manage with the operation it calls.
+-- MIT.
 local test = require("test")
 local principals = require("principals")
 local bounds = require("bounds")

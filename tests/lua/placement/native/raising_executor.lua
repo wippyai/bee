@@ -1,5 +1,4 @@
 -- SPDX-License-Identifier: MIT
--- The native executor, raising while it prepares the child.
 local executors = require("executor")
 local M = {}
 M.CRASH = "fixture executor crashed while it prepared"

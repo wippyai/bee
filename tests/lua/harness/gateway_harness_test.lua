@@ -1,14 +1,4 @@
--- MIT. The gateway against the real harnesses through placement: the
--- version-recorded Claude Code and Codex executables launch under a policy
--- that admits gateway tools, find the host-approved configuration in
--- their private home, expand the environment reference into the token
--- the runner materialized, initialize, discover the tools and read the
--- bound thread through the actual gateway when a scripted loopback model
--- endpoint calls for it. Without the variable neither harness
--- authenticates anything: the credential is never presented. Executable
--- and configuration measurements are on record, and no token reaches
--- evidence, records, output or the endpoint. Without an executable the
--- gate is reported open.
+-- MIT.
 local configuration_types = require("configuration_types")
 local shared_authority = require("shared_authority")
 local shared_streams = require("shared_streams")
@@ -86,7 +76,6 @@ local function shell(command: string, environment: {[string]: string}?): string
     executor:release()
     return output
 end
--- Writes exact bytes to a path without shell interpretation of the content.
 local function write_file(path: string, content: string)
     local encoded = assert(base64.encode(content))
     shell("printf '%s' '" .. encoded .. "' | base64 -d > " .. quote.line({path}))
@@ -125,7 +114,6 @@ local fixture_bin = shared_executables.fixture_bin
 
 local endpoint_handle: exec.Process? = nil
 local endpoint_executor: exec.Executor? = nil
--- The endpoint scripts one call of the named gateway tool, then text.
 local function start_endpoint(record: string): string
     local executor = assert(exec.get("bee.placement.native.env:placement_executor"))
     local proc, err = executor:exec(fixture_bin() .. "/gateway-client endpoint " .. record, {env = {BEE_ENDPOINT_MCP_TOOL = "thread_read"}})
@@ -229,7 +217,6 @@ local function evidence_of(attempt_id: string): {Object}
     local page = call("bee.placement.native.binding:evidence", {attempt_id = attempt_id, limit = 64})
     return principals.objects(page.evidence)
 end
--- The stream as the carrier recorded it, for a failure message.
 local function stream_summary(thread_id: string): string
     local lines: {string} = {}
     for _, item in ipairs(records_of(thread_id)) do
@@ -249,8 +236,6 @@ local function kinds_of(evidence: {Object}): {string}
 end
 local has = shared_fixtures.contains
 
--- No bearer value other than the environment reference, no destination
--- assignment, and no sentinel credential in protected records.
 local function leak_free(text: string, label: string, sentinel_allowed: boolean?)
     for bearer in text:gmatch("Bearer%s+([^%s\\\"]+)") do
         local sentinel = bearer == CLAUDE_SENTINEL or bearer == CODEX_SENTINEL
@@ -260,9 +245,6 @@ local function leak_free(text: string, label: string, sentinel_allowed: boolean?
     if not sentinel_allowed and (text:find(CLAUDE_SENTINEL, 1, true) or text:find(CODEX_SENTINEL, 1, true)) then error(label .. " carries a sentinel credential") end
 end
 type Harness = {name: string, bin: string, binding: string, policy: string, source: string, provider: string, credential: string, sentinel: string}
--- The host side for one harness: the executable bound in the policy, the
--- loopback model endpoint selected by the host, the root and the sentinel
--- source admitted. The gateway endpoint is the composition's own.
 local function prepare_host(harness: Harness, port: string)
     local entry = registry.get(harness.policy)
     if not entry then error(harness.policy) end
@@ -277,8 +259,6 @@ local function prepare_host(harness: Harness, port: string)
         apply(provider)
     end
     admit("bee.node:folder_roots", "roots", {root_ref = ROOT, access = "write"}, function(item: Object): boolean return item.root_ref == ROOT end)
-    -- The source is admitted for this suite's audience; other suites admit
-    -- the same source for theirs.
     admit("bee.credentials.env:credential_sources", "sources", {ref = harness.source, workspace_id = "*", audience = ACTOR, provider = harness.provider, projection_kinds = {"environment"}}, function(item: Object): boolean return item.ref == harness.source and item.audience == ACTOR end)
 end
 local function through_placement(harness: Harness)
@@ -298,23 +278,17 @@ local function through_placement(harness: Harness)
     local recorded = shell("cat " .. record)
     local evidence = evidence_of(attempt_id)
     local kinds = kinds_of(evidence)
-    -- Discovery: the endpoint was offered the gateway tools by the harness.
     if not endpoint_offered(recorded, "thread_read") or not endpoint_offered(recorded, "thread_wait") then
         error(harness.name .. ": the endpoint saw no gateway tools: [" .. recorded:sub(1, 600) .. "]; settlement " .. tostring(settlement.outcome) .. " " .. tostring(settlement.reason) .. "; evidence " .. table.concat(kinds, ","))
     end
-    -- The read: the harness called thread_read through the gateway and
-    -- handed the owner's page, its records included, back to the model.
     if not recorded:find('"tool_result":true', 1, true) or not recorded:find('\\"records\\":[', 1, true) then
         local details: {string} = {}
         for index, item in ipairs(evidence) do details[index] = tostring(item.kind) .. "=" .. tostring(item.detail):sub(1, 120) end
         error(harness.name .. ": no thread read came back through the gateway: [" .. recorded:sub(1, 1500) .. "]; stream: " .. stream_summary(thread_id):sub(1, 2000) .. "; evidence: " .. table.concat(details, " ; "))
     end
     test.eq(settlement.outcome, "succeeded")
-    -- The credential was presented for initialization, discovery and the call.
     local checked = call("bee.gateway.binding:check", {attempt_id = attempt_id, carrier_epoch = 1})
     if (tonumber(checked.presented_count) or 0) < 3 then error(harness.name .. ": the credential was presented " .. tostring(checked.presented_count) .. " times") end
-    -- The hooks the harness reported reached the thread as records through
-    -- the carrier, with nothing content bearing in them.
     local hook_events: {[string]: integer} = {}
     local hook_text = ""
     for _, item in ipairs(records_of(thread_id)) do
@@ -336,10 +310,7 @@ local function through_placement(harness: Harness)
     leak_free(hook_text, harness.name .. " hook records")
     test.eq(checked.valid, false)
     test.eq(checked.reason, "binding is revoked")
-    -- Measurements and the projection are on record; nothing leaks. The
-    -- executable measurement is asserted when this runtime can measure the
-    -- executable where it is installed; under the fixture policy a launch
-    -- proceeds without one otherwise.
+    -- Executable measurement is asserted when the runtime can measure the installed file.
     local wanted_evidence = {"gateway.materialized", "credential.materialized"}
     local capabilities = call("bee.placement.native.binding:capabilities", {})
     if (assert(bounds.object(capabilities.executable_measurement))).streaming == true then
@@ -354,15 +325,9 @@ local function through_placement(harness: Harness)
     for _, item in ipairs(evidence) do leak_free(json.encode(item), harness.name .. " evidence") end
     for _, item in ipairs(records_of(thread_id)) do leak_free(json.encode(item), harness.name .. " record") end
     leak_free(json.encode(outcome.value), harness.name .. " outcome")
-    -- The model endpoint records the sentinel credential it was sent by design;
-    -- the gateway token must not be there.
     leak_free(recorded, harness.name .. " endpoint record", true)
     shell("rm -rf " .. root)
 end
--- The harness run directly with the same host-approved configuration and
--- no token variable: the bearer reference stays unexpanded (Claude Code)
--- or no credential resolves (Codex), the gateway refuses, and the
--- credential is never presented.
 local function without_variable(harness: Harness)
     local root = ".wippy/gateway-" .. harness.name .. "-novar-" .. fresh("run")
     shell("mkdir -p " .. root .. "/home/.codex " .. root .. "/work")
@@ -445,14 +410,7 @@ local function without_variable(harness: Harness)
     call("bee.gateway.binding:revoke", {binding_id = binding_id})
     shell("rm -rf " .. root)
 end
--- The hook adapters against the actual gateway: the harness runs directly
--- with the host-approved MCP configuration and the host-generated hook
--- configuration, both credentials materialized in-test, and reports its
--- hooks to /hook/{action}; the gateway queues allowlisted fields only and
--- answers nothing a harness could act on, so the turn completes as before.
 local function drive_app_server(codex_home: string, cwd: string): {[string]: string}
-    -- The pinned executable's own hook listing is the trust authority: its
-    -- app-server answers hooks/list with each hook's key and current hash.
     local executor = assert(exec.get("bee.placement.native.env:placement_executor"))
     local proc, err = executor:exec("codex app-server", {env = {PATH = "/usr/bin:/bin", HOME = codex_home:gsub("/%.codex$", ""), CODEX_HOME = codex_home}})
     if not proc then error("exec codex app-server: " .. tostring(err)) end
@@ -575,7 +533,6 @@ local function hooks_through_gateway(harness: Harness)
     for _, item in ipairs(principals.objects(queue.hooks)) do
         test.eq(item.provenance, provenance)
         test.eq(item.status, "queued")
-        -- A stop names no occurrence of its own; every other event does.
         test.eq(item.ambiguous, item.event == "Stop")
     end
     local pre = assert(bounds.object(seen.PreToolUse.fields))
@@ -588,8 +545,6 @@ local function hooks_through_gateway(harness: Harness)
     leak_free(queue_text, harness.name .. " hook queue")
     leak_free(output, harness.name .. " output")
     leak_free(errors, harness.name .. " stderr")
-    -- Five hooks bounded at two seconds each cannot have delayed the turn
-    -- past the budget a slow gateway would cost; the gateway answered at once.
     test.is_true(elapsed_ms < 30000)
     local checked = call("bee.gateway.binding:check", {binding_id = binding_id})
     test.is_true((tonumber(checked.presented_count) or 0) >= 3)
@@ -600,15 +555,11 @@ local HARNESSES: {Harness} = {
     {name = "claude", bin = "", binding = CLAUDE_BINDING, policy = CLAUDE_POLICY, source = CLAUDE_SOURCE, provider = "claude", credential = "anthropic", sentinel = CLAUDE_SENTINEL},
     {name = "codex", bin = "", binding = CODEX_BINDING, policy = CODEX_POLICY, source = CODEX_SOURCE, provider = "codex", credential = "openai", sentinel = CODEX_SENTINEL},
 }
--- Codex reads its brief until end of file, so both Codex proofs need a
--- runtime that can close a child's stdin. With a configured Codex executable
--- the dedicated managed-launch gate requires that capability.
+-- Codex reads its brief to end of file, so its proofs need a runtime that closes stdin.
 local function ready_for(harness: Harness): boolean
     local bin = binary(harness.name .. "_bin")
     if not bin then return false end
-    -- The policy binds the installed image itself, never a link to it:
-    -- measurement opens the path inside the host volume, which follows no
-    -- links out of it.
+    -- Policy binds the image itself, since measurement follows no links out of the host volume.
     harness.bin = shell("readlink -f " .. bin):gsub("%s+$", "")
     if harness.name == "codex" then
         local capabilities = call("bee.placement.native.binding:capabilities", {})

@@ -1,5 +1,4 @@
--- MIT. Records the attempt of a case's spec under its caller, as the start
--- entry does: its key is looked up before anything that can change is read.
+-- MIT.
 local bounds = require("bounds")
 local types = require("types")
 local spec_codec = require("spec")

@@ -1,6 +1,4 @@
--- MIT. The public Hub facade authorizes each operation against the caller's
--- grants before entering the private execution scope; apply runs in the
--- monitored publication worker and its result returns with the worker's exit.
+-- MIT.
 local test = require("test")
 local funcs = require("funcs")
 local security = require("security")

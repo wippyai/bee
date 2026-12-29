@@ -1,8 +1,4 @@
--- MIT. Agent installation requests end to end through the approval owner:
--- an attempt files one approval for an exact Hub plan, the person decides it,
--- and only an approved request is consumed once and applied by digest. The
--- Hub facade is a recorded fixture; the approvals owner, thread binding and
--- gateway authority are the real ones.
+-- MIT.
 local shared_authority = require("shared_authority")
 local test = require("test")
 local bounds = require("bounds")
@@ -83,7 +79,6 @@ local function select_policy(name: string): string
     apply(entry)
     return previous
 end
--- One admitted attempt with its gateway binding, as the carrier admits it.
 local function attempt(workspace: string): Binding
     local thread = call(AGENT, workspace, "bee.threads.binding:create",
         {thread_id = fresh("thread"), idempotency_key = fresh("key"), title = "Installation"}).thread_id
@@ -106,7 +101,6 @@ local function attempt(workspace: string): Binding
     return {binding_id = binding_id, subject = AGENT, action_id = action, attempt_id = attempt_id,
         thread_id = thread, workspace_id = workspace}
 end
--- The Hub facade fixture: one resolvable package and a recorded apply.
 type Hub = {calls: {Object}, applies: {Object}, apply_reply: Object, receipts: {[string]: Object}, uncertain_after_apply: boolean}
 local function hub(apply_reply: Object?, uncertain_after_apply: boolean?): Hub
     return {calls = {}, applies = {}, apply_reply = apply_reply or {ok = true, replayed = false,

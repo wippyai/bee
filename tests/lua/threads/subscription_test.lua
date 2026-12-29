@@ -1,6 +1,4 @@
--- MIT. Subscriptions: one outstanding page, acknowledged by identity and
--- exact extent; filters are identities; leases fence stale pages; reading
--- never moves a cursor and never touches obligations.
+-- MIT.
 local test = require("test")
 local harness = require("harness")
 local owner = require("owner")

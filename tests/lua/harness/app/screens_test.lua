@@ -1,5 +1,4 @@
--- MIT. The Agents screens drawn whole: what each shows, where, and which
--- action each target asks for.
+-- MIT.
 local test = require("test")
 local tty = require("tty")
 local appearance = require("appearance")
@@ -65,7 +64,6 @@ end
 local function press(kind: string, rune: string?): tty.TTYEvent
     return {type = "key", action = "press", key = rune or "", key_type = kind, ctrl = false, alt = false, shift = false}
 end
--- frames is every Agents screen at one size.
 local function frames(width: integer, height: integer): {Shown}
     local shown: {Shown} = {}
     local look = appearance.defaults()
@@ -150,8 +148,6 @@ local function frames(width: integer, height: integer): {Shown}
     add("login", restore_view.login(width, height, look, {code = "LOGIN_REQUIRED", provider = "claude", command = "claude login"}))
     return shown
 end
--- described is a frame as plain rows, a run of blank rows as their count,
--- then each target as kind, index and the cell it starts in.
 local function described(shown: Shown): string
     local lines: {string} = {"== " .. shown.name}
     local blank = 0

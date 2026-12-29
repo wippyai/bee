@@ -1,4 +1,4 @@
--- MIT. Native placement configuration regressions.
+-- MIT.
 local test = require("test")
 local operations = require("operations")
 local bounds = require("bounds")
@@ -71,8 +71,6 @@ local function configuration_tests()
             if not frozen then error(frozen_error or "frozen request") end
             test.eq(#(frozen.delivery and frozen.delivery.files or {}), 1)
             test.eq((frozen.delivery and frozen.delivery.files[1].digest), rendered.digest)
-            -- A matching idempotency retry returns the existing intent and
-            -- does not replace the owner-recorded driver delivery.
             test.eq(native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "prepare", request)).attempt_id, prepared.attempt_id)
             local replay_db, replay_open_error = store.open()
             if not replay_db then error(replay_open_error or "store") end
@@ -223,8 +221,6 @@ local function configuration_tests()
             if read_error then error(read_error) end
             test.is_nil(absent)
 
-            -- An overlapping retry is not a second holder: both replies name
-            -- the one recorded intent, with no additional receipt.
             local replay = native_fixture.retained_launch(native_fixture.OWNER, native_fixture.fresh("replay-session"), "same-request")
             local first_retry, first_retry_error = native_fixture.caller(native_fixture.OWNER, principals.workspace(replay)):async("bee.tests.placement:record", {spec = assert(native_fixture.resolved(replay))})
             local second_retry, second_retry_error = native_fixture.caller(native_fixture.OWNER, principals.workspace(replay)):async("bee.tests.placement:record", {spec = assert(native_fixture.resolved(replay))})

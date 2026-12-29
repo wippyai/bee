@@ -1,5 +1,4 @@
--- MIT. Record decoders reject what the contract excludes and encode
--- canonically so identical records compare byte for byte.
+-- MIT.
 local test = require("test")
 local record = require("record")
 local observation = require("observation")

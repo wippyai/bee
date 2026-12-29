@@ -1,6 +1,4 @@
 -- SPDX-License-Identifier: MIT
--- Opens a saved agy window profile the way the Agents app does, with the
--- app's own principal and policies, down to the settings file the CLI reads.
 local test = require("test")
 local funcs = require("funcs")
 local security = require("security")
@@ -35,9 +33,6 @@ local function scope_of(names: {string}): security.Scope
     for _, name in ipairs(names) do policies[#policies + 1] = assert(security.policy(name)) end
     return security.new_scope(policies)
 end
--- The scope the node gives an Agents app process: the application group its
--- admission selects with that group's boundaries, as the node composes it, and
--- the policies the app's process entry declares, which the runtime adds.
 local function app_scope(workspace: string, removed: string?): security.Scope
     local definition = assert(application.definition("bee.harness.app:app"))
     local scope = assert(application.scope(definition, workspace))
@@ -64,7 +59,6 @@ local function shell(script: string): string
     return content
 end
 
--- A session the agent opened, in its MCP call's reply.
 local function opened(reply: Object): string
     assert(reply.ok == true, tostring(json.encode(reply)))
     return assert(bounds.id(object(reply.value).session))
@@ -87,7 +81,6 @@ end
 
 local function define_tests()
     test.describe("Agents window start of a saved agy profile with folder trust", function()
-        -- Every case is one person in a workspace of its own.
         local workspace, actor, inbox, own
         test.before_each(function()
             local directory = assert(folders.directory(ROOT)) .. "/" .. fresh("window-trust-workspace")
@@ -140,7 +133,6 @@ local function define_tests()
             assert(saved.ok == true, tostring(json.encode(saved)))
             return id
         end
-        -- Without a path the session works in its workspace's own folder.
         local function request(profile: string, path: string?, key: string, definition: string?): Object
             return {operation_key = key, spec = {definition = definition or DEFINITION, profile = {id = profile, revision = 1},
                 workdir = path and {root_ref = ROOT, path = path} or nil}}
@@ -156,7 +148,6 @@ local function define_tests()
             assert(not err, tostring(err))
             return object(assert(payload):data())
         end
-        -- answer waits for the start's Needs you question and decides it.
         local function answer(subscription: any, decision: string, future: any): Object
             local deadline = time.after("20s")
             while true do
@@ -177,7 +168,6 @@ local function define_tests()
             assert(reply.ok == true, tostring(reply.error and object(reply.error).message))
             return assert(bounds.id(object(reply.value).session))
         end
-        -- The terminal starts the way the app starts it when the person opens it.
         local function settings(session: string, absolute: string): Object
             local raw, err = person():call("bee.harness.binding:present_restore", {session = session})
             local restored = reply_of(raw, err)
@@ -234,8 +224,6 @@ local function define_tests()
             assert(saved.ok == true, tostring(json.encode(saved)))
             return id
         end
-        -- with_host binds each driver's window to a fixture executable and admits
-        -- the fixture folders.
         local function with_host(body: () -> ())
             local bin = assert(bounds.text(env.get("bee.tests.harness:fixture_bin")))
             local originals: {registry.Entry} = {}
@@ -255,7 +243,6 @@ local function define_tests()
             local roots = object(listed.data).roots :: {unknown}
             roots[#roots + 1] = {root_ref = ROOT, access = "write"}
             assert(changes:update(listed))
-            -- The agent's sessions tools answer from the node's own owner.
             originals[#originals + 1] = assert(registry.get("bee.tests.threads.sessions:fake_owner"))
             local synthetic = assert(registry.get("bee.tests.threads.sessions:fake_owner"))
             for _, implemented in ipairs(list(object(synthetic.data).contracts)) do object(implemented).default = false end
@@ -271,8 +258,6 @@ local function define_tests()
             assert(ok, tostring(failure))
         end
 
-        -- agent starts a session the way the person does and answers as its
-        -- agent: a call of one tool of the Bee server the agent was given.
         local function agent(): (string, (string, Object) -> Object)
             local profile = id_of_tools()
             local session = started(result(open(person(), profile, nil)))
@@ -293,7 +278,6 @@ local function define_tests()
             end
             return session, tool
         end
-        -- started_in waits for the fixture agent that runs in a folder.
         local function started_in(absolute: string)
             local deadline = time.after("30s")
             while shell("sh -c 'cat " .. absolute .. "/.agy-seen.json 2>/dev/null || true'") == "" do
@@ -370,7 +354,6 @@ local function define_tests()
                 local missing = own .. "/" .. fresh("missing")
                 local peer = opened(tool("session_open", {spec = {definition = DEFINITION,
                     workdir = {root_ref = "bee.node:machine", path = missing:sub(2)}}, operation_key = fresh("open")}))
-                -- Each message starts the terminal again, and each is answered.
                 for _ = 1, 2 do
                     local sent = tool("session_send", {session = peer, input = "hello", operation_key = fresh("send")})
                     test.eq(sent.ok, true, tostring(json.encode(sent)))
@@ -416,7 +399,6 @@ local function define_tests()
                 local seen = settings(session, absolute)
                 test.eq(list(seen.trustedWorkspaces)[1], absolute)
                 stop(session)
-                -- The same session starts again over the home the agent wrote to.
                 test.eq(list(settings(session, absolute).trustedWorkspaces)[1], absolute)
                 stop(session)
 
@@ -425,7 +407,6 @@ local function define_tests()
                 test.eq(list(settings(second, absolute).trustedWorkspaces)[1], absolute)
                 stop(second)
 
-                -- An agent's start through the gateway reuses the live grant.
                 local agent = funcs.new():with_actor(actor):with_scope(app_scope(workspace))
                     :with_context({["bee.workspace_id"] = workspace, ["bee.gateway.binding"] = {binding_id = "agent-binding"}})
                 local peer = started(result(open(agent, profile, path)))
@@ -433,7 +414,6 @@ local function define_tests()
                 test.eq(list(settings(peer, absolute).trustedWorkspaces)[1], absolute)
                 stop(peer)
 
-                -- Without a grant it starts untrusted and asks nothing.
                 local other, other_absolute = folder("ungranted")
                 local untrusted = started(result(open(agent, profile, other)))
                 test.eq(#pending(), 0)

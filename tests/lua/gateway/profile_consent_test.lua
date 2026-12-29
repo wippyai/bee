@@ -1,6 +1,4 @@
--- MIT. A profile edit leaves running sessions on the revision they launched
--- with; the revision's consent retires when its last binding ends, and a
--- removal of the profile cuts live access at once.
+-- MIT.
 local test = require("test")
 local schema = require("schema")
 local store = require("store")
@@ -13,7 +11,6 @@ local json = require("json")
 local function open(): sql.DB
     local first = schema.open("bee.tests.gateway:surface_test_db", "bee.approvals.migrations")
     first:release()
-    -- Folder trust rests on a profile's consent and ends with it.
     schema.open("bee.tests.gateway:surface_test_db", "bee.placement.native.migrations"):release()
     return schema.open("bee.tests.gateway:surface_test_db", "bee.gateway.migrations")
 end
@@ -35,7 +32,6 @@ local function bind(tx: sql.Transaction, binding: string, grant: string)
     local state, state_err = store.initialize(tx, binding, surface, "[]", "{}")
     if not state then error(tostring(state_err)) end
 end
--- run_attempt records a running placement attempt named like its binding.
 local function run_attempt(db: sql.Transaction, attempt_id: string)
     assert(db:execute("INSERT INTO bee_attempts (attempt_id, owner_id, owner_incarnation, thread_id, action_id, prepared_record_id, request_key, request_digest, placement_kind, execution_state, capability, required_cleanup, exit_observation, control_token, created_at, updated_at) " ..
         "VALUES (?, 'owner', 1, 'thread', ?, ?, ?, 'digest', 'native', 'running', 'direct_process', 'direct_process', 'independent', ?, '2026-10-01T00:00:00.000Z', '2026-10-01T00:00:00.000Z')",

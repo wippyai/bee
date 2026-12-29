@@ -1,5 +1,4 @@
--- MIT. Every platform meta.type the authoring guide and docs tell an agent to
--- ship is one the matching host ceiling admits.
+-- MIT.
 local test = require("test")
 local registry = require("registry")
 local bounds = require("bounds")

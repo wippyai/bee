@@ -1,5 +1,4 @@
--- MIT. Runs one operation of the Sessions store as the calling principal, so
--- a suite holds each step of the owner to its rule on its own.
+-- MIT.
 local sql = require("sql")
 local access = require("access")
 local boundary = require("boundary")
@@ -25,7 +24,6 @@ local function claimed(tx: sql.Transaction, who: Principal, request: Object, ste
     if not active then return assert(refused) end
     return step(active)
 end
--- own_thread is the thread a session gets when its test names none.
 local function own_thread(tx: sql.Transaction, who: Principal, key: string): string
     local thread = "session-thread-" .. key
     local rows = assert(tx:query("SELECT thread_id FROM bee_thread_heads WHERE thread_id = ?", {thread}))

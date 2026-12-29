@@ -1,6 +1,4 @@
--- MIT. A removed session's approval requests end: pending ones are
--- withdrawn, and when its thread goes with it no request or undelivered
--- thread post names that thread.
+-- MIT.
 local test = require("test")
 local bounds = require("bounds")
 local funcs = require("funcs")

@@ -9,7 +9,6 @@ local function receive(listener: channel.Channel<process.Message<unknown>>)
     test.eq(selected.channel, listener)
     test.eq(selected.ok, true)
 end
--- stop cancels an owner and returns once it has exited, so no owner outlives its case.
 local function stop(owner: string)
     local events = assert(process.events())
     if not process.monitor(owner) then return end
@@ -63,8 +62,6 @@ local function define_tests()
                 owner = tostring(assert(process.spawn("bee.tests.placement.docker.service:docker_owner_fixture", "bee:workers")))
                 while not next_report() do end
                 assert(process.send(assert(owner), "bee.test.docker.event", {ended = true}))
-                -- A container that exits while the stream is down announces
-                -- nothing; the pass after the reopened stream observes it.
                 while not next_report() do end
                 test.is_false(next_report())
             end)
@@ -83,9 +80,7 @@ local function define_tests()
             assert(process.registry.register("bee.test.docker.passes"))
             local owner = assert(process.spawn("bee.tests.placement.docker.service:docker_owner_fixture", "bee:workers"))
             local called, problem = pcall(function()
-                -- The owner handles the request in a later iteration than any
-                -- stream it would open or pass it would start, and reports
-                -- from one process arrive in order.
+                -- The owner handles the request after any stream or pass it starts; reports from one process arrive in order.
                 assert(process.send(tostring(owner), image.REQUEST, {version = 1, request_id = "bbbb"}))
                 receive(blocked)
                 test.is_true(channel.select({watching:case_receive(), default = true}).default, "a quiet owner opened the event stream")
@@ -109,7 +104,6 @@ local function define_tests()
             local owner: string? = nil
             local called, problem = pcall(function()
                 owner = tostring(assert(process.spawn_monitored("bee.tests.placement.docker.service:docker_owner_fixture", "bee:workers")))
-                -- The startup pass is held; the owner is cancelled under it.
                 local held = assert((passes:receive()))
                 process.cancel(assert(owner), "node stopping")
                 assert(process.send(tostring(held:from()), "bee.test.docker.pass.release", {}))

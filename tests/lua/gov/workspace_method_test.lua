@@ -1,4 +1,4 @@
--- MIT. The public overlay facade projects storage vocabulary at its boundary.
+-- MIT.
 local funcs = require("funcs")
 local test = require("test")
 local bounds = require("bounds")

@@ -1,8 +1,4 @@
--- MIT. Characterizes the current native policy-reference semantics. A fresh
--- lookup observes an accepted policy replacement; an already-created scope
--- retains the compiled policy object it was given. The gateway resolves
--- references afresh for each tool call, so this is characterization, not a
--- binding-level policy pinning test.
+-- MIT. Native policy references: a fresh lookup sees a replacement while a created scope keeps its compiled policy.
 local shared_fixtures = require("shared_fixtures")
 local test = require("test")
 local bounds = require("bounds")

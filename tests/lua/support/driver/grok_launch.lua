@@ -1,5 +1,4 @@
--- MIT. The universal launch of the grok driver's descriptor on Bee's default
--- placement, for its suites. The placement resolves on each decode.
+-- MIT.
 local universal = require("universal")
 local placement_profiles = require("placement_profiles")
 local REF = "bee.drivers.grok.descriptor:cli"

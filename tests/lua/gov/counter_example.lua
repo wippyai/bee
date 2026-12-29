@@ -1,6 +1,4 @@
 -- SPDX-License-Identifier: MIT
--- An application with a database, agent tools and a test, as an author writes
--- it from the guide.
 local M = {}
 
 type Object = {[string]: unknown}

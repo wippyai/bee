@@ -1,5 +1,4 @@
 -- SPDX-License-Identifier: MIT
--- The point libraries the suites' seam binding dispatches to.
 local placement_native = require("placement_native")
 local placement_docker = require("placement_docker")
 local harness = require("harness")

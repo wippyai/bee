@@ -1,4 +1,4 @@
--- MIT. Focused tests for the pure bounded MCP context decoder and composer.
+-- MIT.
 local test = require("test")
 local principals = require("principals")
 local bounds = require("bounds")

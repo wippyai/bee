@@ -1,6 +1,4 @@
--- MIT. The writer opens the fixture login FIFO, waits until the real
--- credential broker has opened its reader, then stops the attempt before
--- releasing a valid projection reply to the materialization runner.
+-- MIT.
 local bounds = require("bounds")
 local fs = require("fs")
 local funcs = require("funcs")
@@ -16,9 +14,7 @@ local function handle(value: unknown): Reply
     end
     local volume, volume_error = fs.get(request.source_ref)
     if not volume then return {ok = false, error = tostring(volume_error or "fixture source unavailable")} end
-    -- Opening the writer blocks until broker.materialize has opened the
-    -- provider source for reading. This makes the ownership transition occur
-    -- inside the asynchronous credential call, rather than relying on sleep.
+    -- Opening the FIFO writer blocks until the broker opens the reader, so the stop lands inside the credential call.
     local file, open_error = volume:open("/auth.json", "w")
     if not file then return {ok = false, error = tostring(open_error or "open fixture fifo")} end
     local stopped, stop_error = funcs.call("bee.placement.native.binding:stop", {attempt_id = request.attempt_id, mode = "cooperative"})

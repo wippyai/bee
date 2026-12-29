@@ -27,7 +27,6 @@ local function call(op: string, args: {[string]: unknown}): {[string]: unknown}
     return value
 end
 
--- next_event waits for the next node event of kind.
 local function next_event(events: unknown, kind: string): client.Event
     local inbox = events :: channel.Channel
     while true do
@@ -38,7 +37,6 @@ local function next_event(events: unknown, kind: string): client.Event
     end
 end
 
--- rows_until reads the viewport until row contains text.
 local function rows_until(view: tty.Viewport, row: integer, text: string): boolean
     local updates = assert(view:updates())
     while true do
@@ -49,8 +47,6 @@ local function rows_until(view: tty.Viewport, row: integer, text: string): boole
     end
 end
 
--- close_all closes the instances ids and waits until the node reports each
--- closed, so no closed event reaches a later test.
 local function close_all(events: unknown, ids: {string})
     local waiting: {[string]: boolean} = {}
     for _, id in ipairs(ids) do
@@ -97,7 +93,6 @@ local function stub(): Stub
     return {pid = tostring(pid), replies = replies}
 end
 
--- by runs op on the node from the stub display and returns its value and error.
 local function by(display: Stub, op: string, args: {[string]: unknown}): ({[string]: unknown}?, string?)
     assert(process.send(display.pid, "request", {op = op, args = args}))
     local selected = channel.select({(display.replies :: channel.Channel):case_receive()})
@@ -111,7 +106,6 @@ local function shown(desktops: {client.Desktop}, id: string): boolean
     return desktop ~= nil and desktop.shown
 end
 
--- announced waits for a workspaces event whose desktops satisfy expected.
 local function announced(events: unknown, step: string, expected: ({client.Desktop}) -> boolean)
     local inbox = events :: channel.Channel
     while true do
@@ -510,8 +504,6 @@ local function define_tests()
     end)
 
     test.describe("attention", function()
-        -- presented waits until every app whose id starts with app_prefix is
-        -- opened on desktop and brought forward, and returns their instances.
         local function presented(events: unknown, desktop: string, app_prefix: string, count: integer): {string}
             local inbox = events :: channel.Channel
             local opened: {[string]: boolean} = {}
@@ -522,7 +514,6 @@ local function define_tests()
                 local event = client.event(selected.value:payload():data())
                 if event and event.kind == "opened" and event.instance and event.instance.desktop == desktop
                     and event.instance.app:sub(1, #app_prefix) == app_prefix then
-                    -- Displays bring it forward without taking the person's keyboard.
                     test.is_true(event.attention == true)
                     opened[event.instance.id] = true
                 end
@@ -530,7 +521,6 @@ local function define_tests()
             end
             return forward
         end
-        -- installed counts the installed apps whose id starts with prefix.
         local function installed(state: client.State, prefix: string): integer
             local count = 0
             for _, app in ipairs(state.apps) do

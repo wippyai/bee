@@ -1,6 +1,4 @@
--- MIT. A thread a workspace owns carries that workspace: the creator's
--- host-issued identity names it, never the request, and a workspace's
--- threads are one index range.
+-- MIT.
 local test = require("test")
 local bounds = require("bounds")
 local funcs = require("funcs")
@@ -19,8 +17,6 @@ local function scope(grants: {string}): security.Scope
     return security.new_scope(policies)
 end
 
--- A principal bound to a workspace the way the broker binds an application
--- and the gateway binds a subject: through actor metadata.
 local function bound(id: string, workspace_id: string?, grants: {string}): funcs.Executor
     local meta: {[string]: string} = {}
     if workspace_id then meta.workspace_id = workspace_id end

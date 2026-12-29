@@ -10,7 +10,6 @@ local function client(): sessions.Client
     return sessions.client()
 end
 
--- at_owner is what the node's own Sessions owner answers a request.
 type Object = {[string]: unknown}
 local function at_owner(method: string, request: Object): (unknown, Object?)
     local scope = security.new_scope({assert(security.policy("bee.tests.threads.sessions:probe_policy"))})
@@ -21,8 +20,6 @@ local function at_owner(method: string, request: Object): (unknown, Object?)
     return reply.value, bounds.object(reply.error)
 end
 
--- answered_by_peer is the fault of a peer bee's reply that enters malformed or
--- answers another subject.
 local function answered_by_peer(operation: string, arguments: Object): Object
     local original = assert(registry.get("bee.hive.binding:call"))
     local probe = assert(registry.get("bee.tests.threads.sessions:peer_call_probe"))
@@ -40,7 +37,6 @@ local function answered_by_peer(operation: string, arguments: Object): Object
 end
 
 
--- Runs one probe scenario as an application handler processing `event`.
 local function handler(event: string, scenario: string): {[string]: unknown}
     local policy, policy_error = security.policy("bee.tests.threads.sessions:probe_policy")
     if not policy then error(tostring(policy_error)) end

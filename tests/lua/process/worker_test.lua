@@ -1,5 +1,4 @@
--- MIT. The shared worker loop: a pass at start and on every wake, a retry
--- after a pass that asked for one, and an end on cancellation.
+-- MIT.
 local test = require("test")
 local process = require("process")
 local channel = require("channel")

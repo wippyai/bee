@@ -1,7 +1,4 @@
--- MIT. An approved command runs through its host-created executor exactly as
--- approved: the command alone or followed by further arguments, in the
--- approved folder, with no caller environment. Everything else is refused
--- by the runtime before a process exists.
+-- MIT.
 local funcs = require("funcs")
 local security = require("security")
 local registry = require("registry")
@@ -21,8 +18,6 @@ local FOLDER = {root_ref = "bee.env:workspace_root", directory = ".", base = "pr
 type Object = {[string]: unknown}
 type Outcome = {result: Object, stage: string}
 
--- Proposes one process.exec grant and installs its executor and policy the
--- way activation composes them.
 local function install(command: string, directory: string, recorded: boolean?): (Object, Object, {string})
     local vocabulary = assert(model.decode(assert(registry.get("bee.capability:catalog"))))
     local proposal = assert(grants.propose(vocabulary, OWNER, APP, {

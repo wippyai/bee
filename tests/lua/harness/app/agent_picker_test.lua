@@ -28,8 +28,6 @@ end
 local function key(viewport: tty.Viewport, kind: string, value: string?)
     assert(viewport:send({type = "key", action = "press", key_type = kind, key = value or ""}))
 end
--- swap makes the node's sessions owner and catalog the defaults for body;
--- with held, the catalog lists the test definition and opening it calls held.
 local function swap(held: string?, body: () -> (), held_list: string?)
     local originals: {registry.Entry} = {}
     local changes = assert(registry.snapshot()):changes()
@@ -103,7 +101,6 @@ local function define_tests()
                 local ok, failure = pcall(function()
                     local first = channel.select({called:case_receive(), time.after("10s"):case_receive()})
                     assert(first.ok and first.value, "the sessions read did not start")
-                    -- The read stays held while no session change is announced.
                     assert(channel.select({time.after("6500ms"):case_receive()}).ok)
                     process.send(tostring(first.value:from()), "bee.tests.held_list.resume", {})
                     local again = channel.select({called:case_receive(), time.after("1500ms"):case_receive()})

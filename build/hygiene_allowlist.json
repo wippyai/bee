@@ -5,16 +5,6 @@
     "reason": "Explains why long polling follows the remote state machine duration."
   },
   {
-    "path": "tests/lua/harness/permission_carrier_test.lua",
-    "text": "-- of a fixed sleep guessing how long the carrier takes to reach it under a",
-    "reason": "Explains why the test uses a protocol barrier to prove the carrier state."
-  },
-  {
-    "path": "tests/lua/harness/presentation_test.lua",
-    "text": "-- MIT. Retained presentation enters the fixed host scope through a trusted function boundary.",
-    "reason": "Describes an immutable bound, scope, role or host-selected value."
-  },
-  {
     "path": "Makefile",
     "text": "# suite databases, HOME, XDG directories, temporary directory and gateway",
     "reason": "Names the isolated filesystem directory allocated to each test shard."

@@ -1,4 +1,4 @@
--- MIT. Agents launch behaviour.
+-- MIT.
 local test = require("test")
 local principals = require("principals")
 local bounds = require("bounds")

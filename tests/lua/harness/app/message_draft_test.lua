@@ -1,5 +1,4 @@
--- MIT. The session message draft: typed text, inline and collapsed pastes,
--- chip editing, the byte bound and the read-only chip preview.
+-- MIT.
 local test = require("test")
 local message_draft = require("message_draft")
 local protocol = require("protocol")

@@ -1,4 +1,4 @@
--- MIT. Shared approval service principals, stores and delivery fixtures.
+-- MIT.
 local test = require("test")
 local support = require("support")
 local principals = require("principals")
@@ -59,8 +59,6 @@ local function new()
     end
     local function open_test_store(): sql.DB
         schema.open(TEST_STORE, "bee.approvals.migrations"):release()
-        -- The agent connections a request names as its origin, and the Hub
-        -- work an approval leaves with them.
         return schema.open(TEST_STORE, "bee.gateway.migrations")
     end
     local function executed(result: {ok: boolean, code: string?, message: string?, value: unknown, replayed: boolean}): {[string]: unknown}
@@ -164,7 +162,6 @@ local function new()
     local function until_notices(thread_id: string, count: integer): {{[string]: unknown}}
         return await_records(thread_id, {"message"}, count)
     end
-    -- effect_wake runs mutate and waits until the demand supervisor wakes name.
     local function effect_wake(name: string, mutate: () -> ())
         local wakes = assert(process.listen("bee.test.effect_delivery", {message = true}))
         assert(process.registry.register("bee.test.effect_delivery"))
@@ -180,8 +177,6 @@ local function new()
         process.unlisten(wakes)
         if not ok then error(tostring(problem)) end
     end
-    -- approved_publication files a Hub publication for a session and approves
-    -- it, leaving its work with the gateway.
     local function approved_publication(db: sql.DB, workspace: string, session: string, text: string): {[string]: unknown}
         local created = executed(service.execute(db, "bee.gov.activation", "request", request_of(workspace,
             {proposal = {kind = "operation", ref = "bee.hub:publish", revision = "1", payload = {binding_id = "binding"}},

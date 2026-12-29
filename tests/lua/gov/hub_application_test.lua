@@ -1,7 +1,4 @@
 -- SPDX-License-Identifier: MIT
--- Library installation of bee/progress from a verified fixture catalog through
--- governance: install, parameter application, 2 migrations, 8 tools, 4 tests,
--- Start menu placement, upgrade, go-back, and remove with data retention.
 local test = require("test")
 local test_fixtures = require("test_fixtures")
 local desktops = require("desktops")
@@ -129,11 +126,9 @@ local function define_tests()
             local installed_meta = assert(bounds.object(installed_app.meta))
             test.eq(assert(bounds.object(installed_meta.application)).title, "Team progress")
 
-            -- Going back before any upgrade is refused (no previous version).
             local revert = call(person, governed.CALL, governed.back_request(gov, "hub:bee/progress", installed.generation))
             test.is_false(revert.ok)
 
-            -- Upgrade to 2.0.0 with new label parameter, approve, then go back to 1.0.0.
             local up_pending = harness.value(call(person, governed.CALL, governed.install_hub_request(gov, "bee/progress", "2.0.0", {
                 {name = "app.progress:title", value = "Team progress v2"},
                 {name = "app.progress:label", value = "Updated progress"},
@@ -150,7 +145,6 @@ local function define_tests()
             test.eq(went_back.version, "1.0.0")
             test.eq(assert(bounds.object(assert(bounds.object(assert(registry.get(APP)).meta)).application)).title, "Team progress")
 
-            -- Remove and verify data retention on reinstall.
             harness.value(call(person, governed.CALL, governed.remove_request(gov, "hub:bee/progress", went_back.generation)))
             test.is_nil((registry.get(APP)))
             harness.close_presented(before)

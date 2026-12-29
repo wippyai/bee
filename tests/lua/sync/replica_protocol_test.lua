@@ -1,5 +1,4 @@
--- MIT. Public replica requests are action-specific and bind authorization to
--- the source owner carried by the measured descriptor or explicit replica key.
+-- MIT.
 local test = require("test")
 local protocol = require("protocol")
 local version = require("version")

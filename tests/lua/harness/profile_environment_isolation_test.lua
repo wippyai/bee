@@ -1,7 +1,4 @@
--- MIT. Named launch definitions may share one driver profile while selecting
--- different host policies. This fixture proof starts both definitions before
--- either is awaited; each real child silently checks its own policy-only
--- environment and broker projection before replaying the standard JSONL run.
+-- MIT.
 local shared_authority = require("shared_authority")
 local shared_fixtures = require("shared_fixtures")
 local fixture = require("fixture")
@@ -111,10 +108,6 @@ local function await_receipt(thread_id: string, attempt_id: string): {[string]: 
     error("receipt wait ended without a result")
 end
 
--- The carrier settles on the terminal envelope, which can precede the
--- child's exit; the placement state is final once the carrier has closed and
--- ended, so the carrier's own exit is the event to wait for. A carrier that
--- ended before it could be monitored has already closed.
 local function await_carrier_exit(events: Channel<process.Event>, carrier: string)
     local monitored = process.monitor(carrier)
     if not monitored then return end
@@ -227,9 +220,6 @@ local function define_tests()
                     test.eq(cleaned.cleanup_state, "complete")
                 end
             end)
-            -- Cleanup touches only attempts this test created. It also gives a
-            -- failed assertion a best-effort exit/cleanup path before fixtures
-            -- are restored for the next suite.
             for _, attempt_id in ipairs(attempts) do
                 pcall(function() call("bee.placement.native.binding:stop", {attempt_id = attempt_id, mode = "forced"}) end)
                 pcall(function() call("bee.placement.native.binding:cleanup", {attempt_id = attempt_id}) end)

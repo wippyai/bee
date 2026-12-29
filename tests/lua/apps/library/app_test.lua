@@ -1,6 +1,4 @@
--- MIT. The Library app routes terminal input through the shared frame: the
--- frame delivers shortcut letters in lowercase, k opens the keyword filter on
--- the Shared tab only, and More and Help overlay the app's own screen.
+-- MIT.
 local test = require("test")
 local process = require("process")
 local channel = require("channel")
@@ -14,8 +12,6 @@ local function screen(view: tty.Viewport): string
     return shown and (table.concat(shown.rows, "\n"):gsub("\27%[[0-9;]*m", "")) or ""
 end
 
--- await follows the viewport's presented screens until needle is shown, or
--- gone when present is false.
 local function await(view: tty.Viewport, needle: string, present: boolean?)
     local expected = present ~= false
     local updates = assert(view:updates())

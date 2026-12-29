@@ -1,4 +1,4 @@
--- MIT. An owner incarnation advances only when an owner starts.
+-- MIT.
 local test = require("test")
 local harness = require("harness")
 local schema = require("schema")

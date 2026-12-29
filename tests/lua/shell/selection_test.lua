@@ -77,7 +77,6 @@ local function define_tests()
             state = selection.release(state, 5, 2)
             test.eq(selection.text(state), "lpha\nbravo")
             test.is_false(selection.dragging(state))
-            -- A later hover must leave the completed range unchanged.
             state = selection.motion(state, 1, 3)
             test.eq(selection.text(state), "lpha\nbravo")
         end)
@@ -92,8 +91,6 @@ local function define_tests()
             state = selection.drag(state, 6, 2)
             test.eq(selection.text(state), "red\tok")
 
-            -- Selecting either half of a wide glyph selects the whole glyph,
-            -- as a terminal does; UTF-8 is never split.
             local wide = captured({"A界B"}, binding("view-wide", "attachment-wide", 1, 4, 1))
             test.eq(selection.text(selection.press(wide, 2, 1)), "界")
             test.eq(selection.text(selection.press(wide, 3, 1)), "界")

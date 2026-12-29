@@ -1,4 +1,4 @@
--- MIT. The Library's Hub model only describes Hub calls and retains no authority itself.
+-- MIT.
 local test = require("test")
 local model = require("model")
 local function ok(value: unknown): model.Reply return {ok = true, code = nil, message = nil, value = value, replayed = false} end
@@ -463,7 +463,6 @@ local function define_tests()
             test.is_true(model.is_library({component = "wippy/migration", title = "Migrations", description = "Migration utilities", latest_version = "0.3.19", application = false}))
             test.is_true(model.is_library({component = "bee/sync", title = "Sync", description = "Workspace sync protocol", latest_version = "0.1.0", application = false}))
 
-            -- Catalog contains mixed apps and developer packages
             model.apply_catalog(state, ok({total = 5, items = {
                 {component = "wippy/test", title = "Test Framework", description = "BDD framework", latest_version = "0.4.19", application = false},
                 {component = "wippy/terminal", title = "Terminal", description = "Terminal library", latest_version = "0.4.6", application = false},
@@ -472,27 +471,22 @@ local function define_tests()
                 {component = "userspace/calc", title = "Calculator", description = "Calculator app", latest_version = "1.0.0", application = true},
             }}))
 
-            -- By default, developer packages are hidden and only usable apps are visible
             test.is_false(state.developer_packages)
             test.eq(#state.catalog, 3)
-            -- Sorted: built-in app first (bee/terminal), installed app second (userspace/calc), uninstalled app third (userspace/editor)
             test.eq(state.catalog[1].component, "bee/terminal")
             test.eq(state.catalog[2].component, "userspace/calc")
             test.eq(state.catalog[3].component, "userspace/editor")
             test.eq(state.selected, "bee/terminal")
 
-            -- Enable developer packages filter
             model.set_developer_packages(state, true)
             test.is_true(state.developer_packages)
             test.eq(#state.catalog, 5)
             test.eq(state.catalog[1].component, "bee/terminal")
             test.eq(state.catalog[2].component, "userspace/calc")
             test.eq(state.catalog[3].component, "userspace/editor")
-            -- Developer packages appear after usable apps
             test.eq(state.catalog[4].component, "wippy/terminal")
             test.eq(state.catalog[5].component, "wippy/test")
 
-            -- Toggle back off
             model.toggle_developer_packages(state)
             test.is_false(state.developer_packages)
             test.eq(#state.catalog, 3)

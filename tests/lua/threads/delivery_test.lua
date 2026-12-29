@@ -1,6 +1,4 @@
--- MIT. Claims: batches per recipient, one live claim per obligation,
--- release only before dispatch intent, expiry to uncertain, reconciliation,
--- stale incarnations refused, and a reply acknowledging its own live claim.
+-- MIT.
 local test = require("test")
 local bounds = require("bounds")
 local time = require("time")

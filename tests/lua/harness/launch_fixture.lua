@@ -1,4 +1,4 @@
--- MIT. Launch fixture authority, host setup and carrier observation.
+-- MIT.
 local shared_fixtures = require("shared_fixtures")
 local test = require("test")
 local completion = require("completion")
@@ -95,9 +95,6 @@ local function value(reply: resolution.Reply): {[string]: unknown}
     if not reply.ok then error(tostring(reply.error and reply.error.code) .. ": " .. tostring(reply.error and reply.error.message)) end
     return assert(bounds.object(reply.value))
 end
--- The host opens the gateway listener; a case whose attempt reaches gateway
--- admission opens it here as the host would, under the manage authority
--- only this call holds.
 local function open_gateway()
     local endpoint = registry.get("bee.gateway.api:gateway_endpoint")
     if not endpoint then error("gateway endpoint entry") end
@@ -123,7 +120,6 @@ local function apply(entry: {id: string, kind: string, meta?: {[string]: unknown
     if not applied then error("apply: " .. tostring(err)) end
 end
 type EntryField = "data" | "meta"
--- Restores the selected entry field after the body.
 local function with_entry(ref: string, mutate: (changed: {[string]: unknown}) -> (), body: () -> (), field: EntryField?)
     local entry = assert(registry.get(ref))
     local original: {[string]: unknown}
@@ -313,8 +309,6 @@ local function with_host_project_root(root_ref: string, body: () -> ())
     apply(setup_entry)
     if not ok then error(tostring(failure)) end
 end
--- Temporarily sets the fixture definition's and its policy's allowed
--- overrides, restoring both whatever the body does.
 local function with_overrides(definition_overrides: {string}, policy_overrides: {string}, body: () -> ())
     local definition_entry = assert(registry.get(DEFINITION))
     local policy_entry = assert(registry.get(POLICY))
@@ -334,10 +328,7 @@ local function with_overrides(definition_overrides: {string}, policy_overrides: 
     apply(policy_entry)
     if not ok then error(tostring(failure)) end
 end
--- The durable thread is the settlement oracle. launch:start returns the pid
--- of a carrier it spawned unmonitored, which may have settled and exited
--- before the caller could monitor it; the receipt and the ended checkpoint
--- outlive the process.
+-- The durable thread is the settlement oracle, since the carrier is spawned unmonitored.
 local function await_settled(thread_id: string, attempt_id: string): {[string]: unknown}
     local cursor = 0
     local settled = false
@@ -363,13 +354,10 @@ local function kinds(thread_id: string): {string}
 end
 local count = shared_fixtures.count
 
--- HOST_ENTRIES are the shared host entries prepare changes for its suite.
 local HOST_ENTRIES = {POLICY, "bee.node:folder_roots",
     "bee.harness.launch:harness_setup", "bee.credentials.env:credential_sources"}
 
--- prepare readies the host for a launch suite and restores the host entries
--- it changed once the suite's cases finish. A suite block holds one after_all
--- hook, so a suite passes its own cleanup here.
+-- A suite block has one after_all hook, so suites pass their cleanup here.
 function M.prepare(cleanup: (() -> ())?): string
         local originals: {{id: string, kind: string, meta?: {[string]: unknown}, data?: unknown}} = {}
         for index, ref in ipairs(HOST_ENTRIES) do originals[index] = assert(registry.get(ref)) end

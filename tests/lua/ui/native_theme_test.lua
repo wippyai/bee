@@ -1,4 +1,4 @@
--- MIT. Native frames retain terminal colors and selection attributes.
+-- MIT.
 local test = require("test")
 local registry = require("registry")
 local tty = require("tty")

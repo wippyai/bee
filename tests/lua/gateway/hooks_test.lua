@@ -1,6 +1,4 @@
--- MIT. The pure hook rules: occurrence identity per event and its
--- ambiguity, what a normalized submission keeps and drops, and the
--- classification of Codex request metadata.
+-- MIT.
 local configuration_types = require("configuration_types")
 local test = require("test")
 local principals = require("principals")
@@ -89,13 +87,11 @@ local function define_tests()
             local prompt, prompt_ambiguous = hooks.occurrence("UserPromptSubmit", {session_id = "s1", prompt_id = "p1", prompt = "first"})
             test.eq(prompt_ambiguous, false)
             test.eq((hooks.occurrence("UserPromptSubmit", {session_id = "s1", prompt_id = "p1", prompt = "first"})), prompt)
-            -- A message queued during a running turn is submitted under that
-            -- turn's prompt_id, so the prompt itself tells the two apart.
+            -- A queued message shares the running turn's prompt_id, so the prompt distinguishes them.
             local queued = hooks.occurrence("UserPromptSubmit", {session_id = "s1", prompt_id = "p1", prompt = "queued while busy"})
             test.is_true(queued ~= prompt)
             test.is_true(prompt:sub(1, 8) == "turn:p1:")
-            -- A prompt may stop more than once; no captured field names the
-            -- occurrence, so every Stop is ambiguous and kept per delivery.
+            -- No captured field names a Stop occurrence, so each is ambiguous.
             local claude_stop, claude_stop_ambiguous = hooks.occurrence("Stop", {session_id = "s1", prompt_id = "p1"})
             test.eq(claude_stop, "turn:p1")
             test.eq(claude_stop_ambiguous, true)
@@ -106,9 +102,6 @@ local function define_tests()
             test.eq(start_ambiguous, false)
             local _, start_without_source = hooks.occurrence("SessionStart", {session_id = "s1"})
             test.eq(start_without_source, true)
-            -- A session starts once, but it compacts, clears, resumes and
-            -- forks as often as the person or the harness asks; those starts
-            -- name no occurrence of their own and are kept per delivery.
             for _, source in ipairs({"compact", "resume", "clear", "fork"}) do
                 local repeated, repeated_ambiguous = hooks.occurrence("SessionStart", {session_id = "s1", source = source, prompt_id = "p1"})
                 test.eq(repeated, "session:s1")
@@ -205,9 +198,7 @@ local function define_tests()
             local file = assert(bounds.object(json.decode(files[1].content)))
             test.is_nil((assert(bounds.object(file.hooks))).SessionEnd)
             test.is_true((assert(bounds.object(file.hooks))).PreToolUse ~= nil)
-            -- Hashes as codex 0.153.4's app-server listed them for these
-            -- templates, so the host's trust state is what the executable
-            -- expects without any bypass.
+            -- Hashes as codex 0.153.4 app-server lists them.
             local expected = {pre_tool_use = "sha256:49922a7e9c21cfd3b33757ece1acf3ac24404dc6cc15b6bfde57f1ef3085f171", post_tool_use = "sha256:f2dd2061654a30da6700d45e61a8a65873597b348755a9d2c9a575bc504dbdf1",
                 session_start = "sha256:ab1e5b255471b1fe97946ffec67fda9804e802a644677734d45bef4e0d86113e", user_prompt_submit = "sha256:55863800e78ae17904e7c0f5b587d603cf2caebe4324eb8a730b5b48bbec9ced",
                 stop = "sha256:2933c4dff81f04081d3cbfa40baf0db619a61586ea54da130c5b10bf29c9066c"}

@@ -1,6 +1,4 @@
--- MIT. The docs tool against the corpus that ships in the pack: the manifest is
--- complete and hashed, list names topics and ids, search returns the section a
--- match sits under, read returns one bounded window and every bound holds.
+-- MIT.
 local test = require("test")
 local fs = require("fs")
 local hash = require("hash")
@@ -81,8 +79,6 @@ local function define_tests()
             test.not_nil((string.find(rule, "sql.builder", 1, true)))
             local runtime_count = 0
             local runtime_ids: {[string]: boolean} = {}
-            -- Every declared document exists with the declared bytes, so the
-            -- corpus cannot silently rot behind its manifest.
             for _, document in ipairs(manifest.documents) do
                 local payload, read_error = volume:readfile(corpus.path(document.id))
                 if not payload then error("missing corpus document " .. document.id .. ": " .. tostring(read_error)) end
@@ -106,8 +102,6 @@ local function define_tests()
                 "runtime/lua/core/funcs", "runtime/lua/core/errors", "runtime/lua/dynamic/exec"}) do
                 test.is_true(runtime_ids[id] == true)
             end
-            -- The three questions an agent must be able to answer are present:
-            -- the terminal toolkit, cross-node sync and the SQL builder module.
             test.not_nil(corpus.find(manifest, "toolkit"))
             test.not_nil(corpus.find(manifest, "docs/sync_and_inbox"))
             test.not_nil(corpus.find(manifest, "runtime/lua/core/process"))
@@ -137,7 +131,6 @@ local function define_tests()
                 test.eq(type(document.title), "string")
                 test.is_true(#document.title > 0)
             end
-            -- The topic filter narrows exactly to one topic.
             local filtered = call({operation = "list", topic = "cluster", limit = 64})
             local cluster = assert(bounds.array(filtered.documents, protocol.MAX_LIST))
             test.is_true(#cluster > 0)
@@ -161,8 +154,6 @@ local function define_tests()
                 test.not_nil((string.find(string.lower(result.text), "tty.canvas", 1, true)))
                 ids[tostring(result.id)] = true
             end
-            -- The terminal toolkit is reachable from a bare search, so an agent
-            -- that only knows the phrase can find the reference.
             test.is_true(ids["toolkit"] == true or ids["runtime/lua/system/tty"] == true)
             local too_many = call({operation = "search", query = "the", topic = "cluster", limit = 4})
             local bounded = assert(bounds.array(too_many.results, protocol.MAX_RESULTS))
@@ -186,7 +177,6 @@ local function define_tests()
             test.eq(read.next_offset, #(read.content))
             local next_window = call({operation = "read", id = "runtime/lua/core/process", offset = read.next_offset, limit = 1024})
             test.eq(next_window.offset, read.next_offset)
-            -- An id that is not in the corpus is refused, not widened.
             local missing = method.handle({operation = "read", id = "runtime/lua/core/nope"})
             test.eq(missing.ok, false)
             test.eq(missing.code, "NOT_FOUND")
@@ -210,7 +200,6 @@ local function define_tests()
             local volume = volume()
             local manifest = corpus.manifest(volume)
             if not manifest then error("manifest") end
-            -- The two topics the owner names are reachable by their corpus names.
             local anchors: {[string]: boolean} = {}
             for _, document in ipairs(manifest.documents) do anchors[document.topic] = true end
             test.is_true(anchors["cluster"] and anchors["terminal"] and anchors["component"])

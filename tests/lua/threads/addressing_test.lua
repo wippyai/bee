@@ -1,6 +1,4 @@
--- MIT. Session addressing on a message: the authority accepts recipient
--- actions only when they are actions of the thread the message lands on,
--- and a sending action only when it is the sender's own admitted work.
+-- MIT.
 local test = require("test")
 local bounds = require("bounds")
 local harness = require("harness")

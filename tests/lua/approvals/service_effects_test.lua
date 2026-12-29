@@ -1,4 +1,4 @@
--- MIT. What an approval lets its requester do, and what becomes of it.
+-- MIT.
 local test = require("test")
 local bounds = require("bounds")
 local service = require("service")

@@ -1,4 +1,4 @@
--- MIT. Exercise the public facade with actual actor scopes and committed SQLite state.
+-- MIT.
 local test = require("test")
 local funcs = require("funcs")
 local security = require("security")

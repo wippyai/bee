@@ -1,4 +1,4 @@
--- MIT. Captured migration functions receive only the selected owner scope.
+-- MIT.
 local test = require("test")
 local migration_runner = require("migration_runner")
 local migrations = require("migrations")

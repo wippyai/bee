@@ -1,5 +1,4 @@
--- MIT. Locate returns honest readiness and invalidates cached probes whenever
--- its host-selected binding or observed environment changes.
+-- MIT.
 local test = require("test")
 local bounds = require("bounds")
 local locate = require("locate")

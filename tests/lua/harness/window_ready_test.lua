@@ -95,7 +95,6 @@ local function define_tests()
                 db:release()
                 return rows
             end
-            -- close_at_once opens the window and closes it at its first screen.
             local function close_at_once(resume_state: string, arguments: {string})
                 local view = assert(tty.viewport({width = 120, height = 16}))
                 local events = assert(process.events())
@@ -148,8 +147,6 @@ local function define_tests()
             local original = assert(registry.get(ref))
             local fixture = assert(registry.get(ref))
             local data = assert(bounds.object(fixture.data))
-            -- This fixture tests the file advisory and its Enter continuation,
-            -- independently from unobservable host environment/keychain login.
             data.login_evidence = {command = "claude", any_of = {{kind = "file_exists",
                 paths = {".claude/.credentials.json"}, variable = "CLAUDE_CONFIG_DIR", directory = ".claude"}}}
             apply(fixture)
@@ -162,7 +159,6 @@ local function define_tests()
             local checkpoint = assert(process.listen("bee.app.checkpoint", {message = true}))
             local self = tostring(process.pid())
             local instance_id = "window-ready-" .. uuid.v7()
-            -- The broker runs an application under a principal bound to its workspace.
             local definition = assert(application.definition("bee.harness.app:app"))
             local principal = assert(application.actor(WORKSPACE, instance_id, definition, 1))
             local window, spawn_error = process.with_options({terminal = grant}):with_actor(principal):spawn_monitored(
@@ -222,8 +218,7 @@ local function define_tests()
             local starting = assert(view:snapshot())
             test.is_true(table.concat(starting.rows, "\n"):find("Starting process", 1, true) ~= nil,
                 "the launch surface does not identify the blocked native-open phase")
-            -- Both messages come from the window process, so their order is
-            -- the order in which the window sent them.
+            -- Both messages come from the window process, so they arrive in send order.
             test.is_true(announced, "the window held readiness behind launch work that was still running")
             test.is_true(login_notice, "the direct launch did not show its Claude login notice")
             test.is_true(continued, "the Claude login notice did not continue to native open on Enter")
@@ -237,8 +232,6 @@ local function define_tests()
                     assert(selected.ok and selected.channel == events, "the window did not end after its provider exited")
                     exited = selected.value.kind == process.event.EXIT and tostring(selected.value.from) == pid
                     if exited and scenario.retained then
-                        -- The fixture window proves no placement exit, so Sessions
-                        -- refuses the detach; the receipt records it and settle raises it.
                         local settled, settle_error = window_end.settle(selected.value.result, assert(view:snapshot()).rows)
                         test.is_false(settled)
                         test.contains(tostring(settle_error), "session detach refused: CONFLICT")

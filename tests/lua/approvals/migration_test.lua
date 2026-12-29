@@ -1,5 +1,4 @@
--- MIT. Verifies the fresh approvals baseline schema and plain refusal of
--- incompatible approval stores without modifying or deleting them.
+-- MIT.
 local test = require("test")
 local sql = require("sql")
 local funcs = require("funcs")

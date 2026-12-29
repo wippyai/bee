@@ -147,8 +147,6 @@ local function program(source: string, output: Object)
     assert(changes:apply())
 end
 
--- withdraw_allowance_requests ends the session allowance questions the
--- fixture's peer calls raised, which would otherwise stay in Needs you.
 local function withdraw_allowance_requests()
     local db = assert(sql.get("bee:db"))
     local rows = assert(db:query("SELECT approval_id, requester_id, workspace_id FROM bee_approval_requests WHERE state = 'pending' AND policy = 'hive-session-agents'"))

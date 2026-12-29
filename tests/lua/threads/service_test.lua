@@ -1,5 +1,4 @@
--- MIT. The Threads service: it advances the owner incarnation and announces
--- each commit on its thread.
+-- MIT.
 local test = require("test")
 local harness = require("harness")
 local owner = require("owner")

@@ -1,6 +1,4 @@
--- MIT. Hook delivery of a carrier: one claim at a time is committed and then
--- acknowledged, a failed step leaves its hooks for the next claim, and what
--- was not collected is never called complete.
+-- MIT.
 local test = require("test")
 local spec_fixture = require("spec_fixture")
 local bounds = require("bounds")
@@ -14,8 +12,6 @@ local COMMIT = "bee.threads.binding:commit"
 local function hook(event_id: string, event: string): Object
     return {event_id = event_id, event = event, occurrence = event_id, ambiguous = false, provenance = "fixture", sequence = 1, fields = {event = event, session_id = "conversation"}}
 end
--- Gateway keeps its queue as the owner does: a claimed hook is offered again
--- until it is acknowledged.
 type Gateway = {queue: {Object}, calls: {string}, refuse: {[string]: string}, lose: string?, sent: {Object}, committed: {string}, now: integer, tick: integer, io: machine.IO}
 local function gateway(queue: {Object}): Gateway
     local state: Gateway = {queue = queue, calls = {}, refuse = {}, lose = nil, sent = {}, committed = {}, now = 0, tick = 0, io = nil :: machine.IO}

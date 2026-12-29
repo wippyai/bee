@@ -1,5 +1,4 @@
--- MIT. Saved-profile selection uses the Sessions catalog identity and revision,
--- never profile contents or a second launch-definition listing.
+-- MIT.
 local test = require("test")
 local bounds = require("bounds")
 local agents = require("agents")

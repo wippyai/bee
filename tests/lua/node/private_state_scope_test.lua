@@ -1,8 +1,5 @@
 -- SPDX-License-Identifier: MIT
--- Every entry whose code can reach the private state check holds the action
--- the check asks for. The entries are found from the sources the registry
--- runs: a function reaches the check when it names, directly or through the
--- functions it names, a function of bee.node:private_check.
+-- Entries reaching bee.node:private_check through the registry sources hold its action.
 local test = require("test")
 local registry = require("registry")
 local security = require("security")
@@ -12,9 +9,7 @@ local CHECK = "bee.node:private_check"
 local ACTION = "bee.node.private_state.ask"
 local RESOURCE = "bee.node:private_state"
 
--- INHERITS names each reaching entry that declares no policy holding the
--- action, with the scope it runs in: a policy group its callers enter, or the
--- entry whose process spawns it without replacing actor or scope.
+-- Reaching entries without their own policy, with the scope they run in.
 local INHERITS: {[string]: {group: string?, spawned_by: string?}} = {
     ["bee.node.binding:catalog"] = {group = "bee.node.security:workspace_catalog"},
     ["bee.hub.binding:backend"] = {group = "bee.hub.security:execution_scope"},
@@ -22,8 +17,6 @@ local INHERITS: {[string]: {group: string?, spawned_by: string?}} = {
     ["bee.harness.service:presentation_executor"] = {spawned_by = "bee.harness.service:presentation_owner"},
 }
 
--- returned is the library a module hands on whole, whose functions are then
--- its methods.
 type Module = {chunks: {[string]: string}, aliases: {[string]: string}, returned: string?}
 type Entry = {id: string, kind: string, meta: {[string]: unknown}, data: {[string]: unknown}}
 
@@ -32,7 +25,7 @@ local function full(ref: string, namespace: string): string
     return ref:find(":", 1, true) and ref or namespace .. ":" .. ref
 end
 
--- plain drops comments and string contents, which name nothing.
+-- Drops comments and string contents.
 local function plain(source: string): string
     local text = source:gsub("%-%-%[%[.-%]%]", ""):gsub("%[%[.-%]%]", "''"):gsub('\\\\', ""):gsub('\\"', ""):gsub("\\'", "")
     text = text:gsub('"[^"\n]*"', "''"):gsub("'[^'\n]*'", "''"):gsub("%-%-[^\n]*", "")
@@ -89,7 +82,6 @@ local function reaches(modules: {[string]: Module}, root: string, method: string
                     local previous = before > 1 and text:sub(before - 1, before - 1) or ""
                     local field = text:match("^%.([%a_][%w_]*)", after)
                     local target = module.aliases[word]
-                    -- A name being declared or assigned, and a table key, name no function.
                     local declares = text:match("^%s*:", after) or text:match("^%s*=[^=]", after)
                     if previous == ":" or (previous == "." and text:sub(before - 2, before - 2) ~= ".") or declares then
                     elseif target == CHECK then
@@ -153,7 +145,6 @@ local function define_tests()
             end
             local reaching, missing = 0, {}
             for _, entry in ipairs(runnable) do
-                -- The check itself answers under its own policies.
                 if entry.id ~= RESOURCE and reaches(modules, entry.id, tostring(entry.data.method)) then
                     reaching = reaching + 1
                     local namespace = namespace_of(entry.id)

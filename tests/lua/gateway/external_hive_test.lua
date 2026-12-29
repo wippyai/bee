@@ -126,8 +126,7 @@ local function define_tests()
                 local finished, err = protocol.call(node, "mcp.wait", {client_id = pairing.client_id}, "60s")
                 assert(completed:send({reply = finished, error = err}))
             end)
-            -- The wait holds the pairing service; more changes at once than its
-            -- stream holds leave it running.
+            -- More changes than the wait's stream holds leave the pairing service running.
             time.sleep("500ms")
             local serving = tostring(assert(process.registry.lookup("bee.gateway.external", process.registry.LOCAL)))
             local db = assert(database.open())

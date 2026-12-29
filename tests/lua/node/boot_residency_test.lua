@@ -1,5 +1,4 @@
--- MIT. A fresh boot must retain the Hive name and serve a real display under
--- the display command's declared authority, including in strict security mode.
+-- MIT.
 local test = require("test")
 local funcs = require("funcs")
 local process = require("process")
@@ -27,7 +26,6 @@ local function attempts(): integer
     return math.floor(tonumber(rows[1].attempts) or 0)
 end
 
--- keep_failure leaves one cause behind for the restarted node to show.
 local function keep_failure()
     local scope = assert(security.new_scope({assert(security.policy("bee.diagnostics.security:capture"))}))
     local reply, problem = funcs.new():with_scope(scope):call("bee.diagnostics:record", {kind = "attempt", id = "boot-kept",
@@ -36,7 +34,6 @@ local function keep_failure()
     assert(reply and reply.ok == true, "the cause was not kept")
 end
 
--- keeps is false on a node whose diagnostics file cannot be used.
 local function define_tests(fault: boolean, keeps: boolean)
     test.describe("Fresh node boot residency", function()
         test.it("registers the Hive supervisor and serves a display desktop", function()

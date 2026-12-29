@@ -1,4 +1,4 @@
--- MIT. Watching a volume needs its filesystem and the ioevents.watch grant on it.
+-- MIT.
 local test = require("test")
 local funcs = require("funcs")
 local security = require("security")

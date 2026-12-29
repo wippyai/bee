@@ -1,4 +1,4 @@
--- MIT. Native placement credentials regressions.
+-- MIT.
 local test = require("test")
 local operations = require("operations")
 local bounds = require("bounds")
@@ -247,8 +247,7 @@ local function credentials_tests()
             local first_request = native_fixture.retained_launch(native_fixture.OWNER, session_ref, "first-login")
             local first_id = first_request.attempt_id
             local first_launch = assert(bounds.object(first_request.launch))
-            -- Execute env directly. A shell can remove invalid names such as
-            -- auth.json before its env builtin observes them.
+            -- env runs directly, since a shell drops invalid names such as auth.json.
             first_launch.executable = "/usr/bin/env"
             first_launch.argv = {}
             first_request.secrets = {issue()}
@@ -375,8 +374,6 @@ local function credentials_tests()
                     evidence = {kind = "child.not_started", detail = "composition acceptance did not create a child"}})
                 if not retired.ok then error(tostring(retired.message or "retire Grok composition attempt")) end
             end
-            -- A hosted runner claims and prepares; a sweep inside its window
-            -- finds it present and leaves the attempt starting.
             local function prepare(request: types.Spec, binding_failure: string?): (PreparedConfiguration?, string?, sql.DB)
                 local db, db_error = store.open()
                 if not db then error(tostring(db_error or "open placement store")) end
@@ -389,9 +386,6 @@ local function credentials_tests()
                 return outcome.prepared, outcome.error, db
             end
 
-            -- The external digest binding commits before any setup file or
-            -- ready marker. A failed binding therefore leaves a retryable empty
-            -- retained home instead of a permanently unbound ready session.
             test.eq(native_fixture.shell("mkdir -p " .. source_root .. "/.grok && rm -f " .. source_root .. "/.grok/config.toml"), "")
             local binding_attempt, binding_session = native_fixture.fresh("grok-binding-attempt"), native_fixture.fresh("grok-binding-session")
             local binding_projection = projection()
@@ -408,8 +402,6 @@ local function credentials_tests()
             binding_db:release()
             native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "cleanup", {attempt_id = binding_attempt}))
 
-            -- A retained file that exists beside the admitted base is not an
-            -- authority source. Only the initializer path can be composed.
             test.eq(native_fixture.shell("mkdir -p " .. source_root .. "/.grok && rm -f " .. source_root .. "/auth.json " .. source_root .. "/.grok/config.toml"), "")
             local arbitrary_attempt, arbitrary_session = native_fixture.fresh("grok-arbitrary-attempt"), native_fixture.fresh("grok-arbitrary-session")
             local arbitrary_projection = projection()
@@ -427,8 +419,6 @@ local function credentials_tests()
             arbitrary_db:release()
             native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "cleanup", {attempt_id = arbitrary_attempt}))
 
-            -- A retained identity cannot turn a missing admitted base into an
-            -- implicit empty document. Replay skips seeding and must refuse.
             local missing_attempt, missing_session = native_fixture.fresh("grok-missing-attempt"), native_fixture.fresh("grok-missing-session")
             local missing_projection = projection()
             preseed(missing_session, missing_projection, {})
@@ -444,9 +434,6 @@ local function credentials_tests()
             missing_db:release()
             native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "cleanup", {attempt_id = missing_attempt}))
 
-            -- The person's own configuration is never a base the login carries:
-            -- without their admission the launch is refused and the bytes never
-            -- reach the agent home.
             for _, own in ipairs({
                 "model = \"own\"\n",
                 "[mcp_servers.bee]\nurl = \"http://existing.invalid\"\n",
@@ -468,8 +455,6 @@ local function credentials_tests()
                 native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "cleanup", {attempt_id = own_attempt}))
             end
 
-            -- An absent admitted source is an explicit empty base. It composes
-            -- once, publishes once and preserves exactly one MCP allow pair.
             test.eq(native_fixture.shell("rm -f " .. source_root .. "/.grok/config.toml"), "")
             local empty_attempt, empty_session = native_fixture.fresh("grok-empty-attempt"), native_fixture.fresh("grok-empty-session")
             local empty_projection, empty_workspace = projection()
@@ -490,9 +475,6 @@ local function credentials_tests()
             empty_db:release()
             native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "cleanup", {attempt_id = empty_attempt}))
 
-            -- A later attempt may reuse only the exact bytes first admitted for
-            -- this session. Provider-writable retained state is never authority
-            -- to replace a composition base.
             test.eq(native_fixture.shell("printf 'changed = true\\n' > " .. quote.posix(empty_home .. "/.grok/.bee-global-config.toml")), "")
             local changed_attempt = native_fixture.fresh("grok-changed-base-attempt")
             local changed_projection = assert(credential_protocol.secret(native_fixture.credential_call("select", {workspace_id = empty_workspace, name = "login"})))
@@ -522,9 +504,6 @@ local function credentials_tests()
             request.secrets = {projection}
             native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "prepare", request))
 
-            -- The fixture writer's FIFO open returns only after the real
-            -- broker has opened its reader; it then stops the runner before
-            -- releasing a valid file projection reply.
             local fixture, fixture_error = native_fixture.caller(native_fixture.OWNER):async("bee.tests.placement.native:fixture_stop_materialization", {
                 source_ref = source, attempt_id = attempt_id, content = '{"fixture":"fenced"}'})
             if not fixture then error(tostring(fixture_error or "start materialization fence fixture")) end
@@ -535,8 +514,6 @@ local function credentials_tests()
             if fixture_reply.written ~= true then error("materialization fence fixture did not write") end
             test.eq(fixture_reply.stop_state, "stopping")
             local started = principals.reply(native_fixture.await(start))
-            -- Both asynchronous calls have returned, so remove the source
-            -- FIFO before any assertion can abort the test and strand it.
             test.eq(native_fixture.shell("rm -f " .. source_root .. "/auth.json"), "")
             test.is_true(started.ok)
             test.eq(native_fixture.attempt_of(started).execution_state, "starting")
@@ -566,8 +543,6 @@ local function credentials_tests()
             test.eq(counts[1].evidence_count, counts[1].actual_count)
             test.is_true(evidence_count > 0)
 
-            -- A partial native identity must not be mistaken for an empty
-            -- execution scope, even with a genuine pre-creation receipt.
             local db = store.open()
             if not db then error("store") end
             local _, corrupt_error = db:execute("UPDATE bee_attempts SET pgid = 99999999 WHERE attempt_id = ?", {attempt_id})

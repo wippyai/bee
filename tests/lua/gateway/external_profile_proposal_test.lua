@@ -1,6 +1,4 @@
--- MIT. End-to-end MCP profile proposal flow for a paired external client:
--- exact Needs you review, before-approval denial, wrong-scope denial, replay,
--- revocation, expiry, secret rejection, and stale credential generation.
+-- MIT.
 local test = require("test")
 local approval_effect = require("approval_effect")
 local external = require("external")
@@ -133,7 +131,6 @@ local function define_tests()
             local key = "propose-" .. fresh()
             local draft = agy_profile("Agy Helium " .. fresh())
 
-            -- Direct profile put without approval stays denied and suggests propose.
             local unapproved = tool_call(client, "profile", {operation = "put", profile_id = profile_id,
                 expected_revision = 0, idempotency_key = key, profile = draft})
             test.eq(unapproved.ok, false)
@@ -142,7 +139,6 @@ local function define_tests()
             test.is_true(tostring(unapproved_err.message):find("grant does not approve profile choices", 1, true) ~= nil, tostring(json.encode(unapproved)))
             test.is_true(tostring(unapproved_err.remedy):find("propose", 1, true) ~= nil, tostring(json.encode(unapproved)))
 
-            -- Pairing or bee.mcp:profiles trait approval can never stand in for a profile proposal.
             for _, wrong_approval in ipairs({client.pairing_approval, assert(profiles_trait_approval)}) do
                 local forged = tool_call(client, "profile", {operation = "put", profile_id = profile_id,
                     expected_revision = 0, idempotency_key = key, profile = draft, approval_id = wrong_approval})
@@ -150,7 +146,6 @@ local function define_tests()
                 test.eq(assert(bounds.object(forged.error)).code, "DENIED")
             end
 
-            -- Propose the exact new saved profile.
             local proposed = tool_call(client, "profile", {operation = "propose", profile_id = profile_id,
                 expected_revision = 0, idempotency_key = key, profile = draft})
             test.eq(proposed.ok, true, tostring(json.encode(proposed)))
@@ -160,7 +155,6 @@ local function define_tests()
             test.eq(proposal_val.profile_id, profile_id)
             test.eq(proposal_val.expected_revision, 0)
 
-            -- Needs you displays exact profile, provider/model, role, context, folder access and privileges BEFORE save.
             local view = read_approval(WORKSPACE, approval_id)
             local rendered = card_text(view)
             for _, expected in ipairs({
@@ -173,14 +167,12 @@ local function define_tests()
                 test.is_true(rendered:find(expected, 1, true) ~= nil, "missing in card: " .. expected .. "\n" .. rendered)
             end
 
-            -- Approval windows are refused on profile proposals (one exact save only).
             local window_attempt = assert(bounds.object((inbox_actor(WORKSPACE):call("bee.approvals.binding:decide", {
                 approval_id = approval_id, expected_revision = view.revision, decision = "approved",
                 proposal_digest = view.proposal_digest, reviewed_digest = view.reviewed_digest, window_ttl_ms = 1800000,
             }))))
             test.eq(window_attempt.ok, false)
 
-            -- Before-approval put is denied and nothing is saved.
             local before = tool_call(client, "profile", {operation = "put", profile_id = profile_id,
                 expected_revision = 0, idempotency_key = key, profile = draft, approval_id = approval_id})
             test.eq(before.ok, false)
@@ -189,7 +181,6 @@ local function define_tests()
             test.eq(missing.ok, false)
             test.eq(assert(bounds.object(missing.error)).code, "NOT_FOUND")
 
-            -- Changed retry with same idempotency_key conflicts; identical retry replays.
             local changed_draft = agy_profile(tostring(draft.name), {provider = {model = "gemini-carbon"}})
             local conflict = tool_call(client, "profile", {operation = "propose", profile_id = profile_id,
                 expected_revision = 0, idempotency_key = key, profile = changed_draft})
@@ -200,13 +191,11 @@ local function define_tests()
             test.eq(replayed_prop.ok, true, "replayed_prop: " .. tostring(json.encode(replayed_prop)))
             test.eq(assert(bounds.object(replayed_prop.value)).approval_id, approval_id)
 
-            -- Person approves the exact proposal in Needs you.
             decide(WORKSPACE, approval_id, "approved")
             local polled = tool_call(client, "profile", {operation = "status", approval_id = approval_id})
             test.eq(polled.ok, true, "polled: " .. tostring(json.encode(polled)))
             test.eq(assert(bounds.object(polled.value)).status, "approved")
 
-            -- Wrong scope attempts after approval must fail WITHOUT consuming the approval.
             local wrong_cases: {{client: Client, args: Object}} = {
                 {client = client, args = {operation = "put", profile_id = profile_id, expected_revision = 0, idempotency_key = key, approval_id = approval_id, profile = agy_profile(tostring(draft.name), {provider = {model = "gemini-carbon"}})}},
                 {client = client, args = {operation = "put", profile_id = profile_id, expected_revision = 0, idempotency_key = key, approval_id = approval_id, profile = agy_profile(tostring(draft.name), {role = "Admin"})}},
@@ -223,7 +212,6 @@ local function define_tests()
                 test.eq(refused.ok, false, "wrong scope case " .. tostring(index) .. " should fail")
             end
 
-            -- Exact approved profile save succeeds over real MCP!
             local saved = tool_call(client, "profile", {operation = "put", profile_id = profile_id,
                 expected_revision = 0, idempotency_key = key, profile = draft, approval_id = approval_id})
             test.eq(saved.ok, true, tostring(json.encode(saved)))
@@ -233,7 +221,6 @@ local function define_tests()
             test.eq(saved_val.grant_state, "active")
             local grant_id = assert(bounds.id(saved_val.grant_id))
 
-            -- Persisted profile and person-consent profile_choices grant are exact.
             local got = tool_call(client, "profile", {operation = "get", profile_id = profile_id})
             test.eq(got.ok, true, "got: " .. tostring(json.encode(got)))
             local loaded = assert(bounds.object(assert(bounds.object(got.value)).profile))
@@ -246,20 +233,17 @@ local function define_tests()
             test.eq(grant.granted_definition, "bee.approvals.inbox.app:app")
             test.eq(assert(bounds.object(grant.provenance)).kind, "consent")
 
-            -- Identical replay succeeds idempotently; reusing approval for another profile fails.
             local replayed_save = tool_call(client, "profile", {operation = "put", profile_id = profile_id,
                 expected_revision = 0, idempotency_key = key, profile = draft, approval_id = approval_id})
             test.eq(replayed_save.ok, true, "replayed_save: " .. tostring(json.encode(replayed_save)))
             test.eq(assert(bounds.object(replayed_save.value)).revision, 1)
             test.eq(assert(bounds.object(replayed_save.value)).grant_id, grant_id)
 
-            -- External client still cannot save another profile without a new approval.
             local second_unapproved = tool_call(client, "profile", {operation = "put", profile_id = "second-" .. fresh(),
                 expected_revision = 0, idempotency_key = fresh(), profile = agy_profile("Second " .. fresh())})
             test.eq(second_unapproved.ok, false)
             test.eq(assert(bounds.object(second_unapproved.error)).code, "DENIED")
 
-            -- Re-proposing an existing profile_id or taken name is refused before Needs you.
             local existing_prop = tool_call(client, "profile", {operation = "propose", profile_id = profile_id,
                 expected_revision = 0, idempotency_key = fresh(), profile = agy_profile("Renamed " .. fresh())})
             test.eq(existing_prop.ok, false)
@@ -269,7 +253,6 @@ local function define_tests()
             test.eq(duplicate_name.ok, false)
             test.eq(assert(bounds.object(duplicate_name.error)).code, "INVALID_ARGUMENT")
 
-            -- A profile requesting explicit MCP tools and traits shows them in Needs you and saves after approval.
             local priv_id, priv_key = "priv-" .. fresh(), fresh()
             local priv_draft = agy_profile("Privileged " .. fresh(), {
                 active_traits = {"bee.node:workspace"},
@@ -292,7 +275,6 @@ local function define_tests()
         test.it("refuses raw secret env literals, person-only options, denial, revocation and expiry", function()
             local client = pair_client("Policy client", WORKSPACE, {"bee.mcp:profiles"})
 
-            -- Raw literal env values and person-only options are rejected before any approval is created.
             local secret_prop = tool_call(client, "profile", {operation = "propose", profile_id = "sec-" .. fresh(),
                 expected_revision = 0, idempotency_key = fresh(),
                 profile = agy_profile("Secret " .. fresh(), {provider = {model = "gemini-helium", env = {API_KEY = {kind = "literal", value = "sk-raw"}}}})})
@@ -302,7 +284,6 @@ local function define_tests()
                 profile = agy_profile("Yolo " .. fresh(), {provider = {options = {dangerously_skip_permissions = true}}})})
             test.eq(yolo_prop.ok, false)
 
-            -- Person denial prevents save.
             local denied_id, denied_key = "den-" .. fresh(), fresh()
             local denied_draft = agy_profile("Denied " .. fresh())
             local denied_prop = tool_call(client, "profile", {operation = "propose", profile_id = denied_id,
@@ -317,7 +298,6 @@ local function define_tests()
             test.eq(denied_put.ok, false)
             test.eq(assert(bounds.object(denied_put.error)).code, "DENIED")
 
-            -- Revoking the decision grant between approval and save blocks save.
             local rev_id, rev_key = "rev-" .. fresh(), fresh()
             local rev_draft = agy_profile("Revoked grant " .. fresh())
             local rev_prop = tool_call(client, "profile", {operation = "propose", profile_id = rev_id,
@@ -335,7 +315,6 @@ local function define_tests()
             test.eq(rev_put.ok, false)
             test.eq(assert(bounds.object(rev_put.error)).code, "DENIED")
 
-            -- Expiry between approval and save blocks save.
             local exp_id, exp_key = "exp-" .. fresh(), fresh()
             local exp_draft = agy_profile("Expired effect " .. fresh())
             local exp_prop = tool_call(client, "profile", {operation = "propose", profile_id = exp_id,
@@ -352,7 +331,6 @@ local function define_tests()
             test.eq(exp_put.ok, false)
             test.eq(assert(bounds.object(exp_put.error)).code, "DENIED")
 
-            -- Revoking the external client withdraws pending proposals and stops token access.
             local pending_id, pending_key = "wdr-" .. fresh(), fresh()
             local pending_prop = tool_call(client, "profile", {operation = "propose", profile_id = pending_id,
                 expected_revision = 0, idempotency_key = pending_key, profile = agy_profile("Withdrawn " .. fresh())})
@@ -374,19 +352,16 @@ local function define_tests()
             local gen1_approval = assert(bounds.id(assert(bounds.object(proposed.value)).approval_id))
             decide(WORKSPACE, gen1_approval, "approved")
 
-            -- Advance credential generation from 1 to 2 and materialize a fresh gen-2 token.
             value(gateway.reissue({binding_id = client.binding_id, expected_generation = 1}))
             local auth = value(gateway.authorize_materialization({binding_id = client.binding_id, attempt_id = client.action, carrier_epoch = 1}))
             local minted = value(gateway.materialize({binding_id = client.binding_id, attempt_id = client.action, carrier_epoch = 1,
                 materialization_key = assert(bounds.text(auth.materialization_key, 128))}))
             local gen2_token = assert(bounds.text(minted.token, 128))
 
-            -- Old gen-1 token is refused immediately.
             local stale_token_reply = tool_call(client, "profile", {operation = "put", profile_id = profile_id,
                 expected_revision = 0, idempotency_key = key, profile = draft, approval_id = gen1_approval})
             test.is_true(tostring(json.encode(stale_token_reply)):find("replaced or revoked", 1, true) ~= nil, tostring(json.encode(stale_token_reply)))
 
-            -- New gen-2 token on the same binding cannot use gen-1's approved proposal or reuse its key.
             local gen2_client: Client = {id = client.id, workspace = client.workspace, endpoint = client.endpoint,
                 action = client.action, token = gen2_token, pairing_approval = client.pairing_approval, binding_id = client.binding_id}
             local stale_status = tool_call(gen2_client, "profile", {operation = "status", approval_id = gen1_approval})
@@ -402,7 +377,6 @@ local function define_tests()
             test.eq(reused_key.ok, false)
             test.eq(assert(bounds.object(reused_key.error)).code, "CONFLICT")
 
-            -- Fresh gen-2 proposal with a new idempotency key succeeds after approval.
             local gen2_key = "gen2-" .. fresh()
             local gen2_prop = tool_call(gen2_client, "profile", {operation = "propose", profile_id = profile_id,
                 expected_revision = 0, idempotency_key = gen2_key, profile = draft})

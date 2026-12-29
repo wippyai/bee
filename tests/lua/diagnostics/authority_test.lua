@@ -7,11 +7,9 @@ local bounds = require("bounds")
 local application = require("application")
 local capabilities = require("capabilities")
 
--- The one shipped rule over every action on every resource, which the
--- wippy/security package declares in its group wippy.security:process.
+-- The wippy.security:process group's allow-all rule.
 local EVERYTHING = "wippy.security:general"
 
--- declared is the policy list a shell command runs under.
 local function declared(command: string): {string}
     local entry = assert(registry.get(command))
     local meta = assert(bounds.object(assert(bounds.object(entry.meta.command)).security))
@@ -26,8 +24,6 @@ local function scope(names: {string}): security.Scope
     return security.new_scope(policies)
 end
 
--- read_by asks for a cause under a command's actor and scope; it answers the
--- cause, or why the call gave none.
 local function read_by(command: string, id: string): (string?, string?)
     local reply, problem = funcs.new():with_actor(security.new_actor("bee.shell")):with_scope(scope(declared(command)))
         :call("bee.diagnostics:recent", {})
@@ -40,10 +36,8 @@ local function read_by(command: string, id: string): (string?, string?)
     return nil, tostring(answered.code)
 end
 
--- allowing lists the policies outside test support that allow action on resource.
 local function allowing(action: string, resource: string): {string}
     local found: {string} = {}
-    -- An actor with what the shipped expressions read of one.
     local actor = security.new_actor("bee.application:" .. string.rep("a", 32) .. ":scan",
         {workspace_id = string.rep("a", 32), definition_id = "bee.harness.app:app"})
     for _, kind in ipairs({"security.policy", "security.policy.expr"}) do
@@ -60,8 +54,6 @@ local function allowing(action: string, resource: string): {string}
     return found
 end
 
--- running is what an application's process holds: the scope its admission
--- gives, with the policies its own process entry declares.
 local function running(id: string): (security.Scope, security.Actor)
     local definition = assert(application.definition(id))
     local held = assert(application.scope(definition, string.rep("a", 32)))

@@ -1,5 +1,4 @@
--- MIT. The migrations create the Threads schema in the node database and its
--- constraints hold what the authority relies on.
+-- MIT.
 local test = require("test")
 local sql = require("sql")
 local harness = require("harness")
@@ -12,7 +11,6 @@ local TABLES = {"bee_thread_actions", "bee_thread_app_alias", "bee_thread_app_al
 
 table.sort(TABLES)
 
--- The Sessions journal Threads keeps for the Sessions owner.
 local SESSION_TABLES = {"bee_session_hook_invocations", "bee_session_hook_originals", "bee_session_operations", "bee_session_trait_intervals", "bee_session_traits", "bee_session_turns", "bee_session_waits", "bee_session_work", "bee_session_work_cancellations", "bee_sessions"}
 
 local function refused(db: sql.DB, statement: string, params: {unknown}): boolean

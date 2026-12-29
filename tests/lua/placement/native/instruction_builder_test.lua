@@ -1,4 +1,4 @@
--- MIT. Native placement acceptance for instruction builders.
+-- MIT.
 local test = require("test")
 local spec_fixture = require("spec_fixture")
 local bounds = require("bounds")
@@ -43,7 +43,6 @@ local function fresh(prefix: string): string
     return prefix .. "-ib-" .. tostring(counter) .. "-" .. tostring(math.floor(time.now():unix_nano() / 1000))
 end
 
--- A caller is bound to the workspace it acts in, as host-issued principals are.
 local function caller(actor: string, workspace_id: unknown)
     local policies: {security.Policy} = {}
     for index, name in ipairs({"bee.tests.placement.native:client_test_policy", "bee.harness.security:attempt_run_policy", "bee.credentials.security:credential_manage_policy", "bee.credentials.security:credential_issue_policy", "bee.tests.placement.native:builder_test_caller_policy"}) do
@@ -224,7 +223,6 @@ local function define_tests()
                 assert(type(prepared_attempt_id) == "string")
                 completion.wait(watch, placement_call, prepared_attempt_id, true)
 
-                -- Inspect generated instructions file in child home
                 if type(prepared_attempt_id) ~= "string" then error("invalid fixture prepared_attempt_id") end
                 local key, key_error = homes.attempt_key(OWNER, prepared_attempt_id)
                 if not key then error(tostring(key_error or "attempt home key")) end
@@ -344,7 +342,6 @@ local function define_tests()
                 db:release()
                 if not initial_delivery then error(tostring(initial_delivery_error or "encode frozen delivery")) end
 
-                -- Change the registered implementation. A direct call proves the replacement is live.
                 local builder_entry = registry.get(BUILDER)
                 if not builder_entry then error("builder entry missing") end
                 local builder_data = clone_object(builder_entry.data)
@@ -357,7 +354,6 @@ local function define_tests()
                 test.is_nil(direct_value)
                 test.is_true(direct_error ~= nil and tostring(direct_error):find("builder deliberately fails after commit", 1, true) ~= nil)
 
-                -- Identical prepare replays without calling the replaced builder.
                 local replay_reply = call(OWNER, "prepare", request)
                 test.is_true(replay_reply.ok)
                 local replayed = assert(bounds.object(replay_reply.value))
@@ -414,19 +410,14 @@ local function define_tests()
                     test.is_nil(recorded)
                 end
 
-                -- Builder errors
                 test_refusal_before_intent("bee.tests.driver.binding:fixture_builder_error")
 
-                -- Builder returns table instead of string
                 test_refusal_before_intent("bee.tests.driver.binding:fixture_builder_bad_output")
 
-                -- Builder returns control characters
                 test_refusal_before_intent("bee.tests.driver.binding:fixture_builder_control_chars")
 
-                -- Builder returns oversized output (> 4096 bytes)
                 test_refusal_before_intent("bee.tests.driver.binding:fixture_builder_oversized")
 
-                -- Restore original policy
                 host_policy.data = saved_policy_data
                 local restore = registry.snapshot():changes()
                 restore:update(host_policy)

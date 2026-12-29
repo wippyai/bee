@@ -1,6 +1,4 @@
--- MIT. The node runs the tests an application's pack carries as that
--- application: with the actor and exact scope the node gives its own
--- instances, for callers that own the overlay it was delivered from.
+-- MIT.
 local test = require("test")
 local funcs = require("funcs")
 local security = require("security")
@@ -70,7 +68,6 @@ local function case_of(entry: Object, name: string): Object
     error("no case " .. name .. " in " .. tostring(entry.id) .. ": " .. tostring(entry.error))
 end
 
--- runs counts the rows of the node's test run table.
 local function runs(): integer
     local db = assert(sql.get("bee:db"))
     local rows = assert(db:query("SELECT COUNT(*) AS count FROM bee_node_test_runs"))

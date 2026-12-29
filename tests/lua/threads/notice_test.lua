@@ -1,7 +1,4 @@
--- MIT. One-shot notices: a member asks to be told once, on its own thread,
--- when an action it can read ends its turn or its attempt exits. The Threads
--- service commits one notification after the ending record, wakes a waiter on
--- the watcher's thread, and never tells twice.
+-- MIT.
 local test = require("test")
 local bounds = require("bounds")
 local harness = require("harness")
@@ -35,8 +32,6 @@ local function define_tests()
     test.describe("Thread notices", function()
         local alice = harness.principal("alice", harness.ALL)
         local bob = harness.principal("bob", harness.ALL)
-        -- A watcher thread with the watcher's own action, and a target thread
-        -- whose action has a started attempt.
         local function sessions(): (string, string)
             local watcher = harness.thread(alice, "Watcher session")
             local target = harness.thread(alice, "Target session")

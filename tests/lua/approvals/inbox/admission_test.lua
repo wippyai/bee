@@ -1,12 +1,4 @@
--- MIT. The inbox application's admitted scope, composed exactly as the
--- broker composes it from the base policies and the admission binding,
--- run in a spawned process: the approval store is denied before and after
--- an owner call, only the four owner methods answer and only under the
--- owner's own authorization, unlisted owner operations and the service
--- library stay out of reach, and the actor the process runs under decides
--- eligibility: a listed approver sees and decides, an actor the approver
--- policy does not list sees nothing and is refused, however admitted the
--- application is.
+-- MIT.
 local test = require("test")
 local principals = require("principals")
 local application = require("application")
@@ -36,7 +28,6 @@ local function policies_of(names: {string}): {security.Policy}
     end
     return list
 end
--- The admitted scope: the node's application group and the inbox entry's policies.
 local function admitted_scope(): security.Scope
     return application.scope("bee.approvals.inbox.app:app")
 end
@@ -74,7 +65,6 @@ local function file(workspace: string, policy: string?): string
     if not typed.ok then error("request: " .. tostring(typed.error and typed.error.code)) end
     return tostring(typed.value.approval_id)
 end
--- probe: the process under the admitted scope as the given actor.
 local function probe(actor: string, input: Object, metadata: Object?): Object
     local spawner = process.with_context({}):with_actor(security.new_actor(actor, metadata)):with_scope(admitted_scope())
     local pid, err = spawner:spawn_monitored("bee.tests.approvals.inbox:admission_probe", "bee:workers", input)

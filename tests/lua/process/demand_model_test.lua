@@ -100,8 +100,7 @@ local function run(trace: Trace, initially_running: boolean, deferred: boolean?)
         end
         check()
     end
-    -- Finish only actual pending commands and notifications, without inventing
-    -- another ready message or supervisor update for an already completed stop.
+    -- Finish only pending commands and notifications.
     for _ = 1, 4 do
         runtime.pump()
         if runtime.live == "" and runtime.status ~= "stopped" and runtime.status ~= "exited" then

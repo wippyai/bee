@@ -100,11 +100,7 @@ end
 
 M.snapshot = snapshot
 
--- retire waits until every demand owner outside the baseline is retired: the
--- Hive supervisor acknowledges the owner absent, which it is not while a start
--- it commanded is in flight, its service is dormant and nothing holds its name.
--- It reports whether an owner ran meanwhile, since that owner's work can wake
--- another. waiting is told each owner it asks the Hive supervisor about.
+-- Waits until demand owners outside the baseline retire and reports whether one ran, as its work can wake another.
 function M.retire(baseline: Snapshot, reported: {[string]: boolean}, updates: events.Subscription, waiting: ((string) -> ())?): boolean
     local ran = false
     for _, entry in ipairs(assert(registry.find({["meta.type"] = "bee.process.demand"}))) do
@@ -121,9 +117,7 @@ function M.retire(baseline: Snapshot, reported: {[string]: boolean}, updates: ev
     return ran
 end
 
--- owner_processes names the processes in after, absent from before, that run a
--- demand owner's process entry. A host lists such a process while it starts or
--- finishes exiting, when its service already reads stopped.
+-- Hosts list processes still starting or exiting though the service reads stopped.
 function M.owner_processes(before: {[string]: Object}, after: {[string]: Object}, sources: {[string]: boolean}): {string}
     local pids: {string} = {}
     for pid, actor in pairs(after) do
@@ -150,10 +144,7 @@ local function owner_names(): {[string]: string}
     return names
 end
 
--- caught_owner reports whether after was read while a demand owner outside the
--- baseline ran or held its name. A snapshot reads the name before the service
--- state, so an owner that stops between the two leaves only its name in it.
--- names maps each owner's service to the name it holds.
+-- A snapshot reads name before state, so a stopping owner may leave only its name.
 function M.caught_owner(before: Snapshot, after: Snapshot, reported: {[string]: boolean}, names: {[string]: string}): boolean
     for id, name in pairs(names) do
         if after.owners[id] and not before.owners[id] and not reported["demand owner " .. id] then return true end
@@ -162,7 +153,6 @@ function M.caught_owner(before: Snapshot, after: Snapshot, reported: {[string]: 
     return false
 end
 
--- await_exit returns once each process has ended, as its monitor reports.
 function M.await_exit(pids: {string})
     local lifecycle = assert(process.events())
     local waiting: {[string]: boolean} = {}
@@ -218,9 +208,6 @@ function M.compare(before: Snapshot, after: Snapshot, reported: {[string]: boole
     return leaks
 end
 
--- rewritten names each row present in both snapshots whose content differs: a
--- suite that changes a row it did not create alters what every later suite
--- reads.
 function M.rewritten(before: {[string]: string}, after: {[string]: string}): {string}
     local names: {string} = {}
     for id, digest in pairs(before) do
@@ -230,8 +217,6 @@ function M.rewritten(before: {[string]: string}, after: {[string]: string}): {st
     return names
 end
 
--- shared_rows are the approval grants and the host credential sources, which
--- every suite of a shard reads and bounds in number.
 local function shared_rows(): {[string]: string}
     local db = assert(sql.get("bee:db"))
     local rows: {[string]: string} = {}
@@ -278,8 +263,7 @@ function M.main()
         if request.operation == "check" then
             local updates = assert(events.subscribe("supervisor", "service.update"))
             while true do
-                -- Restoring registry entries can queue Sync work that wakes a
-                -- demand service. Settle it before deciding children are idle.
+                -- Restoring entries can queue Sync work that wakes a demand service.
                 sync_idle()
                 after = snapshot()
                 local live = M.owner_processes(assert(baseline).processes, after.processes, owner_sources())

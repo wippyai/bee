@@ -1,4 +1,4 @@
--- MIT. Holds a process name for a test until it is cancelled.
+-- MIT.
 local process = require("process")
 return {main = function(name: string, reporter: string)
     local events = assert(process.events())

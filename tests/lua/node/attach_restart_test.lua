@@ -99,8 +99,6 @@ local function run(options: unknown)
                 key("up")
                 key("enter")
                 shows("Kept Across Restart")
-                -- The newest entry is the owner the case above terminated; the
-                -- one kept before the restart follows it.
                 key("down")
                 shows("refused boot-kept-cause")
                 assert(process.cancel(shell))

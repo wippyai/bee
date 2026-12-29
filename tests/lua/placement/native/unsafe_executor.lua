@@ -1,6 +1,4 @@
 -- SPDX-License-Identifier: MIT
--- The native executor, failing where the attempt's environment says with a
--- cause that carries the sentinels.
 local exec = require("exec")
 local channel = require("channel")
 local executors = require("executor")
@@ -30,7 +28,6 @@ function M.executor(): executors.Executor
     end
     return broken :: executors.Executor
 end
--- unclaiming is the native executor, raising when the claim names it.
 function M.unclaiming(): executors.Executor
     local broken = {}
     for name, value in pairs(executors) do

@@ -1,4 +1,4 @@
--- MIT. Hub application installation through the Library viewport.
+-- MIT.
 local test = require("test")
 local process = require("process")
 local channel = require("channel")
@@ -203,13 +203,11 @@ local function define_tests()
             test.eq(value.pending_migrations, 2)
             local digest = assert(bounds.digest_hex(value.artifact_digest))
 
-            -- Preview must not write install state or file any approval.
             local absent = harness.library(workspace, {operation = "get", workspace_id = workspace, slot = "hub:bee/progress"})
             test.eq(absent.ok, false)
             test.eq(assert(bounds.object(absent.error)).code, "NOT_FOUND")
             test.eq(#inbox(workspace), 0)
 
-            -- Changed artifact digest is denied on both preview and confirmation install.
             local wrong_digest = digest == string.rep("a", 64) and string.rep("b", 64) or string.rep("a", 64)
             local changed_preview = harness.library(workspace, {
                 operation = "preview_hub", workspace_id = workspace,
@@ -242,7 +240,6 @@ local function define_tests()
             test.eq(assert(bounds.object(still_absent.error)).code, "NOT_FOUND")
             test.eq(#inbox(workspace), 0)
 
-            -- Cross-workspace preview is denied by authorize_workspace.
             local definition = assert(application.definition("bee.apps.library.app:app"))
             local actor = assert(application.actor(workspace, "hub-preview-cross", definition, 1))
             local scope = assert(application.scope(definition, workspace))

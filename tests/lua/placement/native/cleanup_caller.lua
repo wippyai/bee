@@ -1,4 +1,4 @@
--- MIT. Runs one preparer cleanup in its own process and reports the outcome.
+-- MIT.
 local process = require("process")
 local workdir_preparers = require("workdir_preparers")
 local types = require("types")

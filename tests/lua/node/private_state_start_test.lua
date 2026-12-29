@@ -1,5 +1,4 @@
 -- SPDX-License-Identifier: MIT
--- A node owner that cannot locate its private state does not start.
 local test = require("test")
 local process = require("process")
 local registry = require("registry")
@@ -12,8 +11,6 @@ local OWNER = "bee.node.service:owner"
 local SERVICE = "bee.node.service:owner_service"
 local STATE_DIR = "bee.env:state_dir"
 
--- start runs a node owner as the node's service declares it, and answers how
--- it ended.
 local function start(): string
     local service = assert(registry.get(SERVICE))
     local lifecycle = assert(bounds.object(assert(bounds.object(service.data)).lifecycle))

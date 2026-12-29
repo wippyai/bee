@@ -73,7 +73,6 @@ local function define_tests()
             local grant = assert(bounds.object(granted.window_grant))
             test.eq(grant.granted_by, PERSON)
             test.eq(grant.until_ms, NOW + 1800000)
-            -- Another person allowed to decide here, asking under their own scope.
             db:release()
             local other = principals.caller("not-the-person", {"bee.security.approvals:approval_decide_policy"})
             local function ask(asked: Object): Object
@@ -236,11 +235,10 @@ local function define_tests()
             test.eq(#assert(db:query("SELECT grant_id FROM bee_approval_grants WHERE grant_id = ?", {grant.grant_id})), 1)
             value(service.execute(db, PERSON, "reconcile", {}, NOW + 1800001 + service.RETENTION_MS))
             test.eq(#assert(db:query("SELECT grant_id FROM bee_approval_grants WHERE grant_id = ?", {grant.grant_id})), 1)
-            -- Both requests stay until the asking session has heard their outcomes.
             for _, settled in ipairs({first, second}) do
                 test.is_nil(store.noticed(db, tostring(settled.approval_id), 2))
             end
-            -- The request holding the last recorded change is kept, so a newer one is made.
+            -- Retention keeps the request holding the last recorded change.
             local last = request(db, key(), nil, NOW + 1800001 + service.RETENTION_MS)
             test.not_nil(last.approval_id)
             value(service.execute(db, PERSON, "reconcile", {}, NOW + 1800001 + service.RETENTION_MS))

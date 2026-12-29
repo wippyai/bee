@@ -1,4 +1,4 @@
--- MIT. Workspace catalog rows come only from the public Sessions directory.
+-- MIT.
 local test = require("test")
 local sessions = require("sessions")
 type Object = {[string]: unknown}

@@ -1,5 +1,4 @@
 -- SPDX-License-Identifier: MIT
--- Workspace application naming and profile ceilings.
 local test = require("test")
 local registry = require("registry")
 local bounds = require("bounds")

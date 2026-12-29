@@ -1,4 +1,4 @@
--- MIT. Atomic session_send delivery, route-change retry, and idempotent replay.
+-- MIT.
 local test = require("test")
 local harness = require("harness")
 local funcs = require("funcs")
@@ -99,7 +99,6 @@ local function define_tests()
             local opened, hook = primed_window(journal, "send-refactor-attempt")
             local sender_session = harness.value(journal:call("session_create", {operation_key = harness.key(), title = "Helper Agent", route = {delivery = "hook", provider = "claude"}}))
 
-            -- 1. No DB write lock held during present_type; cross-session sender title resolved in-tx.
             local send_key = harness.key()
             local sender_caller = owner_caller(assert(bounds.id(sender_session.session)))
             local first_work: unknown = nil
@@ -114,7 +113,6 @@ local function define_tests()
                 test.is_true(report.write_ok == true, "DB write lock held during present_type: " .. tostring(report.write_error))
                 test.contains(tostring(report.text), " from Helper Agent]\ncheck lock")
 
-                -- Conflict on same operation_key with different input.
                 local conflict_raw, conflict_err = sender_caller:call("bee.threads.sessions.binding:send",
                     {session = opened.session, input = "different payload", operation_key = send_key})
                 test.is_nil(conflict_err)
@@ -122,7 +120,6 @@ local function define_tests()
                 test.eq(conflict_reply.ok, false)
                 test.eq(assert(bounds.object(conflict_reply.error)).code, "CONFLICT")
 
-                -- Settle the turn, then replay the original send: exact same work, no second type.
                 hook("UserPromptSubmit", tostring(report.text))
                 hook("Stop", nil, "done")
                 local replay_raw, replay_err = sender_caller:call("bee.threads.sessions.binding:send",
@@ -131,7 +128,6 @@ local function define_tests()
                 local replay_reply = assert(bounds.object(replay_raw))
                 test.is_true(replay_reply.ok == true)
                 test.eq(assert(bounds.object(replay_reply.value)).work, first_work)
-                -- Send a second message to act as a barrier on the typed listener so we prove replay emitted nothing.
                 local second_raw = owner_call("send", {session = opened.session, input = "after replay", operation_key = harness.key()})
                 local next_report = assert(received(typed), "expected barrier typed report")
                 test.contains(tostring(next_report.text), "after replay")
@@ -140,8 +136,6 @@ local function define_tests()
                 hook("Stop", nil, "done two")
             end)
 
-            -- 2. When present_type fails, work is atomically accepted + settled as UNDELIVERED with no stranded turn,
-            -- including with a 128-byte operation key and an oversized (>4096-byte) terminal error message.
             local fail_key = string.rep("k", 128)
             with_type_probe("type_fail_probe", function(typed: process.Listener)
                 local sent = owner_call("send", {session = opened.session, input = "will fail typing", operation_key = fail_key})
@@ -154,7 +148,6 @@ local function define_tests()
                 test.eq(assert(bounds.object(result.error)).code, "UNDELIVERED")
                 local session_now = harness.value(journal:call("session_describe", {session = opened.session}))
                 test.is_nil(session_now.active_turn)
-                -- Replay after UNDELIVERED failure returns the same work and does NOT re-type.
                 local replayed = owner_call("send", {session = opened.session, input = "will fail typing", operation_key = fail_key})
                 test.eq(replayed.work, sent.work)
 
@@ -169,7 +162,6 @@ local function define_tests()
                 test.eq(assert(bounds.object(long_result.error)).code, "UNDELIVERED")
                 test.is_nil(harness.value(journal:call("session_describe", {session = opened.session})).active_turn)
 
-                -- 3. Replaying an earlier work_send key must not reserve or type an unrelated queued message.
                 local queued_key = harness.key()
                 local first_queued = harness.value(journal:call("work_send", {session = opened.session, input = "queued-one", operation_key = queued_key}))
                 local replay_queued = owner_call("send", {session = opened.session, input = "queued-one", operation_key = queued_key})
@@ -214,7 +206,6 @@ local function define_tests()
         test.it("retries deterministically when a session route changes between route check and send commit", function()
             local journal = harness.session_owner(WORKSPACE)
 
-            -- 1. Revision bump with the same definition retries once without re-running check_delivery.
             local same_def = harness.value(journal:call("session_create", {operation_key = harness.key(),
                 route = {delivery = "hook", provider = "claude", definition = "def-same"}}))
             harness.value(journal:call("session_attach", {session = same_def.session, attempt_id = "route-retry-1", operation_key = harness.key()}))
@@ -232,7 +223,6 @@ local function define_tests()
                 test.eq(#assert(bounds.array(history.items, 16)), 1)
             end)
 
-            -- 2. Definition change to a refused definition re-checks the target definition and refuses without queuing.
             local switched = harness.value(journal:call("session_create", {operation_key = harness.key(),
                 route = {delivery = "hook", provider = "claude", definition = "def-allowed"}}))
             harness.value(journal:call("session_attach", {session = switched.session, attempt_id = "switch-1", operation_key = harness.key()}))
@@ -252,7 +242,6 @@ local function define_tests()
             test.eq(refused_seen[2], "def-refused")
             test.eq(#assert(bounds.array(harness.value(journal:call("work_history", {session = switched.session})).items, 16)), 0)
 
-            -- 3. Persistent route churn across all three attempts queues nothing and names the retry that works.
             local churning = harness.value(journal:call("session_create", {operation_key = harness.key(),
                 route = {delivery = "hook", provider = "claude", definition = "def-0"}}))
             harness.value(journal:call("session_attach", {session = churning.session, attempt_id = "churn-0", operation_key = harness.key()}))
@@ -333,12 +322,9 @@ local function define_tests()
                 return tostring(created.session)
             end
             local function queue(session: string) harness.value(journal:call("work_send", {session = session, input = "waiting", operation_key = harness.key()})) end
-            -- Its agent waited for the person when the node stopped.
             local starting = opened("waiting-start")
             queue(starting)
-            -- Its message had its turn reserved for an agent that never took it.
             local reserved = opened("waiting-reserved")
-            -- Its agent began a turn whose end nobody saw, and another message waits.
             local begun = opened("waiting-begun")
             local hook = hook_boundary(begun, "waiting-begun")
             with_window_probes(function(resumed: process.Listener, typed: process.Listener, _: process.Listener)
@@ -356,7 +342,6 @@ local function define_tests()
                 test.is_nil(err)
                 local reply = assert(bounds.object(raw))
                 test.eq(reply.ok, true)
-                -- A closing mark follows every resume the pass asked for.
                 assert(process.send(process.pid(), "bee.test.resumed", {done = true}))
                 local taken: {[string]: boolean} = {}
                 while true do
@@ -386,7 +371,6 @@ local function define_tests()
                 hook("Stop", nil, "completed")
             end)
 
-            -- Switch the session to a window driver that cannot receive work.
             harness.value(journal:call("session_attach", {session = opened.session, attempt_id = "undeliverable-2",
                 admission = {definition = "bee.driver.pi.profiles:default_window"}, operation_key = harness.key()}))
             local fresh_raw, fresh_err = owner_caller():call("bee.threads.sessions.binding:send",
@@ -397,7 +381,6 @@ local function define_tests()
             test.eq(assert(bounds.object(fresh_reply.error)).code, "CONFLICT")
             test.contains(tostring(assert(bounds.object(fresh_reply.error)).message), "can't receive work")
 
-            -- Replaying the committed key succeeds with the original receipt; a mutated payload conflicts.
             local replay_after_def = owner_call("send", {session = opened.session, input = "before becoming undeliverable", operation_key = committed_key})
             test.eq(replay_after_def.work, first_work)
             local mismatch_raw, mismatch_err = owner_caller():call("bee.threads.sessions.binding:send",
@@ -408,7 +391,6 @@ local function define_tests()
             test.eq(assert(bounds.object(mismatch_reply.error)).code, "CONFLICT")
             test.eq(#assert(bounds.array(harness.value(journal:call("work_history", {session = opened.session})).items, 16)), 2)
 
-            -- Closing the session rejects fresh sends but still replays the committed operation key.
             owner_call("close", {session = opened.session, operation_key = harness.key()})
             test.eq(harness.value(journal:call("session_describe", {session = opened.session})).state, "closed")
             local closed_fresh_raw, closed_fresh_err = owner_caller():call("bee.threads.sessions.binding:send",
@@ -419,7 +401,6 @@ local function define_tests()
             local replay_closed = owner_call("send", {session = opened.session, input = "before becoming undeliverable", operation_key = committed_key})
             test.eq(replay_closed.work, first_work)
 
-            -- Replaying an earlier work_send key on a headless session returns its receipt instead of a route conflict.
             local headless = harness.value(journal:call("session_create", {operation_key = harness.key(), route = {}}))
             local headless_key = harness.key()
             local headless_work = harness.value(journal:call("work_send", {session = headless.session, input = "headless work", operation_key = headless_key}))
@@ -435,8 +416,6 @@ local function define_tests()
             test.eq(#long_attempt, 160)
             harness.value(journal:call("session_attach", {session = opened.session, attempt_id = long_attempt, operation_key = harness.key()}))
 
-            -- 1. First send on an already-running unprimed window (started = false) keeps work queued
-            -- and reports an explicit deferral problem instead of silently returning nil.
             local first_work: unknown = nil
             with_resume_probe("resume_already_running_probe", function(resumed: process.Listener)
                 local outcome = call_probe({mode = "send_result", session = opened.session, operation_key = harness.key(),
@@ -452,7 +431,6 @@ local function define_tests()
                 test.is_nil(harness.value(journal:call("session_describe", {session = opened.session})).active_turn)
             end)
 
-            -- 2. A fresh executor start (started = true) returns no warning.
             with_resume_probe("resume_started_probe", function(resumed: process.Listener)
                 local outcome = call_probe({mode = "send_result", session = opened.session, operation_key = harness.key(),
                     input = "second agy message"})
@@ -463,8 +441,6 @@ local function define_tests()
                 test.is_nil(outcome.problem)
             end)
 
-            -- 3. launch_prompt handles a 160-byte attempt_id and reserves the first queued work once;
-            -- repeated calls across two owner epoch bumps recover the same turn without STALE or duplicates.
             local function launch_prompt(): {[string]: unknown}
                 local actor = assert(security.new_actor("window", {workspace_id = WORKSPACE}))
                 local window = funcs.new():with_actor(actor):with_scope(security.new_scope({assert(security.policy("bee.tests.threads.sessions:interactive_lifecycle_policy"))}))
@@ -480,7 +456,6 @@ local function define_tests()
             local first_turn = assert(bounds.object(harness.value(journal:call("session_describe", {session = opened.session})).active_turn)).turn
             test.eq(harness.value(journal:call("work_describe", {work = first_work})).phase, "reserved")
 
-            -- Sending another message while the first turn is already reserved does not emit the unprimed warning.
             with_resume_probe("resume_already_running_probe", function(resumed: process.Listener)
                 local outcome = call_probe({mode = "send_result", session = opened.session, operation_key = harness.key(),
                     input = "queued behind reserved"})
@@ -489,7 +464,6 @@ local function define_tests()
                 test.is_nil(outcome.problem)
             end)
 
-            -- Owner epoch bumps twice; launch_prompt recovers the exact same reserved turn both times.
             test.eq(call_probe({mode = "bump_epoch"}).ok, true)
             test.eq(launch_prompt().prompt, first_prompt)
             test.eq(assert(bounds.object(harness.value(journal:call("session_describe", {session = opened.session})).active_turn)).turn, first_turn)
@@ -497,8 +471,6 @@ local function define_tests()
             test.eq(launch_prompt().prompt, first_prompt)
             test.eq(assert(bounds.object(harness.value(journal:call("session_describe", {session = opened.session})).active_turn)).turn, first_turn)
 
-            -- 4. agy-shaped SessionStart (no source, with lastUserInput) does not accept or settle the reserved turn
-            -- or type queued work. UserPromptSubmit + Stop accepts and settles turn 1, then types turn 2.
             local hook = hook_boundary(opened.session, long_attempt)
             hook("SessionStart", nil, nil)
             test.eq(harness.value(journal:call("work_describe", {work = first_work})).phase, "reserved")
@@ -511,8 +483,6 @@ local function define_tests()
                 local settled = harness.value(journal:call("work_describe", {work = first_work}))
                 test.eq(settled.phase, "settled")
                 test.eq(assert(bounds.object(assert(bounds.object(settled.result)).value)).text, "first reply")
-                -- Second reserved turn on the same 160-byte attempt also works cleanly in launch_prompt recovery
-                -- (no operation-key CONFLICT with turn 1's launch-recover key).
                 local second_turn = assert(bounds.object(harness.value(journal:call("session_describe", {session = opened.session})).active_turn)).turn
                 test.neq(second_turn, first_turn)
                 test.eq(call_probe({mode = "bump_epoch"}).ok, true)

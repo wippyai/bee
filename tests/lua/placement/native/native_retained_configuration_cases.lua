@@ -1,4 +1,4 @@
--- MIT. Focused native configuration test cases.
+-- MIT.
 local test = require("test")
 local bounds = require("bounds")
 local hash = require("hash")
@@ -30,8 +30,6 @@ function M.define()
         local first = native_fixture.retained_launch(native_fixture.OWNER, session_ref, "first")
         local first_configuration = native_fixture.provider_configuration().content
         local first_prepared = native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "prepare", first))
-        -- The same admitted request is a replay, including while it is
-        -- the retained home's only holder.
         test.eq(native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "prepare", first)).attempt_id, first_prepared.attempt_id)
         local competing = native_fixture.retained_launch(native_fixture.OWNER, session_ref, "competing")
         local blocked = native_fixture.call(native_fixture.OWNER, "prepare", competing)
@@ -41,7 +39,6 @@ function M.define()
         test.is_true(native_fixture.wait_for(function()
             return (native_fixture.value(native_fixture.call(native_fixture.OWNER, "status", {attempt_id = first_prepared.attempt_id})).attempt).execution_state == "exited"
         end, 8000))
-        -- Exit alone is not release: cleanup has to prove its scope.
         local exited_holder = native_fixture.call(native_fixture.OWNER, "prepare", native_fixture.retained_launch(native_fixture.OWNER, session_ref, "exited-holder"))
         test.eq(exited_holder.error and exited_holder.error.code, "CONFLICT")
         native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "cleanup", {attempt_id = first_prepared.attempt_id}))
@@ -53,8 +50,6 @@ function M.define()
         test.is_true(native_fixture.wait_for(function()
             return (native_fixture.value(native_fixture.call(native_fixture.OWNER, "status", {attempt_id = second_prepared.attempt_id})).attempt).execution_state == "exited"
         end, 8000))
-        -- Restore the fixture provider after the changed retained launch
-        -- has started; later tests must see the original host selection.
         native_fixture.update_codex_provider("https://gateway.example.net/v1", "gpt-5")
         local key, key_error = homes.session_key(native_fixture.OWNER, session_ref)
         if not key then error(tostring(key_error)) end
@@ -158,8 +153,6 @@ function M.define()
         test.eq(native_fixture.shell("cat " .. quote.posix(home .. "/.codex/config.toml")), first)
         test.eq(native_fixture.shell("sha256sum " .. quote.posix(home .. "/.codex/config.toml")):match("^([0-9a-f]+)"), assert(hash.sha256(first)))
 
-        -- A host refresh replaces a regular file atomically, while the
-        -- provider login and conversation remain harness-owned bytes.
         local replacement = "[gateway]\nendpoint = \"https://gateway.example/v2\"\nheader = \"x-bee: refreshed\"\n"
         local replaced, replace_error, replace_uncertain = homes.publish_configuration(session, ".codex/config.toml", replacement, {})
         if not replaced then error(tostring(replace_error)) end
@@ -170,8 +163,6 @@ function M.define()
         test.eq(native_fixture.shell("cat " .. quote.posix(home .. "/.codex/auth.json")), login)
         test.eq(native_fixture.shell("cat " .. quote.posix(home .. "/.codex/conversations/thread.json")), conversation)
 
-        -- A missing target is publishable when its already-existing
-        -- parent is a regular directory under the selected home.
         local missing = "[limits]\nmax_retries = 3\n"
         local missing_path, missing_error, missing_uncertain = homes.publish_configuration(session, ".codex/missing.toml", missing, {})
         if not missing_path then error(tostring(missing_error)) end
@@ -189,8 +180,6 @@ function M.define()
         test.is_true(created[session .. "/home/.bee/config"] == true)
         test.eq(native_fixture.shell("cat " .. quote.posix(home .. "/.bee/config/nested.toml")), deep)
 
-        -- Existing nested parents may be reused safely; the target is
-        -- still a newly published regular file.
         test.eq(native_fixture.shell("mkdir -p " .. quote.posix(home .. "/.gemini/config")), "")
         local nested = "{\"mcp\":{\"enabled\":true}}\n"
         local nested_path, nested_error, nested_uncertain = homes.publish_configuration(session, ".gemini/config/settings.json", nested, {})
@@ -252,8 +241,6 @@ function M.define()
         refused(oversized, ".codex/config.toml", string.rep("x", 16 * 1024 + 1))
         test.eq(native_fixture.shell("cat " .. quote.posix(oversized_home .. "/.codex/config.toml")), "keep")
 
-        -- Exercise the operation's boundary check against the actual
-        -- placement root mode, restoring the fixture before assertions.
         local private, private_home = new_session("published-private-root")
         local root = assert(homes.os_path("/"))
         local original_mode = native_fixture.shell("stat -c %a " .. quote.posix(root)):match("^([0-7]+)")

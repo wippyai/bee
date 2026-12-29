@@ -1,4 +1,4 @@
--- MIT. A session's viewer shows the review its window owner sends and no other.
+-- MIT.
 local test = require("test")
 local bounds = require("bounds")
 local security = require("security")
@@ -45,7 +45,6 @@ local function define_tests()
             local still, still_changed = viewer_review.review(access, unrelated_settled, "thread-1", "window-principal", "bs:session")
             test.is_false(still_changed)
             test.eq(assert(viewer_review.shown(still)).approval_id, "access")
-            -- Settling the shown request brings back the one still waiting.
             local settled = {kind = "approval.changed", data = {request = {approval_id = "access", thread_id = "thread-1", state = "decided"}}}
             local after_access, access_changed = viewer_review.review(still, settled, "thread-1", "window-principal", "bs:session")
             test.is_true(access_changed)

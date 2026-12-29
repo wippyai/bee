@@ -13,8 +13,6 @@ local thread_harness = require("thread_harness")
 local registry = require("registry")
 local events = require("events")
 local WORKSPACE = string.rep("a", 32)
--- HIVE is the entry whose members the inbox seams report as the cluster's
--- gossip to a window spawned with the ctx key bee.test.inbox.hive.
 local HIVE = "bee.tests.approvals.inbox:hive"
 local PEER = "bee-0123456789abcdef0123456789abcdef"
 local function await(viewport: tty.Viewport, needles: {string}, row: integer?, duration: string?): string
@@ -71,8 +69,6 @@ local function allowance(): string
     assert(reply.ok == true, tostring(reply.error))
     return assert(bounds.id(assert(bounds.object(reply.value)).approval_id))
 end
--- hive_window opens the inbox seeing the gossip of HIVE, with each discovery
--- of the hive's workspaces held for this process.
 local function hive_window(instance: string): (tty.Viewport, string)
     local viewport = assert(tty.viewport({width = 140, height = 40}))
     local identity = assert(principal.value(WORKSPACE, instance, "bee.approvals.inbox.app:app", "1", 1))
@@ -85,8 +81,6 @@ local function hive_window(instance: string): (tty.Viewport, string)
         :spawn_monitored("bee.approvals.inbox.app:app", "bee:workers", launch))
     return viewport, pid
 end
--- discovering waits until a discovery of node, or of the whole hive when node is
--- "*", is held.
 local function discovering(discoveries: Channel<process.Message>, node: string)
     while true do
         local message = assert((discoveries:receive()))

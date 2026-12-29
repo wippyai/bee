@@ -1,4 +1,4 @@
--- MIT. Approval service worker.
+-- MIT.
 local test = require("test")
 local events = require("events")
 local channel = require("channel")
@@ -64,9 +64,6 @@ local function define_tests()
             test.eq(body.decider_id, ALICE)
             test.eq(body.expected_revision, 1)
             test.eq((assert(bounds.object(body.response))).text, "go")
-            -- The transition record owes nobody anything, so the outcome is
-            -- also addressed to the requester: the obligation it creates is
-            -- what the delivery layer carries to the waiting agent.
             local notices = until_notices(thread_id, 1)
             test.eq(#notices, 1)
             test.eq(#thread_records(thread_id), 2)
@@ -79,8 +76,6 @@ local function define_tests()
             local pending = principals.objects(claimed.deliveries)
             test.eq(#pending, 1)
             test.eq(pending[1].message_id, notice.message_id)
-            -- A refusal is announced on the same path: what leaves an agent
-            -- waiting is the silence, not the answer.
             local refused = value(call(requester, "request", request_of(workspace, {thread_id = thread_id})))
             local refused_id = refused.approval_id
             value(call(alice, "decide", {approval_id = refused_id, expected_revision = 1, decision = "denied", proposal_digest = refused.proposal_digest, reviewed_digest = refused.reviewed_digest}))

@@ -1,4 +1,4 @@
--- MIT. Focused plan test cases.
+-- MIT.
 local test = require("test")
 local plan = require("plan")
 local inspect = require("inspect")
@@ -16,9 +16,6 @@ local M = {}
 function M.define()
     test.it("preserves bundled modules outside the dependency-root closure", function()
         local resident = {id = "bee.core:main", kind = "library.lua", registry = {owner = "bee/core", root = false}}
-        -- A fresh embedded deployment has ownership but no persisted
-        -- resolution. Its retained modules must not become removals or
-        -- invented version selections in the first Hub plan.
         local captured = state({resident})
         local prepared, problem = plan.prepare(captured, 1,
             request({action = "install", component = "acme/app", version = "1.0.0"}),

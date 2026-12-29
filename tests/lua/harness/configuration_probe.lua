@@ -1,4 +1,4 @@
--- MIT. Test-only driver requiring inputs that only placement can select.
+-- MIT.
 local configuration = require("configuration")
 local function handle(value: unknown): {[string]: unknown}
     local request, err = configuration.decode_request(value)

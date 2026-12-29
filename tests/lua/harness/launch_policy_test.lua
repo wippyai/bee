@@ -1,4 +1,4 @@
--- MIT. Policy launch behaviour.
+-- MIT.
 local test = require("test")
 local principals = require("principals")
 local funcs = require("funcs")
@@ -175,9 +175,6 @@ local function define_tests()
                 for option, expected in pairs(selected.additional_options or {}) do
                     test.eq(policy.prepare_options[option], expected)
                 end
-                -- Every orchestrator-launched worker runs without host HOME
-                -- inheritance and without a prompt-free permission mode: the
-                -- person chose no host home for these routes.
                 test.is_false(policy.allow_host_home)
                 for name, item in pairs(policy.prepare_options) do
                     if type(item) == "string" then
@@ -209,9 +206,6 @@ local function define_tests()
             end
         end)
         test.it("keeps the named Codex profile policy bounded", function()
-            -- The named Codex route projects the selected config profile
-            -- into its private home while gaining the workspace-write CLI
-            -- sandbox.
             local named_entry = assert(registry.get("bee.driver.codex.security:launch_policy_codex_named_batch"))
             local named, named_error = launch_policy.decode("bee.driver.codex.security:launch_policy_codex_named_batch", named_entry,
                 function(ref: string): (string?, string?)

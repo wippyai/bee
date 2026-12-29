@@ -1,4 +1,4 @@
--- MIT. Focused plan test cases.
+-- MIT.
 local test = require("test")
 local plan = require("plan")
 local identity_decoder = require("identity_decoder")
@@ -57,7 +57,6 @@ function M.define()
                     data = {component = "wippy/terminal", version = "*"}},
             }, {{name = "acme/app", version = "1.0.0"}, {name = "wippy/test", version = "0.4.17"},
                 {name = "wippy/terminal", version = "0.4.5"}})
-            -- The live selection, rather than the shipped lock, is preferred.
             captured.resolution = {modules = {{name = "acme/app", version = "1.0.0"},
                 {name = "wippy/test", version = "0.4.17"}, {name = "wippy/terminal", version = "0.4.5"}},
                 lock = {root_module = "", modules = {{name = "wippy/terminal", version = "0.4.4"}}}}

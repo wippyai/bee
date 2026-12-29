@@ -1,8 +1,4 @@
--- MIT. What every stock launch policy admits to an agent, with and without a
--- saved profile and with an installed application trait: the offered tools,
--- the base tools, the active, freely selectable and requestable traits, the
--- tools each trait carries, and the tools a granted trait shows. Computed
--- through the launch policy decoder and the gateway surface admission.
+-- MIT.
 local test = require("test")
 local registry = require("registry")
 local bounds = require("bounds")
@@ -35,8 +31,6 @@ local function sorted(list: {string}): string
     return #copy == 0 and "-" or table.concat(copy, ",")
 end
 
--- visible names the tools a selection shows, leaving out those already shown
--- without it.
 local function visible(configured: surface.Surface, allowed: {string}, active: {string}, shown: {string}?): string
     local tools, err = catalog.select(configured.catalog, configured.ceiling, configured.base_tools, allowed, active)
     if not tools then return "refused: " .. tostring(err) end
@@ -53,8 +47,6 @@ local function selection(tools: {string}, scopes: {[string]: Object}?): {unknown
     return items
 end
 
--- A saved profile as the launch receives it: decoded by the profile protocol
--- and rendered into launch preferences.
 local function saved(driver: string, mode: string, mcp_items: {unknown}, active: {string}, requestable: {string}): profiles.LaunchPreferences
     local profile, invalid = profiles.profile({schema_revision = "bee.agent-profile@3", name = "Golden",
         definition_ref = "bee.driver." .. driver .. ".profiles:default_" .. mode, driver_binding_ref = "bee.drivers." .. driver .. ".binding:binding",
@@ -63,9 +55,6 @@ local function saved(driver: string, mode: string, mcp_items: {unknown}, active:
     return assert(profiles.preferences(profile))
 end
 
--- render states what the gateway admits for a surface over the offered tools.
--- A launch reaches it through the policy decoder's offered tools and surface,
--- as the carrier hands both to gateway admission.
 local function render(raw: Object, tools: {string}, workspace: string?, app_trait: string?): string
     local configured, initial, surface_error = surface.prepare(raw, mcp.TOOLS, tools, workspace)
     if not configured or not initial then return "admission refused: " .. tostring(surface_error) end

@@ -1,4 +1,4 @@
--- MIT. Approval service authority.
+-- MIT.
 local test = require("test")
 local events = require("events")
 local principals = require("principals")

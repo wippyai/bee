@@ -27,14 +27,11 @@ return {
         controllers.notify("bee.test.node.ready")
         return nil
     end,
-    -- The fixture actor overlay-listing-fault receives a malformed overlay
-    -- list from the overlay call the tests facade makes.
+    -- The fixture actor overlay-listing-fault receives a malformed overlay list.
     ["bee.node.binding.overlay_listing"] = function()
         local actor = security.actor()
         if not actor or actor:id() ~= "overlay-listing-fault" then return nil end
         return {ok = true, value = {overlays = {{overlay_id = "runner_fixture"}, {overlay_id = 7}}}}
     end,
-    -- The runner finds the fixture applications' tests by their own type, so
-    -- the suites' unrestricted runner leaves them alone.
     ["bee.node.application_tests.test_type"] = function() return "app_test" end,
 }

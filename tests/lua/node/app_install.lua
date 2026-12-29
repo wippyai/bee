@@ -1,6 +1,4 @@
--- MIT. Composes what activation installs for a test application that offers
--- agent tools: its generated policies, database, grant record and the
--- admission that binds the generated policies to the application.
+-- MIT.
 local registry = require("registry")
 local bounds = require("bounds")
 local model = require("capability_model")

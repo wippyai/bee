@@ -221,11 +221,16 @@ function M.load(workspace: string, choice: Subject, duplicate: boolean, initial:
         return definition.allows(decoded, name) and definition.policy_admits(policy_data.allowed_overrides, name)
     end
     local probed = readiness.probe(decoded.binding_ref, decoded.profile_id, readiness.new_cache(), editor.placement_ref(base), decoded.policy_ref)
-    local capabilities = probed.result and probed.result.capabilities or {}
-    local compiled, compile_error = preferences.compile(descriptor, policy_data, policy_data.fixture ~= true and capabilities or nil, nil, nil, nil, nil, selected.placement)
+    -- A profile is defined before its placement is ready; a launch checks the
+    -- options against the CLI that runs.
+    local unready = readiness.unready(probed)
+    local capabilities = nil
+    if policy_data.fixture ~= true and not unready then capabilities = probed.result and probed.result.capabilities or {} end
+    local compiled, compile_error = preferences.compile(descriptor, policy_data, capabilities, nil, nil, nil, nil, selected.placement)
     if not compiled then return repair_only(compile_error) end
     local metadata: {[string]: Option} = {}
     local unsupported: {string} = {}
+    if unready then unsupported[1] = unready end
     local form_options: Object = {}
     for name, row in pairs(compiled.fields) do
         local field = row.declaration

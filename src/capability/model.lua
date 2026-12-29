@@ -396,7 +396,8 @@ local function equal(left: unknown, right: unknown, depth: integer): boolean
     end
     return true
 end
-function M.render(catalog: Vocabulary, grants_raw: unknown): ({string}?, string?)
+-- tool_names holds the name agents call each tool id by.
+function M.render(catalog: Vocabulary, grants_raw: unknown, tool_names: {[string]: string}?): ({string}?, string?)
     local grants = list(grants_raw, 128)
     if not grants then return nil, "capability grants are malformed" end
     local lines: {string} = {}
@@ -421,7 +422,13 @@ function M.render(catalog: Vocabulary, grants_raw: unknown): ({string}?, string?
         end
         if not found then return nil, "capability grant differs from its host template" end
         local rendered = template.text:gsub("{([a-z_]+)}", function(key: string): string
-            return printable(params[key])
+            local value: unknown = params[key]
+            if key == "tools" and tool_names and type(value) == "table" then
+                local named: {string} = {}
+                for index, tool in ipairs(value) do named[index] = tool_names[tostring(tool)] or tostring(tool) end
+                value = named
+            end
+            return printable(value)
         end)
         lines[#lines + 1] = rendered
         if id == "workspace.files.read" or id == "workspace.files.watch" then reads[#reads + 1] = "Workspace files under " .. printable(params.subpath) end

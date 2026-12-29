@@ -29,8 +29,8 @@ end
 
 M.applied_ids = store.applied_ids
 
--- G4 check: list applied migrations in the app's dedicated databases that are
--- absent from `old_review.migrations`. Non-empty refuses going back plainly.
+-- missing_for_back lists applied migrations in the app's dedicated databases that
+-- are absent from `old_review.migrations`. A non-empty list refuses going back.
 function M.missing_for_back(old_review: admission.Review, databases: {admission.Database}): ({string}?, Refusal?)
     local known: {[string]: boolean} = {}
     for _, m in ipairs(old_review.migrations) do known[m.id] = true end

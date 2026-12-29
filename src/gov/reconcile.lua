@@ -201,7 +201,7 @@ function M.reconcile(slot: admission.Slot, opts: ReconcileOptions?): (Outcome?, 
 
         if pending_approval and not row.approved then return {install = row, phase = "waiting for you"}, nil end
 
-        -- Re-admit against live host ceilings and folders and prove exact review digest equality (G2 & G6).
+        -- Apply only when live host ceilings and folders admit the review digest the person approved.
         local live_review, adm_err = admission.admission(art, profile, {
             workspace_folder = ws_folder, check_folder = cfg.check_folder or folder_exists,
         })
@@ -294,7 +294,7 @@ function M.back(slot: admission.Slot, expected_generation: integer, opts: Reconc
         if prev_rev.owner ~= owner then
             return nil, admission.refusal("INVALID", slot.name, "stored previous review owner is invalid")
         end
-        -- G4: refuse plainly when newer version ran migrations absent from the older artifact.
+        -- Going back is refused when a newer version ran migrations the older artifact lacks.
         local dbs, dberr = store.get_databases(slot)
         if dberr then return nil, dberr end
         if #dbs > 0 then
@@ -383,7 +383,7 @@ function M.recover_all(): (boolean, string?, {string}?)
     return true, nil, refused
 end
 
--- Check followed slots for strictly newer versions from same origin and file normal approval requests (G3).
+-- A followed slot offers a strictly newer version from the same origin through a normal approval request.
 local function pick_newer_available(row: store.InstallRow, rev: admission.Review): share.Available?
     local best: share.Available? = nil
     for _, item in ipairs(share.available(row.slot.workspace)) do

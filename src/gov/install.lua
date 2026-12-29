@@ -60,7 +60,7 @@ function M.list(workspace: string): ({Install}?, Refusal?)
     return store.list_installs(workspace)
 end
 
--- Propose an admitted artifact for installation (always requires person approval, G2 & G3).
+-- Propose an admitted artifact for installation, which always requires the person's approval.
 function M.propose(proposal: Proposal, opts: InstallOptions?): (Outcome?, Refusal?)
     local cfg = opts or {}
     local prop_rev, _, exp_gen, verr = approval.validate_proposal(proposal)
@@ -85,7 +85,6 @@ function M.propose(proposal: Proposal, opts: InstallOptions?): (Outcome?, Refusa
             {local_node = node_id, workspace_folder = ws_folder})
         if not profile then return nil, perr end
 
-        -- G2: verify proposed Review matches current host admission.
         local live_review, adm_err = admission.admission(art, profile, {workspace_folder = ws_folder})
         if not live_review then return nil, adm_err end
         if not admission.review_equal(live_review, prop_rev) then
@@ -108,7 +107,7 @@ function M.propose(proposal: Proposal, opts: InstallOptions?): (Outcome?, Refusa
     return out :: Outcome, nil
 end
 
--- Choose install, remove, or back for one slot (generation-fenced and lease-serialized, G1/G4/G5).
+-- Choose install, remove, or back for one slot, generation-fenced and lease-serialized.
 function M.choose(choice: Choice, opts: InstallOptions?): (Outcome?, Refusal?)
     local slot_obj = bounds.object(choice and choice.slot)
     local exp_gen = bounds.integer(choice and choice.expected_generation)
@@ -140,7 +139,7 @@ function M.choose(choice: Choice, opts: InstallOptions?): (Outcome?, Refusal?)
             local owner = admission.resolve_owner(slot, current.applied_review, current.review)
             if not owner then return nil, admission.refusal("INVALID", slot.name, "slot overlay owner is invalid") end
             local prev_approval = current.approval_id
-            -- G5: record the removal, then reconcile clears the overlay; the
+            -- Record the removal, then reconcile clears the overlay; the
             -- previous version and the databases stay.
             local intent, cas_err = store.cas_install(slot, exp_gen, {
                 wanted_digest = nil, set_wanted = true,

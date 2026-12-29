@@ -154,7 +154,7 @@ func namesModel(command, model string) bool {
 	return false
 }
 
-// Windows are the agent windows alive now.
+// Windows are the live processes that run the agent as a conversation.
 func (g *Guard) Windows() ([]Process, error) {
 	list, err := g.run.tree()
 	if err != nil {
@@ -267,7 +267,7 @@ func memAvailable() (int64, error) {
 	return 0, errors.New("the host reports no available memory")
 }
 
-// Confirm reads the command lines of the agent windows alive now and reports
+// Confirm reads the command lines of the agent windows and reports
 // how many there are, or the one that does not name the model.
 func (g *Guard) Confirm() (int, error) {
 	windows, err := g.Windows()

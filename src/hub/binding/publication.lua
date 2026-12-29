@@ -319,7 +319,7 @@ local function incomplete_removal(receipt: Receipt, message: string): Result
 end
 
 -- The receipt precedes down functions; root removal and published flag commit
--- together, so restarts never rerun them.
+-- together, so a restart runs each once.
 local function remove_with_migrations(receipt: Receipt): Result
     local removal, work, expected = receipt.removal, receipt.migration_work, receipt.expected_modules
     if not removal or not work or not expected then return hub_result.failure("INTERNAL", "missing removal recovery evidence") end

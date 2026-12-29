@@ -57,7 +57,7 @@ function M.commit(io: IO, session: Session, list: {Object}): (boolean, string?, 
         carrier_epoch = session.epoch, expected_revision = session.revision, checkpoint = session.checkpoint, records = list})
 end
 -- Durable stream states travel in the checkpoint; unobserved and incomplete are
--- conclusions and never overwrite an observation.
+-- conclusions that yield to an observation.
 local function stream_ended(session: Session, message: placement_protocol.Output)
     session.eof[message.stream] = true
     if message.truncated then session.output, session.checkpoint.output = "truncated", "truncated"
@@ -353,7 +353,7 @@ local function forget_write(session: Session, write_id: string)
     session.checkpoint.pending_writes = kept
 end
 -- Intent is checkpointed before dispatch and the outcome after. An unbound runner
--- or uncommitted intent refuses the write, so a fenced carrier never dispatches.
+-- or uncommitted intent refuses the write, so dispatch stays with the unfenced carrier.
 function M.write(io: IO, session: Session, write_id: string, data: string): (boolean, string?)
     local runner, point = session.runner, session.checkpoint
     if not runner then return false, "no runner is bound" end

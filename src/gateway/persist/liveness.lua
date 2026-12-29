@@ -16,7 +16,7 @@ M.stopped = "(a.stop_reason IS NOT NULL OR a.exit_source IS NOT NULL)"
 M.connected = "a.execution_state IN ('" .. table.concat(CONNECTED, "', '") .. "') AND NOT " .. M.stopped
 -- SQLite echoes a time value only when it already has the store's format.
 local EXPIRY = "(b.expires_at IS NULL OR (b.expires_at IS strftime('%Y-%m-%dT%H:%M:%fZ', julianday(b.expires_at)) AND b.expires_at > ?))"
--- On a bindings row b; one parameter, the present time. Never NULL, so negatable.
+-- On a bindings row b; one parameter, the present time. Always boolean, so negatable.
 M.condition = "b.revoked_at IS NULL AND " .. EXPIRY .. " AND CASE b.placement_backed " ..
     "WHEN 1 THEN EXISTS (SELECT 1 FROM bee_attempts a WHERE a.attempt_id = b.attempt_id AND " .. M.connected .. ") " ..
     "WHEN 0 THEN b.expires_at IS NOT NULL ELSE 0 END"

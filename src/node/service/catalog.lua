@@ -21,7 +21,7 @@ type Theme = appearance.Theme
 
 local MENU_TYPE = "bee.menu"
 -- The admitted app Bee declares for role; a governed overlay declaring one is
--- logged and never chosen.
+-- logged and skipped.
 local function role_app(role: string, workspace_id: string): (string?, string?)
     local host: {[string]: boolean} = {}
     for _, entry in ipairs(application.host_entries(descriptor.TYPE, "process.lua")) do host[tostring(entry.id)] = true end

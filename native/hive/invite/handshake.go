@@ -108,7 +108,7 @@ func Reject(refusal Refused) Decision { return Rejected{Refusal: refusal} }
 type Handler func(ctx context.Context, peer ed25519.PublicKey, request Request) Decision
 
 // certificate is a self-signed TLS certificate carrying the identity key.
-// Only the key matters: each side pins or records it, never the name or chain.
+// Each side pins or records the key alone.
 func certificate(identity ed25519.PrivateKey) (tls.Certificate, error) {
 	template := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "Bee Hive join"},
 		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),

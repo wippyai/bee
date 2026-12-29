@@ -72,7 +72,7 @@ function M.batch(binding_id: string, turn_id: string?, items: unknown): (Batch?,
             batch.records[#batch.records + 1] = {source = "hook", turn_id = turn_id, body = {type = "turn.signal", event_key = key .. ":turn",
                 data = {type = "turn.signal", phase = "ended", reported_outcome = event == "StopFailure" and "failed" or nil}}}
         end
-        -- Only these labels leave the decoder, never prompts or provider text.
+        -- The decoder emits these labels alone.
         local activity = ACTIVITY[event]
         if activity then batch.activity = item.ambiguous and activity.attributed and "Activity uncertain" or activity.label end
     end

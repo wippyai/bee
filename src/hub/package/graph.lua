@@ -127,7 +127,7 @@ end
 
 -- The runtime resolver's worklist: keep compatible installed selections, else the
 -- best catalog match; explicit newest roots use the catalog. Retract superseded
--- dependencies and re-intersect, never lowering a parent. An unset database
+-- dependencies and re-intersect, keeping parent versions. An unset database
 -- requirement takes the host's binding, listed in bound.
 function M.resolve(roots: {Edge}, source: Source, installed: {[string]: string}?, newest: {[string]: boolean}?, database: Bind?): (Result?, string?)
     if #roots > 128 then return nil, "too many dependency roots" end

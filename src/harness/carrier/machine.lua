@@ -153,7 +153,7 @@ function M.ready_to_settle(session: Session, drain_elapsed: boolean): boolean
     return not session.settled and decide(session, drain_elapsed) ~= nil and (#session.checkpoint.pending_writes == 0 or drain_elapsed)
 end
 -- Ends a decided turn's live child as the driver declared: stdin closure is
--- checkpointed first so a recovered carrier never writes, then the outcome is
+-- checkpointed first so a recovered carrier sees it closed, then the outcome is
 -- recorded and the exit awaited within grace, with cooperative stop as fallback.
 -- Returns "closed", "stopping" or "none".
 function M.end_session(io: IO, session: Session, record: boolean): (string, string?)

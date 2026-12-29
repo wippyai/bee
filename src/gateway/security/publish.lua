@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: MIT
 -- Agent-requested Hub publication: the worker seals the source tree into a .wapp
 -- and asks approval of module, version, digest, visibility, organization and
--- source. The agent never touches the registry or the publishing credential; the
+-- source. The agent holds no registry or publishing authority; the
 -- owner worker uploads after approval.
 local bounds = require("bounds")
 local publishing = require("publishing")

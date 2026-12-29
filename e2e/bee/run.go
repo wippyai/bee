@@ -161,6 +161,15 @@ func (r *Run) Env() []string {
 	}
 }
 
+// Folder creates another project folder of the run, with its repository.
+func (r *Run) Folder(name string) (string, error) {
+	folder := r.path(name)
+	if err := os.MkdirAll(folder, 0o755); err != nil {
+		return "", err
+	}
+	return folder, r.Git(folder, "init", "--quiet")
+}
+
 // Git runs git in dir within the run's environment.
 func (r *Run) Git(dir string, args ...string) error {
 	cmd := exec.Command("git", args...)
@@ -295,8 +304,10 @@ func (r *Run) checkArtifacts() error {
 		if err != nil {
 			return err
 		}
-		if strings.Contains(string(data), home+"/") {
-			return fmt.Errorf("artifact %s names the host's home directory", HostPath(path))
+		for _, private := range []string{home + "/", os.Getenv(hostNameEnv)} {
+			if private != "" && strings.Contains(string(data), private) {
+				return fmt.Errorf("artifact %s names the host's home directory or machine", HostPath(path))
+			}
 		}
 		return nil
 	})

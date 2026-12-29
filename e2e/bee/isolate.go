@@ -15,18 +15,22 @@ import (
 )
 
 // A run directory lies inside the repository, whose path names the person who
-// runs the harness, and Bee prints the paths it works in. The harness therefore
-// runs in its own user and mount namespace, where the runs directory and the
-// binary under test are bound to neutral paths. The files stay where they are.
+// runs the harness, and Bee prints the paths it works in and the machine's
+// name. The harness therefore runs in its own user, mount and host name
+// namespaces, where the runs directory and the binary under test are bound to
+// neutral paths and the machine is named e2e. The files stay where they are.
 const (
 	neutralMount  = "/srv"
 	neutralRoot   = neutralMount + "/e2e"
 	neutralRuns   = neutralRoot + "/runs"
 	neutralBinary = neutralRoot + "/bee"
+	neutralHost   = "e2e"
 
 	isolateEnv = "BEE_E2E_NAMESPACE"
 	// hostEnv carries the host path of the runs directory into the namespace.
 	hostEnv = "BEE_E2E_HOST_RUNS"
+	// hostNameEnv carries the machine's own name into the namespace.
+	hostNameEnv = "BEE_E2E_HOST_NAME"
 )
 
 // Isolate re-executes this process inside the harness namespace and returns
@@ -47,12 +51,16 @@ func Isolate(binary string) error {
 	if err := os.MkdirAll(runs, 0o755); err != nil {
 		return err
 	}
+	host, err := os.Hostname()
+	if err != nil {
+		return err
+	}
 	cmd := exec.Command("/proc/self/exe", os.Args[1:]...)
 	cmd.Args[0] = os.Args[0]
-	cmd.Env = append(os.Environ(), isolateEnv+"=mount", hostEnv+"="+runs, "BEE="+binary)
+	cmd.Env = append(os.Environ(), isolateEnv+"=mount", hostEnv+"="+runs, hostNameEnv+"="+host, "BEE="+binary)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	cmd.SysProcAttr = &syscall.SysProcAttr{
-		Cloneflags:  syscall.CLONE_NEWUSER | syscall.CLONE_NEWNS,
+		Cloneflags:  syscall.CLONE_NEWUSER | syscall.CLONE_NEWNS | syscall.CLONE_NEWUTS,
 		UidMappings: []syscall.SysProcIDMap{{ContainerID: os.Getuid(), HostID: os.Getuid(), Size: 1}},
 		GidMappings: []syscall.SysProcIDMap{{ContainerID: os.Getgid(), HostID: os.Getgid(), Size: 1}},
 		AmbientCaps: []uintptr{unix.CAP_SYS_ADMIN},
@@ -82,7 +90,7 @@ func Isolate(binary string) error {
 	return nil
 }
 
-// mountAndEnter binds the neutral paths, gives up the namespace's capability
+// mountAndEnter binds the neutral paths, names the machine, gives up the namespace's capability
 // and executes this program again.
 func mountAndEnter() error {
 	// The exec takes the credentials of the calling thread.
@@ -109,6 +117,9 @@ func mountAndEnter() error {
 		if err := unix.Mount(source, target, "", unix.MS_BIND|unix.MS_REC, ""); err != nil {
 			return fmt.Errorf("bind %s to %s: %w", source, target, err)
 		}
+	}
+	if err := unix.Sethostname([]byte(neutralHost)); err != nil {
+		return fmt.Errorf("name the machine: %w", err)
 	}
 	if err := unix.Prctl(unix.PR_CAP_AMBIENT, unix.PR_CAP_AMBIENT_CLEAR_ALL, 0, 0, 0); err != nil {
 		return fmt.Errorf("drop the namespace capability: %w", err)

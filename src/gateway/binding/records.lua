@@ -67,13 +67,13 @@ local function binding_of(row: Row): (Binding?, string?)
     local placement_backed = bounds.count(row.placement_backed)
     if placement_backed ~= 0 and placement_backed ~= 1 then return nil, "binding provenance is corrupt" end
     local policy_ref, policy_valid = optional_text(row.policy_ref, 160)
-    local workspace_id, workspace_valid = optional_text(row.workspace_id, 160)
+    local workspace_id = bounds.id(row.workspace_id)
     local stored_name = bounds.line(row.workspace_name, 80)
-    if not revoked_valid or not sealed_valid or not policy_valid or not workspace_valid or not stored_name then
+    if not revoked_valid or not sealed_valid or not policy_valid or not stored_name then
         return nil, "binding optional fields are corrupt"
     end
     if stored_name:match("^%s*$") then return nil, "binding optional fields are corrupt" end
-    if (policy_ref ~= nil and not bounds.id(policy_ref)) or (workspace_id ~= nil and not bounds.id(workspace_id)) then
+    if (policy_ref ~= nil and not bounds.id(policy_ref)) or not workspace_id then
         return nil, "binding references are corrupt"
     end
     local origin, origin_error = decode_origin_view(row.origin_view_json)

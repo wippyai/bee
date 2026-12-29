@@ -257,7 +257,7 @@ local function run(binding: Binding, bound: BoundSurface, available: {mcp.Tool},
     if tool.application then
         local descriptor = bound.configuration.app_tools and bound.configuration.app_tools[tool.name] or nil
         if not descriptor then
-            local found, err = app_tools.find(binding.workspace_id or "", tool.name)
+            local found, err = app_tools.find(binding.workspace_id, tool.name)
             if not found then return refused("TOOLS_CHANGED", err or "application tool is unavailable") end
             descriptor = found
         end
@@ -509,7 +509,7 @@ local function handle(): nil
             return nil
         end
         local tools: {app_tools.Tool} = {}
-        local found, err = app_tools.discover(binding.workspace_id or "")
+        local found, err = app_tools.discover(binding.workspace_id)
         if not found then answer(response, http.STATUS.OK, mcp.result(call.id, refused("UNAVAILABLE", err or "application discovery unavailable"))); return nil end
         for _, item in ipairs(found.tools) do
             for _, selected in ipairs(available) do

@@ -19,7 +19,7 @@ M.ELEVATION_CALL_POLICY = "bee.gateway.security:elevation_policy"
 M.CATALOG_ENTRY = "bee.capability:catalog"
 M.OPERATION = capability.OPERATION
 type Object = {[string]: unknown}
-type Binding = {binding_id: string, subject: string, action_id: string, attempt_id: string, thread_id: string, workspace_id: string?}
+type Binding = {binding_id: string, subject: string, action_id: string, attempt_id: string, thread_id: string, workspace_id: string}
 type Reply = {ok: boolean, value: unknown, error: {code: string, message: string}?}
 type Approvals = (string, Object) -> Reply
 type Held = capability.ElevationRequest
@@ -46,7 +46,6 @@ end
 -- the person twice.
 function M.request(binding: Binding, policy_name: string, raw: unknown): Reply
     local workspace_id = binding.workspace_id
-    if not workspace_id then return fail("DENIED", "this binding names no workspace to elevate a capability in") end
     local entry, entry_error = catalog_entry()
     if not entry then return entry_error end
     local request, measure_error = measured(entry, binding, raw)

@@ -35,7 +35,6 @@ function M.port(binding: Binding): Port return hub_change.port(KIND, binding, ni
 -- request: seal the source tree into one pack file, then file one approval
 -- for that file's digest. Filing changes nothing on the Hub.
 function M.request(port: Port, binding: Binding, policy: string, raw: unknown): Reply
-    if not binding.workspace_id then return fail("DENIED", "this binding names no workspace to publish from") end
     local decoded, decode_error = publishing.decode(raw)
     if not decoded then return fail("INVALID", decode_error or "invalid publication request") end
     local planned, plan_error = subject_call.hub_value(port.hub, {operation = "publish_request",

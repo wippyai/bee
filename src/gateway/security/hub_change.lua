@@ -13,7 +13,7 @@ local subject_call = require("subject_call")
 local M = {}
 M.HUB = "bee.hub.binding:call"
 type Object = {[string]: unknown}
-type Binding = {binding_id: string, subject: string, action_id: string, attempt_id: string, thread_id: string, workspace_id: string?}
+type Binding = {binding_id: string, subject: string, action_id: string, attempt_id: string, thread_id: string, workspace_id: string}
 type Reply = {ok: boolean, value: unknown, error: {code: string, message: string}?}
 -- The effects one request reaches: the approval owner, and the Hub facade
 -- for reads (manage false) or for the approved change (manage true).
@@ -67,7 +67,6 @@ local function recorded(kind: Kind, port: Port, binding: Binding, policy: string
     local request_id = value and bounds.id(value.request_id) or nil
     if not request_id then return nil, nil, fail("INVALID", "request_id is required") end
     local workspace_id = binding.workspace_id
-    if not workspace_id then return nil, nil, fail("DENIED", "this binding names no workspace") end
     local read = port.approvals("read", {approval_id = request_id})
     if not read.ok then return nil, nil, read end
     local view = bounds.object(read.value)
@@ -111,8 +110,10 @@ local function binding_of(kind: Kind, binding_id: string): (Binding?, string?)
     local resolved = bounds.object(raw)
     local value = resolved and resolved.ok == true and bounds.object(resolved.value) or nil
     if call_error or not value then return nil, tostring(call_error or "approved " .. kind.noun .. " binding is not available") end
+    local workspace_id = bounds.id(value.workspace_id)
+    if not workspace_id then return nil, "approved " .. kind.noun .. " binding names no workspace" end
     return {binding_id = tostring(value.binding_id), subject = tostring(value.subject), action_id = tostring(value.action_id),
-        attempt_id = tostring(value.attempt_id), thread_id = tostring(value.thread_id), workspace_id = bounds.id(value.workspace_id)}, nil
+        attempt_id = tostring(value.attempt_id), thread_id = tostring(value.thread_id), workspace_id = workspace_id}, nil
 end
 -- drain makes every approved change of the kind and reports how many it made
 -- and why one of them stays.

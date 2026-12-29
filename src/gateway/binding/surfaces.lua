@@ -34,7 +34,7 @@ local integer = part_values.integer
 local open = part_values.open
 function M.check_hook_extensions(binding: Binding, hook_extensions: {agent_trait.Declaration}): Reply?
     if #hook_extensions == 0 then return nil end
-    local session, workspace = trait_access.session(binding), binding.workspace_id or ""
+    local session, workspace = trait_access.session(binding), binding.workspace_id
     for _, trait in ipairs(hook_extensions) do
         local unsupported = trait_access.supported(trait, session, workspace, binding.hooks)
         if unsupported then return fail("UNSUPPORTED_CAPABILITY", unsupported) end
@@ -42,7 +42,7 @@ function M.check_hook_extensions(binding: Binding, hook_extensions: {agent_trait
     return nil
 end
 function M.load_on(db: sql.DB, binding: Binding, check_external: boolean): (LoadedSurface?, Reply?)
-    local app_catalog = binding.workspace_id and bounds.member("app_tools", binding.tools) and app_traits.catalog(binding.workspace_id) or nil
+    local app_catalog = bounds.member("app_tools", binding.tools) and app_traits.catalog(binding.workspace_id) or nil
     local loader = trait_access.resolver(binding.workspace_id, app_catalog)
     local tx, tx_error = db:begin()
     if not tx or tx_error then return nil, fail("STORAGE", "open surface read") end
@@ -96,7 +96,7 @@ function M.load_on(db: sql.DB, binding: Binding, check_external: boolean): (Load
     if next(extensions) ~= nil then
         local session_tx, session_error = db:begin()
         if not session_tx then return nil, fail("STORAGE", tostring(session_error)) end
-        local allowed_ext, active_ext, trait_error = session_traits.selection(session_tx, trait_access.session(binding), binding.thread_id, binding.workspace_id or "", configured.catalog.traits)
+        local allowed_ext, active_ext, trait_error = session_traits.selection(session_tx, trait_access.session(binding), binding.thread_id, binding.workspace_id, configured.catalog.traits)
         if not allowed_ext or not active_ext then session_tx:rollback(); return nil, fail("STORAGE", trait_error or "read session selection") end
         local _, commit_error = session_tx:commit()
         if commit_error then return nil, fail("STORAGE", "commit trait consent check") end
@@ -211,7 +211,7 @@ function M.select_surface(binding: Binding, expected_revision: integer, active: 
         local fault = authority_failure.error or {code = "DENIED", message = "binding was revoked or credential replaced"}
         return abort(fault.code, fault.message)
     end
-    local trait_error = session_traits.select(tx, trait_access.session(binding), binding.thread_id, binding.workspace_id or "", current.configuration.catalog.traits, selected.active)
+    local trait_error = session_traits.select(tx, trait_access.session(binding), binding.thread_id, binding.workspace_id, current.configuration.catalog.traits, selected.active)
     if trait_error then return abort("DENIED", trait_error) end
     local updated, update_error = surface_store.replace(tx, binding.binding_id, expected_revision, active_json, context_json)
     if not updated then return abort(update_error and update_error.code or "STORAGE", update_error and update_error.message or "update surface") end

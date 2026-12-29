@@ -189,7 +189,7 @@ local function bound(id: string): string
     gateway_call("bee.gateway.binding:open", {address = tostring(assert(bounds.object(endpoint.data)).address)})
     local thread = gateway_call("bee.threads.binding:create", {thread_id = id .. "-thread", idempotency_key = id, title = "Start outcome"})
     local admitted = gateway_call("bee.gateway.binding:admit", {subject = OWNER, action_id = id, attempt_id = id,
-        thread_id = thread.thread_id, owner_incarnation = 1, carrier_epoch = 1, ttl_ms = 600000, tools = {"thread_read"}, hooks = {}})
+        thread_id = thread.thread_id, owner_incarnation = 1, carrier_epoch = 1, workspace_id = WORKSPACE, ttl_ms = 600000, tools = {"thread_read"}, hooks = {}})
     return tostring(assert(bounds.object(admitted.binding)).binding_id)
 end
 local function revoked(binding_id: string): boolean

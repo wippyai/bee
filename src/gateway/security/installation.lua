@@ -40,7 +40,6 @@ end
 -- uninstall; an install of a component this installer already holds is an
 -- update, and an install without a version selects the newest release.
 function M.request(port: Port, binding: Binding, policy: string, kind: "install" | "uninstall", raw: unknown): Reply
-    if not binding.workspace_id then return fail("DENIED", "this binding names no workspace to install into") end
     local decoded, decode_error = installation.decode(kind, raw)
     if not decoded then return fail("INVALID", decode_error or "invalid installation request") end
     local removal: Object? = nil

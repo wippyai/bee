@@ -23,7 +23,7 @@ local REMOVAL_DIGEST = string.rep("e", 64)
 local base_port = installation.port
 local hub_override = require("hub_override")
 type Object = {[string]: unknown}
-type Binding = {binding_id: string, subject: string, action_id: string, attempt_id: string, thread_id: string, workspace_id: string?}
+type Binding = {binding_id: string, subject: string, action_id: string, attempt_id: string, thread_id: string, workspace_id: string}
 local counter = 0
 local function fresh(prefix: string): string
     counter = counter + 1

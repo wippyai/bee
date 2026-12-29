@@ -93,7 +93,7 @@ local function admit_on(db: sql.DB, binding: Binding, current: BoundSurface, nam
     if authority_error then return abort("DENIED", authority_error.message) end
     if id then
         local grant, read_error = grant_store.read(tx, id)
-        if not grant or read_error or grant.workspace_id ~= (binding.workspace_id or "legacy:unscoped") or grant_store.state(grant, now) ~= "active" then
+        if not grant or read_error or grant.workspace_id ~= binding.workspace_id or grant_store.state(grant, now) ~= "active" then
             return abort("DENIED", "consent grant no longer admits calls")
         end
         local effect = assert(uuid.v7())

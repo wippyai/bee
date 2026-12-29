@@ -13,8 +13,8 @@ local function run(input: {[string]: unknown}): {[string]: unknown}
     local prepared, _, prepare_error = surface.prepare(stored, mcp.TOOLS, tools)
     local db = assert(sql.get("bee.tests.gateway:surface_test_db"))
     local tx = assert(db:begin())
-    local consent = store.saved_consent(tx, "binding", nil, stored, clock.milliseconds())
-    local _, fault = store.call_authority(tx, "binding", nil, stored, "docs", clock.milliseconds())
+    local consent = store.saved_consent(tx, "binding", string.rep("c", 32), stored, clock.milliseconds())
+    local _, fault = store.call_authority(tx, "binding", string.rep("c", 32), stored, "docs", clock.milliseconds())
     tx:rollback()
     db:release()
     return {prepared = prepared ~= nil, prepare_error = prepare_error, consent = consent ~= nil, call = fault and fault.message}

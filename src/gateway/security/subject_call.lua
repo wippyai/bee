@@ -16,7 +16,7 @@ M.REQUEST_POLICY_REF = "bee.gateway.env:approval_request_policy_ref"
 M.CONSUME_POLICY_REF = "bee.gateway.env:approval_consume_policy_ref"
 type Object = {[string]: unknown}
 type Binding = {subject_name: string?, agent_traits: {string}?, agent_profile_write: boolean?, binding_id: string, credential_generation: integer?, subject: string, action_id: string, attempt_id: string, thread_id: string,
-    approving_grant_id: string?, policy_ref: string?, workspace_id: string?, origin_view: context.OriginView?}
+    approving_grant_id: string?, policy_ref: string?, workspace_id: string, origin_view: context.OriginView?}
 type Reply = {ok: boolean, value: unknown, error: {code: string, message: string}?}
 type Approvals = (string, Object) -> Reply
 type Runtime = context.Runtime
@@ -53,7 +53,7 @@ type Attribution = {actor: security.Actor, context: Object}
 -- looked it up.
 local function attribution(binding: Binding, values: Object, grant: RuntimeGrant?, grants: {context.ResourceGrant}?): (Attribution?, Reply?)
     local meta: {[string]: string} = {}
-    if binding.workspace_id then meta.workspace_id = binding.workspace_id end
+    meta.workspace_id = binding.workspace_id
     if binding.subject_name then meta.name = binding.subject_name end
     local actor, actor_error = security.new_actor(binding.subject, meta)
     if not actor then return nil, M.fail("DENIED", tostring(actor_error)) end

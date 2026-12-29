@@ -657,7 +657,7 @@ local function define_tests()
             await_presented(attempt_id, 1, 3)
             call("bee.gateway.binding:drain", {deadline_ms = 8000})
             local refused = raw_call("bee.gateway.binding:admit", {subject = "carrier-fixture", action_id = fresh("action"),
-                attempt_id = fresh("drained"), thread_id = thread_id, owner_incarnation = 1, carrier_epoch = 1, ttl_ms = 600000, tools = {"thread_read"}})
+                attempt_id = fresh("drained"), thread_id = thread_id, owner_incarnation = 1, carrier_epoch = 1, workspace_id = string.rep("c", 32), ttl_ms = 600000, tools = {"thread_read"}})
             test.eq(refused.ok, false)
             test.eq((assert(bounds.object(refused.error))).code, "UNAVAILABLE")
             continue_carrier(pid)

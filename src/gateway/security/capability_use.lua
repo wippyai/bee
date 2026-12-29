@@ -23,7 +23,7 @@ M.MAX_OUTPUT_BYTES = 1048576
 M.DEFAULT_TIMEOUT_MS = 120000
 M.MAX_TIMEOUT_MS = 600000
 type Object = {[string]: unknown}
-type Binding = {binding_id: string, subject: string, action_id: string, attempt_id: string, thread_id: string, workspace_id: string?}
+type Binding = {binding_id: string, subject: string, action_id: string, attempt_id: string, thread_id: string, workspace_id: string}
 type Reply = {ok: boolean, value: unknown, error: {code: string, message: string}?}
 local fail = subject_call.fail
 
@@ -31,7 +31,6 @@ local fail = subject_call.fail
 -- records it, resolved on this host, and the verified subroot under it.
 local function folder(binding: Binding, subpath: unknown): (string?, Reply?)
     local workspace_id = binding.workspace_id
-    if not workspace_id then return nil, fail("DENIED", "this binding names no workspace to run in") end
     local read_id, read_error = subject_call.linked(M.FOLDER_READ_REF, "workspace folder read")
     if not read_id then return nil, read_error end
     local policy_id, policy_error = subject_call.linked(M.FOLDER_POLICY_REF, "workspace folder read policy")

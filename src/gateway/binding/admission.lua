@@ -68,8 +68,8 @@ function M.effect_binding(value: unknown): Reply
             if tool == need then granted = true end
         end
     end
-    if not granted or not binding.workspace_id then
-        return fail("DENIED", "binding has no effect authority or workspace")
+    if not granted then
+        return fail("DENIED", "binding has no effect authority")
     end
     return succeed({binding_id = binding.binding_id, subject = binding.subject, action_id = binding.action_id,
         attempt_id = binding.attempt_id, thread_id = binding.thread_id, workspace_id = binding.workspace_id})
@@ -128,11 +128,9 @@ local function admission(value: unknown, placement_backed: boolean): Reply
         policy_ref = bounds.id(object.policy_ref)
         if not policy_ref then return fail("INVALID", "policy_ref is not an identifier") end
     end
-    local workspace_id: string? = nil
-    if object.workspace_id ~= nil then
-        workspace_id = bounds.id(object.workspace_id)
-        if not workspace_id then return fail("INVALID", "workspace_id is not an identifier") end
-    end
+    local workspace_id = bounds.id(object.workspace_id)
+    if object.workspace_id == nil then return fail("INVALID", "workspace_id is required") end
+    if not workspace_id then return fail("INVALID", "workspace_id is not an identifier") end
     local origin_view: OriginView? = nil
     if object.origin_view ~= nil then
         local declared = bounds.object(object.origin_view)
@@ -270,11 +268,9 @@ local function admission(value: unknown, placement_backed: boolean): Reply
         if connected_error or not connected then return abort("STORAGE", "read placement attempt") end
         if #connected ~= 1 then return abort("CONFLICT", "attempt " .. attempt_id .. " has no connected placement attempt") end
     end
-    if workspace_id then
-        local names, name_error = binding_store.workspace_name_conflict(tx, workspace_id, workspace_name, action_id, epoch, stamp(now_ms()))
-        if name_error or not names then return abort("STORAGE", "read workspace session names") end
-        if #names > 0 then return abort("CONFLICT", "workspace_name is already assigned to another live action") end
-    end
+    local names, name_error = binding_store.workspace_name_conflict(tx, workspace_id, workspace_name, action_id, epoch, stamp(now_ms()))
+    if name_error or not names then return abort("STORAGE", "read workspace session names") end
+    if #names > 0 then return abort("CONFLICT", "workspace_name is already assigned to another live action") end
     -- A claimed row may already be in the thread even though its later
     -- acknowledgement was lost. Supersession fences future intake, but it
     -- cannot truthfully reject that durable uncertainty; a replacement can
@@ -287,12 +283,12 @@ local function admission(value: unknown, placement_backed: boolean): Reply
     if origin_view and not origin_json then return abort("INVALID", "origin_view is not JSON") end
     local _, insert_error = binding_store.insert(tx, binding_id, subject, action_id, attempt_id, thread_id, incarnation, carrier_epoch,
         json.encode(tools), json.encode(admitted_hooks), binding_epoch, expires_at, idempotency_key, request_digest, stamp(created),
-        policy_ref or "", workspace_id or "", workspace_name, origin_json, placement_backed)
+        policy_ref or "", workspace_id, workspace_name, origin_json, placement_backed)
     if insert_error then return abort("STORAGE", "record binding") end
     local authorized_surface, authority_error = surface_store.bind_authority(tx,assert(system.node.id()),workspace_id,subject,binding_id,resolved_surface,policy_ref)
     if not authorized_surface then return abort("STORAGE",authority_error and authority_error.message or "record surface authority") end
     surface_json = authorized_surface
-    if workspace_id and subject:match("^bs:") then
+    if subject:match("^bs:") then
         local carried, carry_error = surface_store.carry(tx, binding_id, subject, workspace_id,
             function(traits: {string}): boolean return surface.admit(prepared, traits) ~= nil end, created)
         if not carried then return abort(carry_error and carry_error.code or "STORAGE", carry_error and carry_error.message or "carry session access") end

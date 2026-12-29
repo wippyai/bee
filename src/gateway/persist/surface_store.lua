@@ -22,11 +22,11 @@ type Fault = {code: string, message: string}
 type Grant = {approval_id: string, proposal_digest: string, traits: {string}}
 local function fault(code: string, message: string): Fault return {code = code, message = message} end
 local function text(value: string, limit: integer): boolean return #value > 0 and #value <= limit end
-function M.profile_authority(tx: sql.Transaction, binding_id: string, workspace: string?, declaration: {[string]: unknown}, now: integer?): (authority.Grant?, Fault?)
+function M.profile_authority(tx: sql.Transaction, binding_id: string, workspace: string, declaration: {[string]: unknown}, now: integer?): (authority.Grant?, Fault?)
     local id = bounds.id(declaration.authority_grant_id)
     if not id then return nil,fault("DENIED","surface consent identity is missing") end
     local grant, err = authority.read(tx,id)
-    if not grant or err or grant.workspace_id ~= (workspace or "legacy:unscoped") or authority.state(grant,now or clock.milliseconds()) ~= "active" then return nil,fault("DENIED",err or "surface consent is no longer active") end
+    if not grant or err or grant.workspace_id ~= workspace or authority.state(grant,now or clock.milliseconds()) ~= "active" then return nil,fault("DENIED",err or "surface consent is no longer active") end
     if grant.domain == "profile_choices" then
         local invalid = profile_grants.live(tx, grant)
         if invalid then return nil, fault("DENIED", invalid) end
@@ -89,7 +89,7 @@ local function consented(record: authority.Grant, declaration: {[string]: unknow
     end
     return consent
 end
-function M.saved_consent(tx: sql.Transaction, binding_id: string, workspace: string?, declaration: {[string]: unknown}, now: integer?, loader: trait_access.Loader?): ({string}?, Fault?)
+function M.saved_consent(tx: sql.Transaction, binding_id: string, workspace: string, declaration: {[string]: unknown}, now: integer?, loader: trait_access.Loader?): ({string}?, Fault?)
     if declaration.authority_grant_id == nil then return {}, nil end
     local record, err = M.profile_authority(tx, binding_id, workspace, declaration, now)
     if not record then return nil, err end
@@ -108,7 +108,7 @@ local function reviewed(grant: authority.Grant, id: string, name: string?, loade
     end
     return true
 end
-function M.call_authority(tx: sql.Transaction, binding_id: string, workspace: string?, declaration: {[string]: unknown}, name: string, now: integer, live_traits: {agent_trait.Declaration}?, live_access: unknown?, loader: trait_access.Loader?): (string?, Fault?)
+function M.call_authority(tx: sql.Transaction, binding_id: string, workspace: string, declaration: {[string]: unknown}, name: string, now: integer, live_traits: {agent_trait.Declaration}?, live_access: unknown?, loader: trait_access.Loader?): (string?, Fault?)
     local id = bounds.id(declaration.authority_grant_id)
     local record: authority.Grant? = nil
     if declaration.authority_grant_id ~= nil then
@@ -166,7 +166,7 @@ function M.call_authority(tx: sql.Transaction, binding_id: string, workspace: st
     end
     return id,nil
 end
-function M.bind_authority(tx: sql.Transaction, owner: string, workspace: string?, subject: string, binding_id: string, configuration: {[string]: unknown}, policy_ref: string?): (string?, Fault?)
+function M.bind_authority(tx: sql.Transaction, owner: string, workspace: string, subject: string, binding_id: string, configuration: {[string]: unknown}, policy_ref: string?): (string?, Fault?)
     if configuration.authority_grant_id ~= nil then return canonical.encode(configuration),nil end
     local consent = configuration.profile ~= nil
     for _, tool in ipairs(bounds.ids(configuration.base_tools,true) or {}) do
@@ -176,8 +176,8 @@ function M.bind_authority(tx: sql.Transaction, owner: string, workspace: string?
     if not consent then return canonical.encode(configuration),nil end
     local scope: {[string]: unknown} = {}
     for key, value in pairs(configuration) do scope[key] = value end
-    local record, err = authority.consent(tx,{grant_id = authority.identity("gateway_access",owner,workspace or "legacy:unscoped",binding_id .. ":surface"),
-        domain = "gateway_access",owner_node = owner,workspace_id = workspace or "legacy:unscoped",holder = subject,actor = owner,kind = "host_policy",source = policy_ref or "surface",
+    local record, err = authority.consent(tx,{grant_id = authority.identity("gateway_access",owner,workspace,binding_id .. ":surface"),
+        domain = "gateway_access",owner_node = owner,workspace_id = workspace,holder = subject,actor = owner,kind = "host_policy",source = policy_ref or "surface",
         subject = {principal_id = subject,audience = binding_id},scope = {type = "exact",parameters = {configuration = scope}},terms = {kind = "binding",time_basis = "absolute"},
         metadata = {binding_id = binding_id,surface_projection = true},now = clock.milliseconds()})
     if not record then return nil,fault("STORAGE",err or "record surface consent") end

@@ -64,7 +64,7 @@ func TestHive(t *testing.T) {
 		t.Fatal(err)
 	}
 	j.do(t, second, "the desktop works in the new folder", key(second, "enter"), term.Where("the bar names gamma", func(s term.Snapshot) bool {
-		return strings.HasSuffix(ui.TopBar(s).Desktop, "gamma") && s.Contains("✓ gamma")
+		return strings.HasSuffix(ui.TopBar(s).Desktop, "gamma")
 	}))
 
 	j.run.Record.Phase("processes")

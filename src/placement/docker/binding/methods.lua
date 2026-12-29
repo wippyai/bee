@@ -210,7 +210,7 @@ function M.prepare_environment(value: unknown): Reply
         local existing, network_error = daemon.inspect("network", profile.profile.network or "")
         if network_error then
             return fail("UNAVAILABLE", keep.service(image_service.OWNER_SERVICE, "network_inspect",
-                environment.UNPROVISIONED, network_error))
+                daemon.reason(network_error, environment.UNPROVISIONED), network_error))
         end
         local raw = funcs.call("bee.gateway.binding:address", {scope = "docker"})
         local endpoint = bounds.object(raw)
@@ -483,7 +483,10 @@ function M.capabilities(value: unknown): Reply
         local present = network == "none"
         if network and network ~= "none" then
             local observed, network_error = daemon.inspect("network", network)
-            if network_error then return fail("UNAVAILABLE", network_error) end
+            if network_error then
+                return fail("UNAVAILABLE", keep.service(image_service.OWNER_SERVICE, "network_inspect",
+                    daemon.reason(network_error, "Docker could not inspect the gateway network"), network_error))
+            end
             present = observed ~= nil
         end
         local config_entry = registry.get("bee.placement.docker.env:environment_configuration")

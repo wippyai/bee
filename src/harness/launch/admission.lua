@@ -46,7 +46,7 @@ local function call(target: string, request: unknown): ({[string]: unknown}?, re
     if not reply.ok then
         local fault = bounds.object(reply.error)
         local code = fault and bounds.id(fault.code) or "DENIED"
-        return nil, resolution.fail(code or "DENIED", target .. ": " .. tostring(fault and fault.message))
+        return nil, resolution.fail(code or "DENIED", tostring(fault and fault.message))
     end
     local value = reply.value
     if type(value) ~= "table" then return {}, nil end

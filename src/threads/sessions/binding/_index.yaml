@@ -1366,6 +1366,7 @@ entries:
     machines: bee.node:machines
     bounds: bee.drivers.values:bounds
     listing: bee.threads.sessions.binding:peer_listing
+    session_store: bee.threads.persist:session_store
     worker: bee.process:worker
     seam: bee.process:seam
 - name: peer_directory_service

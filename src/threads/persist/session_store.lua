@@ -32,6 +32,11 @@ type Page = {items: {string}, next: string?}
 local failure = records.failure
 local storage = transaction.statement_failure
 M.MAX_SCAN = 64
+-- The tables a session's row is read from. Whoever shows rows follows these, and
+-- a table describe reads belongs here.
+M.TABLES = {"bee_sessions", "bee_session_work", "bee_session_turns", "bee_session_waits", "bee_session_operations",
+    "bee_thread_records", "bee_thread_heads", "bee_thread_members", "bee_thread_notices", "bee_thread_inbox_items", "bee_thread_owner",
+    "bee_approval_requests"}
 local QUIET_PERIOD_MS = 60000
 
 -- Route fields a session refuses, with each refusal.

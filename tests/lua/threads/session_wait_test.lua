@@ -10,6 +10,7 @@ local time = require("time")
 local bounds = require("bounds")
 local harness = require("harness")
 local point_count = require("point_count")
+local session_store = require("session_store")
 
 local WORKSPACE = string.rep("9", 32)
 local CALLER_POLICY = "bee.tests.threads:session_wait_caller"
@@ -69,6 +70,27 @@ local function recorded(body: (next_change: (string) -> Object) -> ())
 end
 
 local DIRECTORY = "bee.threads.sessions.binding:peer_directory"
+-- told receives this node's next session change announcement, past those of
+-- the fixture's earlier writes.
+local function announcements(body: (told: () -> ()) -> ())
+    local subscription = assert(events.subscribe("bee.sessions.peers"))
+    local announced = subscription:channel()
+    local function told()
+        local selected = channel.select({announced:case_receive(), time.after("5s"):case_receive()})
+        assert(selected.channel == announced, "the session change was not announced")
+        test.eq(assert(bounds.object(selected.value)).kind, "local")
+    end
+    local function drain()
+        while not channel.select({announced:case_receive(), default = true}).default do end
+    end
+    local ok, problem = pcall(function()
+        time.sleep("500ms")
+        drain()
+        body(told)
+    end)
+    subscription:close()
+    if not ok then error(problem, 0) end
+end
 local function steps(): integer
     local found: {integer} = {}
     for _, raw in ipairs(assert(system.hosts.list())) do
@@ -491,24 +513,93 @@ local function define_tests()
             end)
         end)
 
-        test.it("wakes nothing and announces nothing when waits begin and end", function()
+        test.it("tells subscribers when a wait begins and ends with no other record changing, and sleeps otherwise", function()
             local owner = journal()
             local session, _, work = blocked(owner)
-            local subscription = assert(events.subscribe("bee.sessions.peers"))
-            local announced = subscription:channel()
-            local before = settled()
-            while not channel.select({announced:case_receive(), default = true}).default do end
-            recorded(function(next_change)
-                for _ = 1, 5 do
-                    returned(start(session, "await", {subject = work, timeout_ms = 1}))
+            announcements(function(told)
+                recorded(function(next_change)
+                    local call = start(session, "await", {subject = work, timeout_ms = 1500})
                     next_change("insert")
+                    told()
+                    shows(owner, session, "working", "reply")
                     next_change("delete")
-                end
+                    told()
+                    shows(owner, session, "stalled", nil)
+                    returned(call)
+                end)
+                local before = settled()
+                time.sleep("500ms")
+                test.eq(steps(), before)
             end)
-            time.sleep("500ms")
-            test.eq(steps(), before)
-            test.is_true(channel.select({announced:case_receive(), default = true}).default == true)
-            subscription:close()
+        end)
+
+        test.it("tells subscribers when a reply or a closing session ends a wait", function()
+            local owner = journal()
+            local session, _, work = blocked(owner)
+            announcements(function(told)
+                recorded(function(next_change)
+                    local call = start(session, "await", {subject = work, timeout_ms = 20000})
+                    next_change("insert")
+                    told()
+                    finish(owner, work)
+                    test.eq(value_of(returned(call)).tag, "ready")
+                    next_change("delete")
+                    told()
+                    shows(owner, session, "stalled", nil)
+                end)
+                local closing = new_session(owner, nil)
+                local unanswered = send(owner, new_session(owner, nil))
+                recorded(function(next_change)
+                    local call = start(closing, "await", {subject = unanswered, timeout_ms = 2000})
+                    next_change("insert")
+                    told()
+                    harness.value(owner:call("session_transition", {session = closing, state = "closed", operation_key = harness.key()}))
+                    next_change("delete")
+                    told()
+                    shows(owner, closing, "idle", nil)
+                    returned(call)
+                end)
+            end)
+        end)
+
+        test.it("tells subscribers when the wait of an earlier owner lifetime goes stale", function()
+            local owner = journal()
+            local session, _, work = blocked(owner)
+            announcements(function(told)
+                recorded(function(next_change)
+                    local call = start(session, "await", {subject = work, timeout_ms = 1500})
+                    next_change("insert")
+                    told()
+                    execute("UPDATE bee_session_waits SET owner_epoch = owner_epoch + 1 WHERE session_ref = ?", {session})
+                    told()
+                    shows(owner, session, "stalled", nil)
+                    returned(call)
+                    next_change("delete")
+                end)
+            end)
+        end)
+
+        test.it("follows every table a session row is read from", function()
+            local owner = journal()
+            local session = new_session(owner, {delivery = "hook", provider = "claude"})
+            harness.value(owner:call("session_attach", {session = session, attempt_id = "first", operation_key = harness.key()}))
+            quiet(accept(owner, session))
+            local followed: {[string]: boolean} = {}
+            for _, name in ipairs(session_store.TABLES) do followed[name] = true end
+            local db = harness.open()
+            local tx = assert(db:begin())
+            local read: {string} = {}
+            local watched = {query = function(_: unknown, statement: string, parameters: {unknown}?)
+                for name in statement:gmatch("bee_[%a_]+") do
+                    if not followed[name] then read[#read + 1] = name end
+                end
+                return tx:query(statement, parameters)
+            end}
+            local described, refused = session_store.describe(watched :: any, nil, session, true, true)
+            tx:rollback()
+            db:release()
+            test.not_nil(described, refused and refused.message)
+            test.eq(table.concat(read, " "), "")
         end)
 
         test.it("refuses the wait reasons to a caller that may not read sessions", function()

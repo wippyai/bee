@@ -95,3 +95,23 @@ func Regions(s term.Snapshot) []term.Outline {
 	}
 	return marks
 }
+
+// Prose is the text of the window titled title in one line, framed or
+// maximized. A maximized window has no frame: it fills the screen under the
+// bar, and its tab carries the maximized marker.
+func Prose(s term.Snapshot, title string) (string, bool) {
+	if w, ok := Find(s, title); ok {
+		return w.Prose(s), true
+	}
+	if len(Windows(s)) != 0 {
+		return "", false
+	}
+	for _, tab := range TopBar(s).Tabs {
+		name, maximized := strings.CutPrefix(tab.Title, "▣ ")
+		if maximized && strings.HasPrefix(title, strings.TrimSuffix(name, "…")) {
+			_, below, _ := strings.Cut(s.Text(), "\n")
+			return strings.Join(strings.Fields(below), " "), true
+		}
+	}
+	return "", false
+}

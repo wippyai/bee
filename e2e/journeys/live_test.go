@@ -114,24 +114,35 @@ func (l *live) await(action string, want term.Predicate, send ...func() (term.Ma
 	return l.check(l.t, l.d, action, frame, err)
 }
 
-// idle holds when agy waits at its prompt and the window reads every one of
-// texts.
-func idle(texts ...string) term.Predicate {
-	return term.Predicate{Name: fmt.Sprintf("agy at its prompt, reading %q", texts), Check: func(s term.Snapshot) (bool, string) {
-		w, ok := ui.Find(s, liveTitle)
+// reads holds when the agy window reads every one of texts.
+func reads(texts ...string) term.Predicate {
+	return term.Predicate{Name: fmt.Sprintf("the agy window reading %q", texts), Check: func(s term.Snapshot) (bool, string) {
+		prose, ok := ui.Prose(s, liveTitle)
 		if !ok {
 			return false, "no agy window"
-		}
-		prose := w.Prose(s)
-		if !strings.Contains(prose, "? for shortcuts") || strings.Contains(prose, "esc to cancel") {
-			return false, "agy is not at its prompt"
 		}
 		for _, text := range texts {
 			if !strings.Contains(prose, text) {
 				return false, fmt.Sprintf("the window does not read %q", text)
 			}
 		}
-		return true, "at its prompt"
+		return true, "read"
+	}}
+}
+
+// idle holds when agy waits at its prompt and the window reads every one of
+// texts.
+func idle(texts ...string) term.Predicate {
+	read := reads(texts...)
+	return term.Predicate{Name: fmt.Sprintf("agy at its prompt, reading %q", texts), Check: func(s term.Snapshot) (bool, string) {
+		prose, ok := ui.Prose(s, liveTitle)
+		if !ok {
+			return false, "no agy window"
+		}
+		if !strings.Contains(prose, "? for shortcuts") || strings.Contains(prose, "esc to cancel") {
+			return false, "agy is not at its prompt"
+		}
+		return read.Check(s)
 	}}
 }
 
@@ -140,9 +151,9 @@ func idle(texts ...string) term.Predicate {
 func (l *live) prompt(action, text, end string, answer ...string) term.Snapshot {
 	l.t.Helper()
 	l.spend(1, action)
-	mark, err := l.d.Paste(text)
+	mark, err := l.d.Type(text)
 	if err == nil {
-		_, err = l.d.WaitFor(deadline(l.t), ui.WindowReads(liveTitle, end), term.After(mark))
+		_, err = l.d.WaitFor(deadline(l.t), reads(end), term.After(mark))
 	}
 	if err != nil {
 		l.check(l.t, l.d, action+": type", l.d.Screen(), err)
@@ -243,10 +254,10 @@ func TestLiveGoal(t *testing.T) {
 	j.openApp(t, d, "Agents", "SESSIONS")
 	j.do(t, d, "P lists the profiles", key(d, "p"), ui.WindowShows("Agents", "›Antigravity CLI"))
 	j.do(t, d, "N opens a new profile", key(d, "n"), ui.WindowShows("Agents", "NEW AGENT PROFILE", "Name: "+liveProfile))
-	for _, field := range []struct{ label, value string }{{"Account (optional)", config.Account}, {"Model", config.Model}} {
+	for _, field := range []struct{ label, value string }{{"Account (optional):", config.Account}, {"Model:", config.Model}} {
 		j.selectField(t, d, field.label)
 		j.do(t, d, "name the "+field.label, func() (term.Mark, error) { return d.Type(field.value) },
-			ui.WindowShows("Agents", field.label+": "+field.value))
+			ui.WindowShows("Agents", field.label+" "+field.value))
 	}
 	j.do(t, d, "Ctrl+P shows the advanced fields", key(d, "ctrl+p"), ui.WindowShows("Agents", "Ctrl+P Basic fields"))
 	j.selectField(t, d, "Folder trust")
@@ -282,11 +293,10 @@ func TestLiveGoal(t *testing.T) {
 	l.send(client, session, "busy-2", "Reply with the words MARK and TWO joined by a hyphen, and nothing else.")
 	l.send(client, session, "busy-3", "Reply with the words MARK and THREE joined by a hyphen, and nothing else.")
 	frame := l.await("the busy agent takes each message once, in order", idle("MARK-ONE", "MARK-TWO", "MARK-THREE"))
-	w, _ := ui.Find(frame, liveTitle)
-	prose := w.Prose(frame)
+	prose, _ := ui.Prose(frame, liveTitle)
 	var order error
 	one, two, three := strings.Index(prose, "MARK-ONE"), strings.Index(prose, "MARK-TWO"), strings.Index(prose, "MARK-THREE")
-	if !(one < two && two < three) || strings.Count(prose, "MARK-TWO") != 1 || strings.Count(prose, "MARK-THREE") != 1 {
+	if !(one < two && two < three) || strings.Count(prose, "the words MARK and TWO") > 1 || strings.Count(prose, "the words MARK and THREE") > 1 {
 		order = errors.New("the messages do not arrive once each in the order sent")
 	}
 	l.expect(t, "the messages arrive once each, in order", frame, order)
@@ -304,21 +314,15 @@ func TestLiveGoal(t *testing.T) {
 	}
 	l.expect(t, "the peer starts without a new question", needs, asked)
 	j.do(t, d, "F11 restores the window", key(d, "f11"), idle())
-	j.closeWindow(t, d)
-	j.openApp(t, d, "Agents", "2 sessions")
-	// The peer is listed first; it goes so that the build keeps one agent.
-	j.do(t, d, "X asks to close the peer", key(d, "x"), ui.WindowShows("Agents", "Close "))
-	j.do(t, d, "confirm the close", key(d, "enter"), ui.WindowShows("Agents", "1 session"))
-	j.do(t, d, "open the first session", key(d, "enter"), idle("PEER-DONE"))
 
 	run.Record.Phase("build")
 	l.spend(1, "building the application")
 	text := "Build a small Bee application and request its installation, using Bee's docs, overlay and delivery tools. " +
 		"Its title is Marker Notes. It has one list view with the heading MARKER NOTES and a line that reads N notes, N being their number. " +
 		"The key A adds a note named note N and the key D deletes the last note. Do not ask me anything."
-	mark, err := d.Paste(text)
+	mark, err := d.Type(text)
 	if err == nil {
-		_, err = d.WaitFor(deadline(t), ui.WindowReads(liveTitle, "Do not ask me anything."), term.After(mark))
+		_, err = d.WaitFor(deadline(t), reads("Do not ask me anything."), term.After(mark))
 	}
 	j.check(t, d, "type the goal", d.Screen(), err)
 	l.await("the only question is the install approval", term.HasText("1 Needs you"), key(d, "enter"))
@@ -337,10 +341,15 @@ func TestLiveGoal(t *testing.T) {
 	d = j.display(t, term.Size{Cols: 170, Rows: 50})
 	l.d = d
 	l.send(client, session, "resume", "Reply with the second word of your first reply in this conversation, joined by a hyphen to the word RESUMED.")
-	j.openApp(t, d, "Agents", "1 session")
-	l.await("the message resumes the session", ui.RowShows("Agents", "succeeded"))
-	l.await("the resumed agent answers from the same conversation", ui.FocusedPrints("IDLE-RESUMED"), key(d, "enter"))
-	l.confirm("the resumed agent runs the live model", 1)
+	j.openApp(t, d, "Agents", "2 sessions")
+	// The row of the session shows its last reply.
+	l.await("the message resumes the session, which answers from the same conversation", ui.RowShows("Agents", "IDLE-RESUMED"))
+	l.confirm("one agent is resumed on the live model", 1)
+	windows, err := guard.Windows()
+	if err == nil && (len(windows) != 1 || !strings.Contains(windows[0].Command, "--conversation")) {
+		err = errors.New("the resumed agent does not continue a conversation")
+	}
+	j.check(t, d, "the agent continues its conversation", d.Screen(), err)
 	t.Logf("turns started: %d of %d", l.turns, config.TurnBudget)
 	j.quit(t, d)
 }

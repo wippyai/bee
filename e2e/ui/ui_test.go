@@ -151,3 +151,15 @@ func TestNarrowEmptyBarHasNoTabs(t *testing.T) {
 		t.Errorf("tabs %+v", read.Tabs)
 	}
 }
+
+func TestProseOfAMaximizedWindow(t *testing.T) {
+	bar := " BEE ▾   ▣ agy · Antigravity CLI…                                  Desktop 1 · project ▾"
+	s := term.Replay(term.Size{Cols: 90, Rows: 6}, []byte("\x1b[7m"+bar[:len(" BEE ▾ ")]+"\x1b[0m"+bar[len(" BEE ▾ "):]+"\r\n>  waiting\r\n? for shortcuts"))
+	prose, ok := Prose(s, "agy · Antigravity CLI · local")
+	if !ok || prose != "> waiting ? for shortcuts" {
+		t.Errorf("maximized window: %t %q, tabs %+v", ok, prose, TopBar(s).Tabs)
+	}
+	if _, ok := Prose(s, "Agents"); ok {
+		t.Error("another title reads the maximized window")
+	}
+}

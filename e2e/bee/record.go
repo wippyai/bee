@@ -4,9 +4,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -52,6 +54,9 @@ type Recorder struct {
 	groups   []string
 	tiles    map[string][]term.Tile
 	last     time.Time
+	// foreign accepts glyphs the renderer lacks, for screens a program other
+	// than Bee draws into.
+	foreign bool
 }
 
 func newRecorder(dir, name, binary string) *Recorder {
@@ -67,6 +72,35 @@ func slug(s string) string {
 		s = s[:48]
 	}
 	return s
+}
+
+// AllowForeignGlyphs keeps a run with glyphs the renderer lacks from failing,
+// for a journey whose windows run a real program. The manifest still lists
+// them per frame.
+func (r *Recorder) AllowForeignGlyphs() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.foreign = true
+}
+
+// fallbacks are the glyphs that recorded frames drew as a box.
+func (r *Recorder) fallbacks() error {
+	seen := map[rune]string{}
+	for _, entry := range r.manifest.Frames {
+		for _, glyph := range entry.Files.Missing {
+			if _, ok := seen[glyph]; !ok {
+				seen[glyph] = entry.Files.PNG
+			}
+		}
+	}
+	if len(seen) == 0 || r.foreign {
+		return nil
+	}
+	var list []string
+	for _, glyph := range slices.Sorted(maps.Keys(seen)) {
+		list = append(list, fmt.Sprintf("%U %q in %s", glyph, glyph, seen[glyph]))
+	}
+	return fmt.Errorf("frames draw glyphs as boxes, the renderer has no shape for them: %s", strings.Join(list, ", "))
 }
 
 // Frame records the frame an action led to and how its assertion ended.
@@ -155,5 +189,5 @@ func (r *Recorder) Finish() error {
 			r.manifest.Sheets = append(r.manifest.Sheets, name)
 		}
 	}
-	return r.write()
+	return errors.Join(r.write(), r.fallbacks())
 }

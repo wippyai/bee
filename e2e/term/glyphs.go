@@ -33,8 +33,8 @@ func dashes(r rune) int {
 	return 0
 }
 
-// drawGeometry draws the box drawing, block element and braille runes to the
-// edges of the cell, so that neighbouring cells join.
+// drawGeometry draws the box drawing, block element, braille and hexagon runes,
+// reaching the edges of the cell where neighbouring cells join.
 func drawGeometry(img *image.RGBA, box image.Rectangle, r rune, fg, bg color.RGBA) bool {
 	switch {
 	case r >= 0x256d && r <= 0x2570:
@@ -47,10 +47,30 @@ func drawGeometry(img *image.RGBA, box image.Rectangle, r rune, fg, bg color.RGB
 		drawBlock(img, box, r, fg, bg)
 	case r >= 0x2800 && r <= 0x28ff:
 		drawBraille(img, box, r, fg)
+	case r == 0x2b21:
+		drawHexagon(img, box, fg)
 	default:
 		return false
 	}
 	return true
+}
+
+// drawHexagon draws the outline of a hexagon with its points up and down.
+func drawHexagon(img *image.RGBA, box image.Rectangle, fg color.RGBA) {
+	cx, cy := box.Min.X+cellW/2, box.Min.Y+cellH/2
+	half, high := cellW/2, cellW/2
+	corners := []image.Point{{cx, cy - high}, {cx + half, cy - high/2}, {cx + half, cy + high/2}, {cx, cy + high}, {cx - half, cy + high/2}, {cx - half, cy - high/2}}
+	for i, from := range corners {
+		drawLine(img, from, corners[(i+1)%len(corners)], fg)
+	}
+}
+
+func drawLine(img *image.RGBA, from, to image.Point, fg color.RGBA) {
+	delta := to.Sub(from)
+	steps := max(abs(delta.X), abs(delta.Y), 1)
+	for i := 0; i <= steps; i++ {
+		img.SetRGBA(from.X+int(math.Round(float64(delta.X*i)/float64(steps))), from.Y+int(math.Round(float64(delta.Y*i)/float64(steps))), fg)
+	}
 }
 
 func drawArms(img *image.RGBA, box image.Rectangle, arms string, dash int, fg color.RGBA) {

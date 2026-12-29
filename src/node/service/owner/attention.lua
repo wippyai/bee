@@ -113,20 +113,24 @@ function M.attend(state: State, event: {[string]: unknown})
                 node_state.broadcast(state, {kind = "attention", id = id, alert = alert, changed = true})
             end
         end
-    elseif event.kind == "application.applied" and type(data.component) == "string" then
+    elseif event.kind == "application.applied" then
+        local applied, applied_error = bounds.ids(data.applications, true)
+        if not applied then
+            logger:error("Applied applications are malformed", {error = applied_error})
+            return
+        end
         node_state.refresh(state)
         apps.update_instances(state)
-        local prefix = tostring(data.component) .. ":"
         -- A window of an older revision restarts in place.
         local running: {[string]: boolean} = {}
         for _, instance in pairs(state.instances) do
-            if instance.workspace == workspace_id and instance.app:sub(1, #prefix) == prefix then
+            if instance.workspace == workspace_id and bounds.member(instance.app, applied) then
                 running[instance.app] = true
             end
         end
         for _, app in ipairs(state.installed_apps) do
             local id = app.id
-            if type(id) == "string" and id:sub(1, #prefix) == prefix and not running[id] then
+            if type(id) == "string" and bounds.member(id, applied) and not running[id] then
                 local approval_id = type(data.approval_id) == "string" and data.approval_id or nil
                 present(state, workspace_id, id, {}, approval_id and {count = 0, title = app.title .. " installed", approval_id = approval_id, installed = true} or nil)
             end

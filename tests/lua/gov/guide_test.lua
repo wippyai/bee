@@ -42,7 +42,7 @@ local function define_tests()
 
         test.it("names different opening steps for applications and drivers", function()
             local app_steps, app_open = guide.delivery_steps("hello")
-            test.eq(app_open, "Start -> Apps")
+            test.eq(app_open, "Start")
             test.is_true(#app_steps >= 2)
             local drv_steps, drv_open = guide.delivery_steps("driver.stub")
             test.eq(drv_open, "Agents")

@@ -257,8 +257,11 @@ function M.reconcile(slot: admission.Slot, opts: ReconcileOptions?): (Outcome?, 
         preserve_previous(patch, row, wanted)
         local updated, cas_err = store.cas_install(slot, gen, patch, cas_opts_for(lease, cfg, effect_expect))
         if not updated then return nil, cas_err end
+        -- An approved change opens its applications on the workspace's shown desktops.
         if pending_approval then
-            pcall(events.send, "bee.attention", "install.applied", {workspace_id = slot.workspace, slot = slot.name, artifact = wanted})
+            local sent, send_error = events.send("bee.attention", "application.applied", slot.workspace,
+                {applications = live_review.applications, approval_id = pending_approval})
+            if not sent then log:error("Applied applications were not announced", {slot = slot.name, error = tostring(send_error)}) end
         end
         return {install = updated, phase = "installed"}, nil
     end)

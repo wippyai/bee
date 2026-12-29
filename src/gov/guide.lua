@@ -90,11 +90,12 @@ end
 
 function M.delivery_steps(slot_name: string?): ({string}, string)
     local is_driver = type(slot_name) == "string" and (slot_name :: string):sub(1, 7) == "driver."
-    local opening = is_driver and "Agents" or "Start -> Apps"
+    local opening = is_driver and "Agents" or "Start"
     return {
         "approve it in Needs you, which opens on the person's desktop and lists the permissions and database migrations it adds",
         "Bee installs it once approved; Library shows installed versions and their history",
-        "open it from " .. opening,
+        is_driver and "open it from Agents"
+            or "Bee opens it on the desktops shown for the workspace; open it again from Start",
     }, opening
 end
 

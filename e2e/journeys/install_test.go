@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -94,6 +95,24 @@ func (a *author) deliver(t *testing.T, version, entries string) map[string]any {
 		"version": version, "snapshot_digest": frozen["digest"]})
 }
 
+// tabbed holds when the bar has a window titled title.
+func tabbed(title string) term.Predicate {
+	return term.Where("a window tab "+title, func(s term.Snapshot) bool {
+		return slices.ContainsFunc(ui.TopBar(s).Tabs, func(tab ui.Tab) bool { return tab.Title == title })
+	})
+}
+
+// approveInstall approves the open request. The approved application opens by
+// itself behind Needs you, and shows its window once that closes.
+func (j *journey) approveInstall(t *testing.T, d *bee.Display, app string, shows ...string) {
+	t.Helper()
+	j.do(t, d, "approve, and "+app+" opens", key(d, "a"), tabbed(app))
+	j.see(t, d, "the request is decided", ui.WindowShows("Needs you", "Approved by you"))
+	j.closeWindow(t, d)
+	j.see(t, d, "the window of "+app+" shows", ui.WindowShows(app, shows...))
+	j.closeWindow(t, d)
+}
+
 // use opens the installed application, adds two jars and deletes one.
 func (j *journey) use(t *testing.T, d *bee.Display) {
 	t.Helper()
@@ -136,7 +155,7 @@ func TestInstallPath(t *testing.T) {
 	a.deliver(t, "0.1.0", pantry(t, pantryDatabase))
 	j.review(t, d, "Install Pantry", "Install Pantry 0.1.0", "app-author · this bee", "It can",
 		"Use an isolated application database named pantry", "For this version in this workspace")
-	j.approve(t, d)
+	j.approveInstall(t, d, "Pantry", "PANTRY LIST", "0 in stock")
 	j.startOffers(t, d, "Pantry", true)
 	j.use(t, d)
 
@@ -144,7 +163,7 @@ func TestInstallPath(t *testing.T) {
 	a.deliver(t, "0.2.0", pantry(t, pantryDatabase, pantryFiles))
 	card := j.review(t, d, "Install Pantry", "Install Pantry 0.2.0", "Now also ◆ Read workspace files under recipes")
 	j.check(t, d, "the update lists only what it adds", card, onlyAdds(card, "database"))
-	j.approve(t, d)
+	j.approveInstall(t, d, "Pantry", "PANTRY LIST", "0 in stock")
 	j.startOffers(t, d, "Pantry", true)
 
 	j.run.Record.Phase("remove")

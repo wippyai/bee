@@ -1,36 +1,30 @@
--- MIT. The carrier checkpoint: everything a replacement carrier needs to
--- continue from acknowledged output without a second look at the bytes. What
--- the attempt runs is in its spec, never here.
+-- MIT. The carrier checkpoint: what a replacement carrier needs to continue from
+-- acknowledged output. The attempt's spec holds what runs.
 local bounds = require("bounds")
 local canonical = require("canonical")
 local driver_types = require("driver_types")
 local M = {}
 M.REVISION = "bee.carrier.checkpoint@1"
--- Carry bytes per stream: a frame the carrier cannot checkpoint is never
--- acknowledged, so the framing bound equals this.
+-- Carry bytes per stream; the framing bound equals this.
 M.MAX_CARRY_BYTES = 16384
 M.MAX_PENDING_WRITES = 8
 M.MAX_PENDING_WRITE_BYTES = 65536
 M.MAX_PERMISSIONS = 4
--- A prompt quotes what the provider asked, which its stream frame bounds.
+-- A prompt quotes the provider's request, bounded by its stream frame.
 M.MAX_PROMPT_BYTES = 65536
 M.MAX_NORMALIZER_STATE_BYTES = 32768
 M.MAX_TERMINAL_BYTES = 8192
 type Object = {[string]: unknown}
--- Where a partly committed envelope stands: events before events_committed
--- are in the thread; the rest are re-derived from the carry on resume.
+-- Events before events_committed are in the thread; the rest re-derive from the carry.
 type EventCursor = {envelope_index: integer, events_committed: integer}
--- A write whose intent is committed and whose acceptance is not yet
--- recorded; a resuming carrier asks the runner before deciding.
+-- A committed write intent awaiting acceptance; a resuming carrier asks the runner.
 type PendingWrite = {write_id: string, input_digest: string, data: string, dispatched: boolean}
--- consumed: an approved effect consumed at the owner; declined: a denial or
--- expiry answered without any effect, never an authorization to act.
+-- consumed: an approved effect consumed at the owner; declined: a denial or expiry
+-- answered without effect.
 type PermissionPhase = "intended" | "requested" | "decided" | "consumed" | "declined" | "written" | "acknowledged" | "closed"
 type PermissionDecision = "approved" | "denied" | "expired" | "withdrawn"
--- One permission exchange from the request the harness emitted to the
--- response the carrier wrote: every key is derived once and kept, so a
--- replacement asks the approval owner and the runner about the same
--- request, effect and write rather than inventing new ones.
+-- One permission exchange; keys derive once so a replacement asks about the same
+-- request, effect and write.
 type Permission = {lease_ref: string?,
     permission_request_id: string,
     correlation_id: string,
@@ -59,24 +53,19 @@ type Checkpoint = {
     event_cursor: EventCursor?,
     normalizer_state: Object?,
     terminal: driver_types.Terminal?,
-    -- stream_ended: the terminal was derived from the end of stdout, not
-    -- read from an envelope, so it decides only after exit and the drain.
+    -- The terminal was derived from end of stdout, so it decides after exit and drain.
     stream_ended: boolean?,
-    -- A frame exceeded the runner's unacknowledged window. Skip to its
-    -- newline after restart without retaining unbounded partial bytes.
+    -- A frame over the unacknowledged window is skipped to its newline after restart.
     dropping_stdout: boolean?,
     hint_subscription: string?,
     output: Output?,
-    -- input_closed: the owner closed the child's stdin after settlement;
-    -- a recovered carrier never writes to that session again.
+    -- The owner closed stdin after settlement; a recovered carrier writes no more.
     input_closed: boolean?,
-    -- gateway_binding: the gateway binding this attempt was admitted under;
-    -- an identifier, never a token.
+    -- The gateway binding the attempt was admitted under; an identifier.
     gateway_binding: string?,
 }
 type AttemptState = "prepared" | "running" | "ended"
--- An attempt as its thread keeps it: its carrier's fence, and what the last
--- one stored.
+-- An attempt as its thread keeps it: carrier fence and last stored state.
 type Claim = {attempt_id: string, carrier_epoch: integer, checkpoint_revision: integer, checkpoint: Checkpoint?,
     attempt_state: AttemptState, open_turn_id: string?}
 local function bounded_object(value: unknown, label: string, maximum: integer): (Object?, string?)
@@ -207,8 +196,7 @@ local function output(value: unknown): Output?
     if value == "truncated" then return "truncated" end
     return nil
 end
--- decode reads a stored checkpoint. A carrier acts on every field of it, so
--- one that is damaged or of another shape is refused whole.
+-- A damaged or unknown-shape checkpoint is refused whole.
 local function decode(value: unknown): (Checkpoint?, string?)
     local object = bounds.object(value)
     if not object then return nil, "it must be an object" end
@@ -255,8 +243,7 @@ local function decode(value: unknown): (Checkpoint?, string?)
         event_cursor = cursor, normalizer_state = state, terminal = terminal, stream_ended = stream_ended, dropping_stdout = dropping_stdout,
         hint_subscription = hint_subscription, output = streams, input_closed = input_closed, gateway_binding = gateway_binding}, nil
 end
--- stored reads what the threads answer about an attempt and its checkpoint,
--- whether a carrier claimed it yet or not.
+-- The threads' answer about an attempt and its checkpoint, claimed or not.
 function M.stored(value: unknown, attempt_id: string): (Claim?, string?)
     local object = bounds.object(value)
     if not object or object.attempt_id ~= attempt_id then return nil, "the thread answered for another attempt" end
@@ -275,16 +262,14 @@ function M.stored(value: unknown, attempt_id: string): (Claim?, string?)
     end
     return {attempt_id = attempt_id, carrier_epoch = epoch, checkpoint_revision = revision, checkpoint = point, attempt_state = attempt_state, open_turn_id = open_turn_id}, nil
 end
--- claimed reads the threads' answer to a claim, which gave this carrier an
--- epoch of its own.
+-- The threads' answer to a claim that gave this carrier its epoch.
 function M.claimed(value: unknown, attempt_id: string): (Claim?, string?)
     local claim, invalid = M.stored(value, attempt_id)
     if not claim then return nil, invalid end
     if claim.carrier_epoch < 1 then return nil, "carrier claim names no epoch" end
     return claim, nil
 end
--- TurnPermissions is what the permission hook of a turn keeps between its
--- answers: the plan they were asked under and how far each came.
+-- Permission hook state of a turn: the plan and each exchange's progress.
 type TurnPermissions = {plan_digest: string, permissions: {Permission}}
 function M.turn_permissions(value: unknown, plan_digest: string): (TurnPermissions?, string?)
     if value == nil then return {plan_digest = plan_digest, permissions = {}}, nil end

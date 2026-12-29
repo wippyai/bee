@@ -19,8 +19,7 @@ type IO = {
 }
 type Exchange = placement_types.Exchange
 type Selection = placement_types.Selection
--- The host's choices for one selection, read once from one registry snapshot.
--- Every later step of a start takes them from here.
+-- One selection's host choices from one snapshot, reused by every start step.
 type Choice = {
     selection: Selection,
     binding: classify.Binding,
@@ -36,7 +35,7 @@ type Choice = {
     hooks: {string},
     writable_roots: writable_roots.Declaration?,
 }
--- What admission obtained for one start; planning freezes it into the spec.
+-- What admission obtained; planning freezes it.
 type Request = {
     title: string,
     request_key: string,
@@ -53,7 +52,7 @@ type Request = {
     session_ref: string?,
     account_ref: string?,
     resume_ref: string?,
-    -- What the session's previous attempt leaves to this one.
+    -- What the previous attempt leaves.
     resume: {attempt_id: string, conversation: string?, private_home: boolean}?,
     working_directory: string?,
     secrets: {credential_protocol.Secret},

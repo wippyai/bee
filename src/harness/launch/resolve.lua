@@ -1,8 +1,6 @@
--- MIT. Launch resolution. One pinned registry snapshot answers everything a
--- start needs from the host: resolve previews a definition or saved profile
--- with no effects and returns the plan every later step takes as it is;
--- choose reads the host's choices for one driver, profile and policy;
--- standing says whether a running session's choices still hold.
+-- MIT. Launch resolution from one registry snapshot: resolve previews a plan
+-- without effects, choose reads host choices and standing checks a running
+-- session's choices.
 local ctx = require("ctx")
 local funcs = require("funcs")
 local registry = require("registry")
@@ -46,14 +44,11 @@ type Plan = {trait_ceiling: {string}?, spawn_overrides: profiles.Overrides?,
     title: string,
     definition_ref: string,
     definition: definition.Definition,
-    -- The overrides a request may make: the definition's own, with workdir,
-    -- thread and placement kept only where the launch policy admits them too.
+    -- The definition's overrides; workdir, thread and placement need the policy too.
     overrides: {string},
     catalog_generation: integer,
     mode: string,
     plan_digest: string,
-    -- The admitted framework agent closure, pinned by digest, when the
-    -- launch names an agent.
     agent_ref: string?,
     spec_digest: string?,
     agent_tools: {string}?,
@@ -69,7 +64,6 @@ local function read_definition(pinned: catalog.Pinned, definition_ref: string): 
     if not entry then return nil, "launch definition " .. definition_ref .. " is not in the registry" end
     return definition.decode(definition_ref, entry)
 end
--- The bindings this host can use, as one catalog generation reads them.
 local function usable_binding(pinned: catalog.Pinned, binding_ref: string): (classify.Binding?, Fault?, integer)
     local snapshot, snapshot_error = catalog.read(pinned, nil, binding_ref)
     if not snapshot then return nil, {code = "UNAVAILABLE", message = snapshot_error or "catalog"}, 0 end
@@ -85,7 +79,6 @@ local function usable_binding(pinned: catalog.Pinned, binding_ref: string): (cla
     end
     return nil, {code = "UNAVAILABLE", message = "binding " .. binding_ref .. " is not usable on this host"}, snapshot.generation
 end
--- The typed data of a registry entry of one type.
 local function typed_entry(pinned: catalog.Pinned, label: string, ref: string, entry_type: string): (Object?, string?)
     local entry = catalog.entry(pinned, ref)
     if not entry then return nil, label .. " " .. ref .. " is not in the registry" end
@@ -94,9 +87,7 @@ local function typed_entry(pinned: catalog.Pinned, label: string, ref: string, e
     if not data then return nil, label .. " " .. ref .. " has invalid data" end
     return data, nil
 end
--- The permission exchange a policy enables: the profile's own adapter and
--- answer transport, and the acceptance record that matches this snapshot's
--- binding, profile, adapter and proof fixture.
+-- The profile's adapter and transport with this snapshot's matching acceptance record.
 local function permission_exchange(pinned: catalog.Pinned, launch_policy: policy_types.Policy, binding: classify.Binding,
     profile: classify.Profile, descriptor: descriptors.Descriptor?): (Exchange?, string?)
     local declared = launch_policy.permission_exchange
@@ -132,10 +123,7 @@ end
 local function refused(code: string, message: string?): (Choice?, Fault?)
     return nil, {code = code, message = message or "launch choice is unavailable"}
 end
--- choose: everything the host declares for one driver, profile and policy
--- under the selected preferences, from one snapshot. The policy decode of a
--- selection that is not admitted reports POLICY, whose meaning is the
--- caller's.
+-- POLICY for a refused selection; the caller gives it meaning.
 function M.choose(pinned: catalog.Pinned, selection: Selection, known: classify.Binding?): (Choice?, Fault?)
     local binding, binding_fault = known, nil
     if not binding then binding, binding_fault = usable_binding(pinned, selection.binding_ref) end
@@ -185,8 +173,7 @@ function M.choose(pinned: catalog.Pinned, selection: Selection, known: classify.
         hooks = driver_resolver.select_hooks(declared, launch_policy.gateway_hooks), writable_roots = roots}, nil
 end
 type Selected = {grant_id: string, profile_id: string, revision: integer, profile: profiles.Profile}
--- The reasons a person reads when a session's saved profile stops admitting
--- it, the same for its hooks, its restore and its session view.
+-- Why a session's saved profile stops admitting, shared by hooks, restore and view.
 local PROFILE_DELETED = "The saved profile this session uses was deleted; start a new session."
 local function profile_authority(state: unknown): string
     return "The saved profile's authority is " .. tostring(state) .. "; approve it again, then restart this session."
@@ -204,8 +191,7 @@ local function saved_record(workspace: string, id: string): ({[string]: unknown}
     if not value or value.workspace_id ~= workspace or value.profile_id ~= id then return nil, M.fail("UNAVAILABLE", "saved profile identity differs") end
     return value, nil
 end
--- The saved profile a start names; no revision selects its current one, as a
--- resumed session does.
+-- No revision selects the current one.
 local function selected_profile(workspace: string, id: string, revision: integer?, definition_ref: string): (Selected?, Reply?)
     local value, refused = saved_record(workspace, id)
     if not value then return nil, refused end
@@ -222,11 +208,8 @@ end
 local function with_authority(value: profiles.LaunchPreferences, grant_id: string): placement_types.Preferences
     return {context = value.context, requestable = value.requestable or {}, active_traits = value.active_traits or {}, authority_grant_id = grant_id, docker_overrides = value.docker_overrides, home = value.home, bee = value.bee, options = value.options, mcp_tools = value.mcp_tools, instructions = value.instructions}
 end
--- agent_preferences: the carrier preferences for one admitted agent closure.
--- The run offers exactly the closure's tool aliases through the gateway and
--- carries its composed prompt and context as instructions; a saved profile
--- may narrow neither outward. The host-approved model mapping owns the
--- model option.
+-- The run offers the closure's tools and instructions; a saved profile may only
+-- narrow them, and the host model mapping owns the model.
 local function agent_preferences(selected: Selected?, closure: agent_resolver.Closure, checked: agent_resolver.Checked,
     launch_policy: policy_types.Policy, profile_instructions: boolean): (placement_types.Preferences?, Reply?)
     local options: {[string]: string | number | boolean} = {}
@@ -257,8 +240,7 @@ local function agent_preferences(selected: Selected?, closure: agent_resolver.Cl
     end
     return {context = selected and selected.profile.context or nil, requestable = selected and selected.profile.requestable or nil, active_traits = selected and selected.profile.active_traits or nil,authority_grant_id = selected and selected.grant_id or nil,bee = selected and selected.profile.bee or nil, options = options, mcp_tools = closure.tool_names, instructions = instructions}, nil
 end
--- configuration: the inputs the host fixes for the driver's configuration of
--- one choice, with the listener the launch reaches in its placement's scope.
+-- Host inputs for one choice's driver configuration and its listener.
 function M.configuration(choice: Choice, action_id: string, scope: string?): (configuration_types.Request?, string?)
     local launch_policy = choice.policy
     local tools, hooks = launch_policy.gateway_tools, choice.hooks
@@ -281,8 +263,7 @@ function M.configuration(choice: Choice, action_id: string, scope: string?): (co
         option_values = launch_policy.prepare_options, instructions = launch_policy.instructions, instruction_builder = launch_policy.instruction_builder,
         gateway = gateway, fixture = launch_policy.fixture}, nil
 end
--- narrowed applies a start's overrides to its saved profile, inside the
--- profile's own traits and the traits its parent holds.
+-- Overrides narrow within the profile's and parent's traits.
 local function narrowed(selected: Selected, requested: profiles.Overrides, parent: {string}?): (Selected?, Reply?)
     local profile = assert(profiles.profile(selected.profile))
     local allowed: {[string]: boolean} = {}
@@ -310,8 +291,7 @@ local function narrowed(selected: Selected, requested: profiles.Overrides, paren
     end
     return {grant_id = selected.grant_id, profile_id = selected.profile_id, revision = selected.revision, profile = profile}, nil
 end
--- unsaved_preferences: a start without a saved profile that names traits or
--- context, or runs under a parent, stays inside the policy's own surface.
+-- Without a saved profile, overrides or a parent stay inside the policy surface.
 local function unsaved_preferences(host: policy_types.Policy, requested: profiles.Overrides, parent: {string}?, base: placement_types.Preferences?): (placement_types.Preferences?, Reply?)
     local surface = host.gateway_surface or {}
     local ceiling: {string} = {}
@@ -334,10 +314,8 @@ local function unsaved_preferences(host: policy_types.Policy, requested: profile
     return result, nil
 end
 type Agent = {closure: agent_resolver.Closure, checked: agent_resolver.Checked, preferences: placement_types.Preferences}
--- agent_route resolves the framework agent a definition or saved profile
--- names from this same snapshot, checks the driver's parity and measures the
--- closure's exact preferences. Its composed prompt and context travel through
--- the profile instruction channel, never as the caller's text.
+-- Resolves the named agent from this snapshot and checks driver parity; its
+-- prompt and context go through profile instructions.
 local function agent_route(pinned: catalog.Pinned, launch: definition.Definition, selected: Selected?, host: policy_types.Policy, policy_data: Object, driver_id: string): (Agent?, Reply?)
     local ref = selected and selected.profile.agent_ref or launch.agent_ref
     if not ref then return nil, nil end
@@ -360,8 +338,7 @@ local function agent_route(pinned: catalog.Pinned, launch: definition.Definition
     if not preferences then return nil, preferences_refused end
     return {closure = closure, checked = route, preferences = preferences}, nil
 end
--- effective_view is the profile a start runs as: its own values, with what
--- the policy and the driver's declared options decide.
+-- The profile's values as the policy and driver options decide.
 local function effective_view(launch: definition.Definition, selected: Selected?, requested: profiles.Overrides, preferences: placement_types.Preferences?, choice: Choice, private_home: boolean): (profiles.Profile?, string?)
     local launch_policy = choice.policy
     local view: profiles.Profile = selected and assert(profiles.profile(selected.profile)) or {
@@ -465,8 +442,7 @@ function M.resolve_pinned(pinned: catalog.Pinned, launch: definition.Definition,
         return nil, M.fail(fault.code == "POLICY" and refusal_code or fault.code, fault.message)
     end
     local placement, launch_policy = choice.placement_binding, choice.policy
-    -- A container shares no home with the host, so its CLI login travels as
-    -- the definition's Docker credentials.
+    -- A container shares no home with the host, so login travels as Docker credentials.
     local private_home = private_default
     if place and place.kind == "native" then private_home = place.home == "private" end
     launch.credentials = definition.credential_names(launch, placement.placement_kind, private_home)
@@ -487,8 +463,7 @@ function M.resolve_pinned(pinned: catalog.Pinned, launch: definition.Definition,
             end
         end
     end
-    -- A listed profile needs a host-selected executable; the driver names
-    -- which one when it prepares, and the policy binds that exact name.
+    -- A listed profile needs a host-selected executable under the driver's name.
     local has_absolute_executable = placement.placement_kind == "docker"
     for _, executable in pairs(launch_policy.executables) do
         if executable:sub(1, 1) == "/" then has_absolute_executable = true end
@@ -516,8 +491,7 @@ function M.resolve_pinned(pinned: catalog.Pinned, launch: definition.Definition,
         agent_ref = agent and agent.closure.ref or nil, spec_digest = agent and agent.closure.digest or nil, agent_tools = agent and agent.closure.tool_names or nil,
         agent_model = agent and agent.checked.model or nil, declined_tuning = agent and agent.checked.declined or nil, choice = choice}, nil
 end
--- A caller composing a larger host plan retains the same snapshot for its
--- other declarations.
+-- Callers composing a larger plan reuse the same snapshot.
 function M.read(pinned: catalog.Pinned, definition_ref: string, mode: string?): (Plan?, Reply?)
     local launch, definition_error = read_definition(pinned, definition_ref)
     if not launch then return nil, M.fail("NOT_FOUND", definition_error or "definition") end
@@ -537,8 +511,7 @@ function M.resolve(definition_ref: string, mode: string?, workspace: string?, sa
     if not launch then return nil, M.fail("NOT_FOUND", definition_error or "definition") end
     return M.resolve_pinned(pinned, launch, mode, selected, spawn_overrides)
 end
--- The admitted facts a window session keeps for its current attempt. Its
--- hooks are judged under them until its carrier starts again.
+-- A window session's admitted facts, judging its hooks until the carrier restarts.
 type SessionAdmission = {definition: string, plan_digest: string, driver_binding_ref: string, provider: string,
     profile_id: string, effective_profile: profiles.Profile?, profile_digest: string?, overrides: profiles.Overrides?,
     saved_profile_id: string?, saved_profile_revision: integer?, placement_methods: {[string]: string}, trait_ceiling: {string}?, authority: authority.Authority}
@@ -552,12 +525,8 @@ function M.session_admission(plan: Plan): SessionAdmission
 end
 type Standing = {definition_ref: string, binding_ref: string, profile_id: string, workspace_id: string,
     saved_profile_id: string?, saved_profile_revision: integer?}
--- stands is why the choices a session runs under stop admitting it, as the
--- step the person takes: a removed launch definition, an unusable driver, a
--- deleted saved profile or inactive profile authority. A running carrier
--- also refuses a definition that selects another driver profile and a saved
--- profile past its admitted revision; a resumed carrier is admitted under
--- the definition's driver and the profile's current revision.
+-- Why the choices stop admitting a session, as the person's next step. A running
+-- carrier also refuses another driver profile or a later profile revision.
 local function stands(pinned: catalog.Pinned, definition_ref: string, workspace: string, saved_id: string?, running: Standing?): (definition.Definition?, string?)
     local launch = read_definition(pinned, definition_ref)
     if not launch then return nil, "This session's launch definition " .. definition_ref .. " is no longer installed; start a new session." end
@@ -578,9 +547,7 @@ local function stands(pinned: catalog.Pinned, definition_ref: string, workspace:
     end
     return launch, nil
 end
--- standing: a running session's admission stands while the choices it was
--- admitted under hold. Changed measurements of the same choices, as an
--- upgrade makes, leave it standing; they apply when its carrier next starts.
+-- Changed measurements of the same choices keep standing until the next start.
 function M.standing(admitted: Standing): (definition.Definition?, catalog.Pinned?, string?)
     local pinned, pin_error = catalog.pin()
     if not pinned then return nil, nil, pin_error or "pin the registry" end
@@ -588,8 +555,7 @@ function M.standing(admitted: Standing): (definition.Definition?, catalog.Pinned
     if not launch then return nil, nil, refusal end
     return launch, pinned, nil
 end
--- resumable is why a session whose carrier is gone cannot resume under its
--- definition and saved profile, or nil when it can.
+-- Why a carrierless session cannot resume, or nil.
 function M.resumable(definition_ref: string, workspace: string, saved_id: string?): string?
     local pinned, pin_error = catalog.pin()
     if not pinned then return pin_error or "pin the registry" end

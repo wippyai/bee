@@ -1,9 +1,6 @@
--- MIT. The one entry that starts an agent. It decodes the request once and
--- looks for its key before it reads anything that can change, so a retry
--- answers with the attempt it made whatever changed since. A new start is
--- resolved under today's policy, obtains its grants and is recorded as one
--- row with everything it runs. The caller receives ids; every later step is
--- given the attempt id and reads the row.
+-- MIT. The one agent start entry: decodes the request and looks up its key first,
+-- so a retry answers its attempt. A new start resolves under today's policy,
+-- obtains grants and records one row; later steps read it by attempt id.
 local registry = require("registry")
 local process = require("process")
 local security = require("security")
@@ -24,16 +21,14 @@ local docker = require("docker")
 local M = {}
 type Request = part_request.Request
 type Reply = resolution.Reply
--- Started names one start. mode is how the carrier of a batch or session
--- agent begins: open, resume, or settled when it already ended; a window is
--- opened by the process that owns its terminal.
+-- mode: how a batch or session carrier begins (open, resume, settled); windows are
+-- opened by their terminal's process.
 type Started = {thread_id: string, action_id: string, attempt_id: string, session_ref: string?, mode: string?, carrier: string?, started_at: string?}
 M.CARRIER = "bee.harness.service:carrier"
 M.CARRIER_HOST_REF = "bee.harness.env:carrier_host_ref"
 local fail = resolution.fail
 local call = admission.call
--- record freezes what admission obtained into the attempt's row, which two
--- starts under one key share.
+-- Two starts under one key share the row.
 function M.record(caller: harness_types.IO, request: harness_types.Request, digest: string, prompt: string?, progress: string?): Reply?
     local spec, plan_error = planning.plan(caller, request, prompt)
     if not spec then return fail("UNAVAILABLE", plan_error or "the launch could not be planned") end
@@ -46,7 +41,6 @@ function M.record(caller: harness_types.IO, request: harness_types.Request, dige
     end
     return nil
 end
--- waiting is the message a window's agent starts with, when one waits.
 local function waiting(session: string?): (string?, Reply?)
     if not session then return nil, nil end
     local value, refused = call("bee.threads.sessions.binding:launch_prompt", {session = session})
@@ -69,7 +63,6 @@ local function create(request: Request, digest: string): (Started?, Reply?)
     if refused then return nil, refused end
     return {thread_id = admitted.thread_id, action_id = admitted.action_id, attempt_id = admitted.attempt_id, session_ref = admitted.session_ref, mode = plan.mode}, nil
 end
--- recorded is what this requester already started under a key.
 local function recorded(request: Request, digest: string): (Started?, Reply?)
     local spec, refused = native.recorded(request.request_id, digest)
     if not spec then return nil, refused end
@@ -84,8 +77,7 @@ local function carrier_host(): (string?, Reply?)
     if not target or target.kind ~= "process.host" then return nil, fail("UNAVAILABLE", "carrier process host is unavailable") end
     return host, nil
 end
--- carry starts the carrier of an agent that has no window. It outlives this
--- call; whoever routes the launch monitors it.
+-- The carrier outlives this call.
 local function carry(started: Started): Reply
     local value, refused = call(admission.THREADS .. ":checkpoint", {thread_id = started.thread_id, attempt_id = started.attempt_id})
     if not value then return refused or fail("UNAVAILABLE", "the thread did not answer for the attempt") end
@@ -104,7 +96,7 @@ local function carry(started: Started): Reply
     end
     return {ok = true, error = nil, value = started}
 end
--- digest measures what was asked. Where progress is shown is no part of it.
+-- Progress destination is excluded.
 function M.digest(request: Request): (string?, string?)
     local asked: {[string]: unknown} = {}
     for name, field in pairs(request) do if name ~= "progress_recipient" then asked[name] = field end end

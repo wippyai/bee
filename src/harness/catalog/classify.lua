@@ -1,6 +1,4 @@
--- MIT. Pure classification of driver bindings and their profile
--- declarations. No registry, no time: the catalog hands in what it read and
--- gets back what is compatible, what is not, and why.
+-- MIT. Pure classification of driver bindings and profiles.
 local vocabulary = require("vocabulary")
 local bounds = require("bounds")
 local canonical = require("canonical")
@@ -15,13 +13,11 @@ M.OPTIONAL_METHODS = {"locate"}
 type Input = {binding: vocabulary.Entry, declaration: vocabulary.Entry?, methods: {[string]: vocabulary.Entry?}, adapters: {[string]: vocabulary.Entry?}?, activated: boolean, observers: observers.Measurements?}
 local digest = canonical.digest
 
--- Compatibility follows the actual execution paths. Activation and authority
--- remain host-selected; test metadata cannot add a transport capability.
+-- Compatibility follows execution paths; activation and authority are host-selected.
 local function supported(mode: string, protocol: string): boolean
     if mode == "window" then return protocol == "pty" end
     return (mode == "batch" or mode == "session") and (protocol == "stream-json" or protocol == "native")
 end
--- Classifies one binding with everything the catalog resolved for it.
 function M.binding(input: Input): vocabulary.Binding
     local entry = input.binding
     local diagnostics: {string} = {}
@@ -152,7 +148,7 @@ function M.binding(input: Input): vocabulary.Binding
         binding_digest = {entry = binding_digest or "", scope = "entry"}, profile_digest = {entry = profile_digest, scope = "entry"},
         default_profile = default_profile, profiles = profiles, methods = mapped, state = state, activated = input.activated, diagnostics = diagnostics}
 end
--- Two compatible bindings with one driver_id are ambiguous: neither is usable.
+-- Two compatible bindings with one driver_id are both unusable.
 function M.disambiguate(bindings: {vocabulary.Binding}): {vocabulary.Binding}
     local seen: {[string]: {vocabulary.Binding}} = {}
     for _, item in ipairs(bindings) do

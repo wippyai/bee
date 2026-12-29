@@ -1,8 +1,5 @@
--- MIT. The Agent profile form: input, confirmations and drawing over the rows
--- fields lists; persistence belongs to profile_form.
--- The folder and thread choices read the workspace catalog's roots and
--- folders and the caller's own threads through the owner calls the state is
--- given; choosing either saves nothing until the profile is saved.
+-- MIT. The Agent profile form's input, confirmations and drawing; profile_form
+-- persists. Folder and thread choices read through the state's owner calls.
 local tty = require("tty")
 local appearance = require("appearance")
 local frame = require("frame")
@@ -22,12 +19,11 @@ type Object = {[string]: unknown}
 type Gesture = "enter" | "space" | "click" | "shortcut"
 type Ask = (string, Object) -> caller.Reply
 type Driver = fields.Driver
--- A thread row; thread_id nil is the new thread the launch opens.
+-- A nil thread_id is the new thread the launch opens.
 type ThreadRow = {thread_id: string?, title: string}
 type Threads = {items: {ThreadRow}, selected: integer, error: string?}
 type State = {fields: fields.State, selected: integer, status: string, confirmation: confirmation.State, ask: Ask,
     browsing: folder_picker.Picker?, threads: Threads?, list_offset: integer}
--- What Enter carries on with once the person confirms.
 local CONFIRMS: {[string]: string} = {["profile.consent"] = "save", ["profile.remove"] = "remove", ["profile.reset_home"] = "reset_home", ["docker.revoke"] = "revoke_docker"}
 local ACTION_KEYS: {[string]: string} = {["ctrl+r"] = "revoke_docker", ["ctrl+p"] = "advanced", ["ctrl+s"] = "save", ["ctrl+d"] = "remove"}
 
@@ -42,8 +38,7 @@ end
 local function docker(form: forms.Form): boolean
     return form.draft.placement ~= nil and form.draft.placement.kind == "docker"
 end
--- confirmed asks for the person's confirmation, and accepts it when the same
--- action comes again while it is open.
+-- A confirmation is accepted when the action repeats while open.
 local function confirmed(state: State, action: string, gesture: Gesture, title: string, question: string, extra: Object?): boolean
     local form = state.fields.form
     local target: Object = {profile_id = form.profile_id, revision = form.revision}
@@ -57,8 +52,7 @@ local function confirmed(state: State, action: string, gesture: Gesture, title: 
     state.status = opened and question .. (action == "profile.consent" and "\nEnter confirms; Esc cancels." or " Enter confirms; Esc keeps it.") or err or "Confirmation is unavailable"
     return false
 end
--- save takes the typed values into the draft, asks for the person's consent
--- to what the profile may reach, then stores the entered keys.
+-- Consent is asked before the entered keys are stored.
 local function save(state: State, gesture: Gesture): string?
     local form = state.fields.form
     if form.pending then return form.pending end
@@ -130,7 +124,7 @@ local function browse(state: State)
     folder_picker.apply_roots(picker, state.ask(intent.target, intent.request))
     state.browsing, state.list_offset = picker, 0
 end
--- The threads this Agent may write to: its own threads, the ones it belongs to.
+-- Threads this Agent owns or belongs to.
 local function choose_thread(state: State)
     local listed: Threads = {items = {{thread_id = nil, title = "New thread"}}, selected = 1, error = nil}
     local reply = state.ask(M.THREADS, {limit = M.THREAD_PAGE})
@@ -150,7 +144,7 @@ local function choose_thread(state: State)
     end
     state.threads, state.list_offset = listed, 0
 end
--- STEPS are the folder keys that may show other folders.
+-- Folder keys that may show other folders.
 local STEPS: {[string]: (folder_picker.Picker) -> boolean} = {pgdown = folder_picker.forward, pgup = folder_picker.backward, enter = folder_picker.open,
     backspace = folder_picker.up, left = folder_picker.up}
 local function browse_input(state: State, picker: folder_picker.Picker, event: tty.TTYEvent, drawn: frame.View)
@@ -180,7 +174,6 @@ local function thread_input(state: State, threads: Threads, event: tty.TTYEvent,
     local ok, err = editor.set(state.fields.form.draft, "thread", chosen.thread_id and {thread_id = chosen.thread_id} or nil)
     state.status, state.threads = ok and "" or err or "Thread is unavailable", nil
 end
--- type_into applies one key or paste to a text row.
 local function type_into(state: State, row: fields.Row, event: tty.TTYEvent): boolean
     if event.type == "paste" and #event.text + #(fields.typed(state.fields, row) or row.value) > row.limit then
         state.status = "Text exceeds " .. tostring(row.limit) .. " bytes"
@@ -197,7 +190,7 @@ local function type_into(state: State, row: fields.Row, event: tty.TTYEvent): bo
     local current = field or text_forms.text_new(row.value, "", row.limit, row.secret)
     local before = current.value
     if cleared then text_forms.text_set(current, "") elseif not text_forms.text_key(current, event) then return false end
-    -- Moving inside a key nobody typed leaves the stored key alone.
+    -- Moving in an untouched key leaves the stored one.
     if field or cleared or not row.secret or current.value ~= before then state.fields.text[row.id] = current end
     return current.value ~= before
 end
@@ -283,8 +276,7 @@ local function draw_threads(painter: frame.Painter, state: State, threads: Threa
     frame.footer(painter, text.bound(threads.error or state.status, 4096), THREAD_HINTS)
     return frame.view(painter)
 end
--- shown is a row as it reads: its label, then what was typed into it with the
--- cursor where the row is selected, or what stands there without it.
+-- Label, then input with cursor on the selected row, else the standing value.
 local function shown(state: State, row: fields.Row, selected: boolean): string
     if row.kind ~= "text" then return row.label end
     local typed = fields.typed(state.fields, row)

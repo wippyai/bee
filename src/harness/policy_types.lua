@@ -1,9 +1,8 @@
 local placement_types = require("placement_types")
 local configuration = require("configuration")
 
--- The host enables a permission exchange by naming the adapter, the
--- acceptance record and the proven fixture digest here; a production
--- policy may only name the adapter the profile itself pins.
+-- The host enables an exchange by naming adapter, acceptance and fixture digest;
+-- production policies pin the profile's adapter.
 type PermissionExchange = {adapter_ref: string, acceptance_ref: string, fixture_digest: string, approver_policy: string, ttl_ms: integer}
 type EnvironmentResolver = (string) -> (string?, string?)
 type Policy = {
@@ -26,18 +25,13 @@ type Policy = {
     environment: {[string]: string},
     host_environment: {[string]: string},
     allow_host_home: boolean,
-    -- gateway_tools names the gateway tools a launch under this policy is
-    -- admitted to; empty means the launch has no gateway binding.
+    -- Empty means no gateway binding.
     gateway_tools: {string},
     gateway_surface: {[string]: unknown}?,
-    -- agent_model_map approves framework agent models for this route: each
-    -- agent-declared model name maps to the driver model identifier the
-    -- launch carries. An agent model without a mapping is refused.
+    -- Maps agent model names to driver model ids; an unmapped model is refused.
     agent_model_map: {[string]: string},
-    -- agent_delegates lists the framework agent references a run under this
-    -- policy may delegate to. Empty means the run may delegate to nothing.
+    -- Empty means no delegation.
     agent_delegates: {string},
-    -- gateway_hooks names the hook events the launch reports to the gateway.
     gateway_hooks: {string},
     hook_command_ref: string?,
     fixture: boolean,

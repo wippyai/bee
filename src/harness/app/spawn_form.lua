@@ -8,8 +8,7 @@ local appearance = require("appearance")
 local profiles = require("profiles")
 local M = {}
 type State = {fields: {forms.TextField}, selected: integer, status: string, subject: string}
--- What the form asks: the fields a start may set over the profile; a folder
--- is asked as its root and its path.
+-- Fields a start may set over the profile; a folder is asked as root and path.
 type Asked = {id: string, title: string, limit: integer}
 local asked: {Asked} = {}
 for _, id in ipairs({"name", "role", "workdir", "worktree", "account", "resume_ref"}) do
@@ -19,7 +18,6 @@ for _, id in ipairs({"name", "role", "workdir", "worktree", "account", "resume_r
         asked[#asked + 1] = {id = "path", title = "Folder path (optional)", limit = 512}
     else asked[#asked + 1] = {id = id, title = field.title .. (id == "worktree" and " (optional: dedicated)" or " (optional)"), limit = field.limit or 512} end
 end
--- subject names the profile or driver the agent starts from.
 function M.new(subject: string): State
     local state: State = {fields = {}, selected = 1, status = "", subject = subject}
     for index, field in ipairs(asked) do state.fields[index] = forms.text_new("", "", field.limit, false) end

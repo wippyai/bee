@@ -12,9 +12,7 @@ local app_traits = require("app_traits")
 local gateway_surface = require("gateway_surface")
 local definition = require("definition")
 local M = {}
--- Terms are what the registry says about a profile: its agent definition, the
--- launch policy that definition names, its driver's CLI descriptor and the
--- limits of where it runs.
+-- What the registry says about a profile.
 type Terms = {definition: definition.Definition, policy: {[string]: unknown}, descriptor: descriptors.Descriptor, driver_name: string?, placement: {[string]: unknown}}
 function M.driver(pinned: registry.Snapshot, binding_ref: string): (descriptors.Descriptor?, string?, string?)
     local binding = driver_resolver.binding(pinned, binding_ref)
@@ -39,8 +37,7 @@ function M.terms(pinned: registry.Snapshot, definition_ref: string, binding_ref:
     if not placement then return nil, placement_error or "placement profile unavailable" end
     return {definition = decoded, policy = policy, descriptor = descriptor, driver_name = driver_name, placement = placement}, nil
 end
--- Offer is the traits a launch policy lets its agent hold, and the tools it
--- offers only through one of them.
+-- Traits and trait-gated tools of a launch policy.
 type Offer = {policy: {[string]: unknown}, traits: {[string]: boolean}, applications: boolean, consent: {[string]: string}}
 local function offer(pinned: registry.Snapshot, declared: {[string]: unknown}): (Offer?, string?)
     local policy, host, policy_error = gateway_surface.expand(pinned, declared, true)
@@ -72,8 +69,6 @@ end
 local function placement_ref(profile: protocol.Profile): string?
     return profile.placement and profile.placement.kind == "docker" and profile.placement.profile_ref or nil
 end
--- check reports why a profile is not whole: its definition and driver, the
--- traits it holds and the options its driver declares.
 function M.check(pinned: registry.Snapshot, profile: protocol.Profile): string?
     local terms, terms_error = M.terms(pinned, profile.definition_ref, profile.driver_binding_ref, placement_ref(profile))
     if not terms then return terms_error end
@@ -93,8 +88,7 @@ function M.check(pinned: registry.Snapshot, profile: protocol.Profile): string?
     local _, invalid = preferences.compile(terms.descriptor, nil, nil, selected.options, nil, nil, nil, terms.placement)
     return invalid
 end
--- ceiling reports what a profile asks beyond its launch policy; an agent also
--- stays inside the traits the policy offers and its own parent holds.
+-- An agent also stays inside the policy's traits and its parent's.
 function M.ceiling(pinned: registry.Snapshot, profile: protocol.Profile, parent: {string}?, person: boolean?): string?
     local terms, terms_error = M.terms(pinned, profile.definition_ref, nil, placement_ref(profile))
     if not terms then return terms_error end

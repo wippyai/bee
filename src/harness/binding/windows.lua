@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: MIT
--- The window constructor for each admitted placement binding. The Agents
--- app and the retained presentation executor open windows through this table.
+-- The window constructor per admitted placement binding, shared by the Agents app
+-- and the retained presentation executor.
 local native = require("window")
 local docker = require("docker_window")
 local M = {}

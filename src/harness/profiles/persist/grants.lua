@@ -49,8 +49,7 @@ function M.authorize(tx: sql.Transaction | sql.DB, workspace: string, configurat
     end
     return parent, nil
 end
--- trait_consents pins each active application trait of the saved profile to
--- the application revision and declaration the person saw when saving.
+-- Pins each application trait to the revision and declaration the person saw.
 local function trait_consents(configuration: unknown): {[string]: unknown}?
     local profile = bounds.object(configuration)
     local pinned: {[string]: unknown} = {}
@@ -72,8 +71,7 @@ function M.check_proposal_profile(profile: protocol.Profile): string?
     if person_only then return "DENIED: " .. person_only end
     return nil
 end
--- proposal_decision is the person's approval of exactly this new profile, read
--- in the transaction that saves it.
+-- Read in the saving transaction.
 function M.proposal_decision(tx: sql.Transaction, approval: string, workspace: string, input: protocol.Request, stored: {[string]: unknown}): (outcome.Decision?, string?)
     local profile = input.profile
     if not profile or input.expected_revision ~= 0 then
@@ -105,9 +103,7 @@ function M.proposal_decision(tx: sql.Transaction, approval: string, workspace: s
     if verify_error then return nil, "DENIED: " .. verify_error end
     return decision, nil
 end
--- save records the consent a saved revision rests on: the person's own write,
--- a delegated write under the grant the writer holds, or a request the person
--- approved.
+-- Consent rests on the person's write, a delegated grant or an approved request.
 function M.save(tx: sql.Transaction | sql.DB, owner: string, workspace: string, profile: string, revision: integer, configuration: unknown, actor: string, approving: grants.Grant?, decided: outcome.Decision?): (grants.Grant?, string?)
     local id = M.id(owner,workspace,profile,revision)
     local existing, read_error = grants.read(tx,id)
@@ -121,9 +117,7 @@ function M.save(tx: sql.Transaction | sql.DB, owner: string, workspace: string, 
         terms = {kind = "until_revoked", time_basis = "absolute"}, metadata = {profile_id = profile, profile_revision = revision},
         kind = "consent", source = "saved_profile", parent = parent, decided = decided, now = clock.milliseconds()})
 end
--- retire revokes the profile's consent grants. A routine edit keeps those a live
--- binding rests on (keep_live); the binding's end releases them. A removal
--- revokes all of them at once.
+-- keep_live keeps grants a live binding rests on; removal revokes all.
 function M.retire(tx: sql.Transaction | sql.DB, owner: string, workspace: string, profile: string, actor: string, preserving: string?, keep_live: boolean?): string?
     local retained: {[string]: boolean} = {}
     local ancestor = preserving

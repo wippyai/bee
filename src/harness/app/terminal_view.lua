@@ -11,8 +11,7 @@ local REVIEW = "bee.session.window.review"
 type Channel = channel.Channel
 function M.run(launch: client.Launch, session: string, input: tty.EventChannel,
     lifecycle: Channel<process.Event>, closes: Channel<process.Message>): (boolean, string?)
-    -- The owner sends the session's review right after it answers the
-    -- attach, so the viewer listens first.
+    -- The owner sends the review right after answering attach, so listen first.
     local reviews = assert(process.listen(REVIEW, {message = true}))
     local raw = presentation.attach({session = session})
     local err: string? = nil

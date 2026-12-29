@@ -1,7 +1,6 @@
 -- MIT. Text of the Agents screens as rows that fit.
 local tty = require("tty")
 local M = {}
--- lines breaks text into rows of at most room cells, at spaces where it can.
 function M.lines(value: string, room: integer): {string}
     local out: {string} = {}
     local width = math.floor(math.max(1, room))

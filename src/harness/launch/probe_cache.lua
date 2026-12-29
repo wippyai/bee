@@ -1,7 +1,5 @@
--- MIT. Probe outputs measured from a CLI's exact executable file. A version
--- or help probe depends only on that file version and its arguments, so its
--- output is recorded among the executable measurements with the file
--- identity and reused while a fresh stat reports the same identity.
+-- MIT. Caches version and help probes of an executable by file identity and
+-- arguments.
 local fs = require("fs")
 local env = require("env")
 local hash = require("hash")
@@ -22,10 +20,8 @@ local function executable(mode: integer): boolean
     return permissions % 2 == 1 or math.floor(permissions / 8) % 2 == 1 or math.floor(permissions / 64) % 2 == 1
 end
 
--- resolve finds the file the host executor runs for name: name itself when
--- it holds a slash, otherwise the first executable regular file named name on
--- the executor's PATH. Stat follows links, so an upgrade that repoints a link
--- changes the identity.
+-- A slashed name is used as is, else the first executable on the executor's PATH;
+-- stat follows links.
 function M.resolve(name: string): Resolved?
     local volume_ref = resources.host_files()
     if not volume_ref then return nil end
@@ -76,11 +72,8 @@ local function store(digest: string, path: string, identity: measurements.Identi
     db:release()
 end
 
--- measure returns the output and exit code of argv: the recorded measurement
--- of the same file version and arguments, otherwise a fresh capture, which
--- is recorded once it completes with an exit code from a file version that
--- held through the probe. home is part of the key because the probe runs
--- with it.
+-- A capture is recorded when it completes with an exit code and the file identity
+-- held. home is part of the key.
 function M.measure(argv: {string}, home: string?, capture: Capture): (string?, integer?, string?, boolean?)
     local started = seam.now("bee.harness.launch.measure"):unix_nano()
     local resolved = M.resolve(argv[1])

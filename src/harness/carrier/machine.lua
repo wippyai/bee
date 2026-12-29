@@ -1,8 +1,6 @@
--- MIT. The carrier machine: one structured attempt from its claim to its
--- receipt, expressed as steps over an injected IO so the same code runs in the
--- production process and under a test harness that stops it between steps.
--- Every durable fact lives in thread records, placement receipts and the
--- checkpoint; the machine keeps only what the checkpoint holds.
+-- MIT. The carrier machine: one structured attempt from claim to receipt over an
+-- injected IO, shared by production and the test harness. It keeps only what the
+-- checkpoint holds.
 local checkpoint = require("checkpoint")
 local records = require("records")
 local settle = require("settle")
@@ -35,9 +33,8 @@ local function structured(spec: Spec): string?
     if spec.mode ~= "window" and spec.protocol == "stream-json" then return nil end
     return "structured carrier requires a stream-json session or batch profile"
 end
--- start asks for the child of a bound attempt. A start that failed between
--- placement intent and placement start is asked again; placement answers for
--- the one it made. Gateway readiness is taken immediately before it.
+-- A start failed after intent is asked again and placement answers for it;
+-- gateway readiness comes right before.
 local function start(io: IO, session: Session): string?
     local binding = session.checkpoint.gateway_binding
     local unready = binding and part_gateway.ready(io, binding) or nil
@@ -71,10 +68,8 @@ function M.on_startup(io: IO, session: Session): (boolean, string?)
     if started_error then return false, started_error end
     return part_launch.observed(io, session, attempt)
 end
--- resume: a replacement carrier continues from the stored checkpoint under
--- a new epoch; the runner resends what the old carrier never acknowledged. A
--- live carrier commits until the claim fences it, and the claim answers with
--- the checkpoint as it left it.
+-- Continues from the checkpoint under a new epoch; the runner resends
+-- unacknowledged output and the claim fences a live carrier.
 function M.resume(io: IO, spec: Spec): (Session?, string?)
     local unfit = structured(spec)
     if unfit then return nil, unfit end
@@ -86,8 +81,7 @@ function M.resume(io: IO, spec: Spec): (Session?, string?)
     if not attempt then return nil, status_error end
     if attempt.start_failure then return nil, "failed start: " .. attempt.start_failure end
     if attempt.execution_state == "intended" then
-        -- The binding is admitted anew under this epoch, which supersedes
-        -- whatever the lost carrier admitted.
+        -- The new epoch's binding supersedes the lost carrier's.
         local err = part_launch.bind(io, session, {}) or start(io, session)
         if err then
             part_gateway.revoke(io, session.checkpoint.gateway_binding)
@@ -103,12 +97,9 @@ function M.resume(io: IO, spec: Spec): (Session?, string?)
         local exit = attempt.exit
         session.exit = {code = exit and exit.code or nil, signal = exit and exit.signal or nil, uncertain = attempt.exit_source == nil}
     end
-    -- A runner that still holds unacknowledged output or an unanswered
-    -- write outlives the child; attach reaches it while it lives. Once it
-    -- is gone nothing resends output past the checkpoint, no write can be
-    -- asked about, and settlement comes from the recorded exit after the
-    -- drain. A live reattachment requires placement's acknowledged, durable
-    -- runner fence.
+    -- Attach reaches a runner holding unacknowledged output while it lives. Once it
+    -- is gone, settlement comes from the recorded exit after the drain. Reattaching
+    -- requires placement's durable runner fence.
     local attached, attach_error = part_placement.attach(io, spec, session.epoch)
     if attached then
         session.runner = attached.runner
@@ -116,20 +107,16 @@ function M.resume(io: IO, spec: Spec): (Session?, string?)
         if started_error then return nil, started_error end
     else
         if not ended and attempt.execution_state ~= "uncertain" then return nil, attach_error end
-        -- Placement can prove neither exit nor presence and no runner
-        -- answers: the outcome is uncertain, the effect unknown, and
-        -- nothing is resent or rewritten.
+        -- Neither exit nor presence is provable: outcome uncertain, nothing resent.
         if not ended then session.exit = {code = nil, signal = nil, uncertain = true} end
         session.eof = {stdout = true, stderr = true}
-        -- Durable evidence stands: only an output state the checkpoint never
-        -- settled becomes unobserved.
+        -- An unsettled open output becomes unobserved.
         if session.output == "open" then session.output = "unobserved" end
     end
     step(io, "reattached")
     return session, nil
 end
--- attached: the runner names itself to the recipient of the current
--- generation; only that sender's traffic is honoured afterwards.
+-- Only the named runner of the current generation is honoured.
 function M.on_attached(session: Session, sender: string, message: placement_protocol.Attached): boolean
     if message.generation ~= session.epoch or message.attempt_id ~= session.spec.attempt_id then return false end
     session.runner = sender
@@ -148,15 +135,12 @@ end
 function M.drained(session: Session): boolean
     return session.eof.stdout and session.eof.stderr
 end
--- stop_session: the fallback end of a settled session, a cooperative stop
--- through placement, which keeps signal and cleanup authority.
 function M.stop_session(io: IO, session: Session): (string, string?)
     if session.exit or not session.runner then return "none", nil end
     local stopped, stop_error = part_placement.stop(io, session.spec)
     return stopped and "stopping" or "none", stop_error
 end
--- decide is how the turn ends by what was observed so far; nil while more may
--- still arrive.
+-- nil while more may arrive.
 local function decide(session: Session, drain_elapsed: boolean): settle.Settlement?
     if session.start_cancelled then return {outcome = "cancelled", reason = "explicit stop before child creation", exit_reconciled = false} end
     if session.start_failure then return {outcome = "failed", reason = session.start_failure, exit_reconciled = false} end
@@ -164,21 +148,13 @@ local function decide(session: Session, drain_elapsed: boolean): settle.Settleme
     return settle.decide({terminal = session.terminal, stream_ended = session.stream_ended, exit = session.exit, drained = M.drained(session) or (delivery_ended and drain_elapsed),
         exit_codes_trustworthy = false})
 end
--- ready_to_settle: the turn's outcome is decidable and no write is still
--- awaiting its answer, so a declared session end may run before the
--- settlement records end the attempt.
+-- Decidable with no write awaiting an answer.
 function M.ready_to_settle(session: Session, drain_elapsed: boolean): boolean
     return not session.settled and decide(session, drain_elapsed) ~= nil and (#session.checkpoint.pending_writes == 0 or drain_elapsed)
 end
--- end_session: a turn whose outcome is decided while the child still runs
--- ends the way the driver declared. A session that ends when stdin closes
--- has the closure committed to the checkpoint first, so a recovered
--- carrier never writes to it again, then placement closes stdin and the
--- outcome is on record; the caller awaits the exit within the policy
--- grace, and the cooperative stop remains the fallback. Every exchange is
--- closed by then, so no response is owed when stdin closes. Records are
--- committed only while the attempt is still open on the thread; a resumed
--- carrier finding a settled attempt ends the session without them.
+-- Ends a decided turn's live child as the driver declared: stdin closure is
+-- checkpointed first so a recovered carrier never writes, then the outcome is
+-- recorded and the exit awaited within grace, with cooperative stop as fallback.
 -- Returns "closed", "stopping" or "none".
 function M.end_session(io: IO, session: Session, record: boolean): (string, string?)
     if session.exit or not session.runner then return "none", nil end
@@ -194,9 +170,8 @@ function M.end_session(io: IO, session: Session, record: boolean): (string, stri
         local intended, intent_error = note("close_intended", nil)
         if not intended then return "none", intent_error end
     end
-    -- A refused closure with an observed exit needs no signal. A successful
-    -- closure remains recorded even if the child exits during the reply;
-    -- other refusals retain the stop fallback.
+    -- A refused closure with an observed exit needs no signal; other refusals keep the
+    -- stop fallback.
     local close_target = spec.placement_binding.methods.close_stdin
     if not close_target then return "none", "selected placement cannot close stdin" end
     local reply, reply_error = part_planning.reply_of(io.call(close_target, {attempt_id = spec.attempt_id}))
@@ -222,8 +197,8 @@ function M.end_session(io: IO, session: Session, record: boolean): (string, stri
     if not noted then return "none", note_error end
     return M.stop_session(io, session)
 end
--- close ends what the attempt held: its hooks, its gateway binding and, when
--- the placement can prove its scope, its child's home.
+-- Ends the attempt's hooks and binding, and its child's home when the placement
+-- proves scope.
 function M.close(io: IO, session: Session): (placement_types.Attempt?, string?)
     local binding_id = session.checkpoint.gateway_binding
     if part_gateway.takes_hooks(session) then
@@ -241,8 +216,7 @@ local function pending_write(session: Session, write_id: string): checkpoint.Pen
     end
     return nil
 end
--- One record per write and phase, with deterministic content: an accepted
--- write carries no reason, an uncertain one carries why.
+-- One record per write and phase with deterministic content.
 local function settle_write(io: IO, session: Session, write_id: string, uncertain: string?): (boolean, string?)
     part_output.forget_write(session, write_id)
     local committed, commit_error = part_output.commit(io, session, {control_record(session, write_id, uncertain and "uncertain" or "accepted", {reason = uncertain})})
@@ -261,9 +235,8 @@ function M.on_write_ack(io: IO, session: Session, sender: string, message: place
     if not from_runner(session, sender, message.generation) or not pending_write(session, message.write_id) then return true, nil end
     return settle_write(io, session, message.write_id, not message.accepted and (message.reason or "the runner refused the write") or nil)
 end
--- A resuming carrier asks the runner about every pending write; an answer
--- of accepted is recorded, an unknown write is dispatched for the first
--- time, and no answer at all leaves it uncertain.
+-- A resuming carrier asks the runner about pending writes: accepted is recorded,
+-- unknown is dispatched, no answer is uncertain.
 function M.reconcile_writes(io: IO, session: Session): (boolean, string?)
     local runner = session.runner
     if not runner then return doubt_writes(io, session, "no runner survived to answer") end
@@ -295,17 +268,14 @@ function M.settle(io: IO, session: Session, drain_elapsed: boolean): (settle.Set
     if session.settled then return session.settled, nil end
     local decision = decide(session, drain_elapsed)
     if not decision then return nil, nil end
-    -- Settling while the streams are still open, whether the carrier's own
-    -- deadline won or a terminal envelope arrived first, is incomplete
-    -- output; elapsed time never implies completeness.
+    -- Settling with open streams is incomplete output; elapsed time proves nothing.
     if session.output == "open" then session.output = "incomplete" end
     if session.output ~= "complete" then
         decision.reason = decision.reason .. "; output " .. session.output .. ", so the ended streams do not prove complete output"
     end
     local closed_all, close_error = M.close_exchanges(io, session, drain_elapsed)
     if close_error or not closed_all then return nil, close_error end
-    -- What the child reported before its end is committed before the turn
-    -- ends; anything queued after this is rejected at close.
+    -- Commits what the child reported before the turn ends; close rejects later hooks.
     local _, hooks_error = part_gateway.drain_hooks(io, session)
     if hooks_error then return nil, hooks_error end
     local terminal = session.terminal
@@ -313,9 +283,8 @@ function M.settle(io: IO, session: Session, drain_elapsed: boolean): (settle.Set
     if terminal and terminal.error then fault = terminal.error end
     if decision.outcome ~= "succeeded" and not fault then fault = {code = decision.outcome, message = decision.reason, retryable = false} end
     step(io, "terminal_received")
-    -- The output state is recorded before the turn ends, once per carrier
-    -- generation since each observed its own stretch: complete only when
-    -- both streams ended on their own; anything else is not complete output.
+    -- Output state is recorded once per carrier generation before the turn ends:
+    -- complete only when both streams ended.
     local spec = session.spec
     local state_record = records.control("bee.carrier.output", "output:" .. spec.attempt_id .. ":" .. tostring(session.epoch),
         {attempt_id = spec.attempt_id, state = session.output, attachment_generation = session.epoch})
@@ -327,7 +296,7 @@ function M.settle(io: IO, session: Session, drain_elapsed: boolean): (settle.Set
     session.settled = decision
     return decision, nil
 end
--- What this carrier can promise; the resource mode is the placement's.
+-- The placement owns the resource mode.
 function M.capabilities(): Object
     return {max_frame_bytes = M.MAX_FRAME_BYTES, max_records_per_commit = M.MAX_RECORDS_PER_COMMIT, max_checkpoint_bytes = 65536,
         max_pending_writes = checkpoint.MAX_PENDING_WRITES, max_pending_write_bytes = checkpoint.MAX_PENDING_WRITE_BYTES,

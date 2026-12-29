@@ -4,8 +4,7 @@ local uuid = require("uuid")
 local client = require("client")
 local confirmation = require("confirmation")
 local M = {}
--- terminal marks an app that renders a terminal emulator, which takes the
--- theme's terminal page colors.
+-- terminal marks an app that takes the terminal page colors of the theme.
 -- request_id is the owner's, the app's id returns in the answer; closing marks a
 -- before-close confirmation.
 type Dialog = {request_id: string, client_request_id: string, kind: string, title: string, message: string,

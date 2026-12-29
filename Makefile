@@ -57,7 +57,7 @@ LUA_CACHE ?= $(CACHE_ROOT)/bee-lua/$(shell python3 build/tools.py --manifest $(M
 RELEASE_LUA_CACHE ?= $(abspath .wippy/release-lua-cache)
 LINT_FLAGS := --memory-limit 1G --set lua.cache.dir=$(LUA_CACHE) --set lua.cache.max_bytes=4294967296
 
-.PHONY: budgets tools-key check boot-check fixture-lint agent-corpus-local agent-corpus-check tools runtime-pin native-pin compose lint test build release-pack install binary-identity hub-publish drivers-release test-python
+.PHONY: budgets tools-key check boot-check fixture-lint agent-corpus-local agent-corpus-check tools runtime-pin native-pin compose lint test build release-pack install binary-identity hub-publish drivers-release test-python locked-packs
 
 tools: .wippy/build/lua-parse
 	python3 build/tools.py --manifest $(MANIFEST) --builder $(BUILDER_VERSION) --bin $(BIN)
@@ -114,6 +114,12 @@ agent-corpus-local:
 agent-corpus-check:
 	python3 tools/corpus.py --check
 
+# The application's locked module packs. A vendor directory that matches
+# wippy.lock makes this a no-op.
+locked-packs: tools
+	@awk '$$2 == "name:" { name = $$3 } $$1 == "version:" { version = $$2 } $$1 == "hash:" { print $$2 "  .wippy/vendor/" name "-" version ".wapp" }' wippy.lock \
+		| shasum -a 256 -c --status 2>/dev/null || $(WIPPY) install
+
 fixture-install: compose
 	python3 -m tests.runner.locked --cwd tests exclusive tests/.wippy/composition.lock $(abspath $(WIPPY)) install
 
@@ -123,7 +129,7 @@ fixture-lint: fixture-install
 hygiene: .wippy/build/lua-parse
 	python3 -m build.hygiene
 
-lint: hygiene binary-identity fixture-lint
+lint: hygiene locked-packs binary-identity fixture-lint
 	python3 tools/corpus.py --check
 	$(WIPPY) lint $(LINT_FLAGS)
 
@@ -221,7 +227,6 @@ test-shard: test-prepare
 
 
 define PACK_APPLICATION
-$(WIPPY) install
 $(BUILDER) pack $(MANIFEST) --toolchain $(WIPPY) --version $(VERSION)
 endef
 
@@ -229,7 +234,7 @@ build: lint
 	+$(MAKE) release-prepare release-compile VERSION=$(VERSION)
 
 # Release pack and ordinary builder entrypoints.
-release-pack: binary-identity
+release-pack: locked-packs binary-identity
 	$(PACK_APPLICATION)
 
 install: build

@@ -1,4 +1,4 @@
--- MIT. Read one descriptor-selected path from a provider JSON record.
+-- MIT. Reads a descriptor-selected path from a provider record.
 local M = {}
 
 type Object = {[string]: unknown}

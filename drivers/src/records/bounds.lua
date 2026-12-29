@@ -1,4 +1,4 @@
--- Thread-specific capacities and sequence validators.
+-- Thread capacities and sequence validators.
 local shared_bounds = require("shared_bounds")
 local M = {}
 M.SCHEMA_REVISION = "bee.thread-record@1"

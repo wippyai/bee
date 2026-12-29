@@ -1,4 +1,4 @@
--- MIT. Shared conversion from runtime time values to epoch seconds.
+-- MIT. Runtime time to epoch seconds.
 local time = require("time")
 
 local M = {}

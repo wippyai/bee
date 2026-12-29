@@ -1,4 +1,4 @@
--- MIT. Shared bounded decoder for host and saved-profile instructions.
+-- MIT. Decoder of host and saved-profile instructions.
 local bounds = require("bounds")
 local M = {}
 M.MAX_BYTES = 4096

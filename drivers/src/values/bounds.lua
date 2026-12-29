@@ -1,4 +1,4 @@
--- MIT. Shared primitive decoders for Bee protocol values.
+-- MIT. Primitive decoders of Bee protocol values.
 local clock = require("clock")
 local M = {}
 M.MAX_SAFE_INTEGER = 9007199254740991
@@ -14,16 +14,14 @@ function M.id(value: unknown): string?
     return value
 end
 
--- Model names may include a provider prefix and a variant. Keep this alphabet
--- shared by CLI options and endpoint configuration; quotes, controls, spaces
--- and shell metacharacters never become model identifiers.
+-- One alphabet for CLI and endpoint models; quotes, spaces and shell characters
+-- are excluded.
 function M.model(value: unknown): string?
     if type(value) ~= "string" or #value > 128 or not value:match("^[A-Za-z0-9][A-Za-z0-9._:/%-]*$") then return nil end
     return value
 end
 
--- A component that owns registry content: a Hub package org/module, or a
--- workspace application, whose component is its namespace.
+-- A Hub org/module, or a workspace app's namespace.
 function M.component(value: unknown): string?
     local name = M.id(value)
     if not name or #name > 256 then return nil end
@@ -111,8 +109,7 @@ function M.ids(value: unknown, distinct: boolean?, maximum: integer?): ({string}
     return result, nil
 end
 
--- A list of distinct nonempty single-line strings, each within line_limit
--- bytes; label names the field in the rejection.
+-- Distinct nonempty lines within line_limit bytes.
 function M.unique_lines(value: unknown, label: string, maximum: integer, line_limit: integer): ({string}?, string?)
     local rows, array_error = M.array(value, maximum)
     if not rows then return nil, array_error end

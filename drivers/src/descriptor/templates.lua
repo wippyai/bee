@@ -1,4 +1,4 @@
--- MIT. Validation of CLI descriptor argv templates, their field and flag references, and the flag graph.
+-- MIT. Validates argv templates, their references and the flag graph.
 local bounds = require("bounds")
 local shape = require("shape")
 local M = {}

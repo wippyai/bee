@@ -1,4 +1,4 @@
--- MIT. Shared driver request boundary for normalizer methods.
+-- MIT. Driver request boundary of normalizer methods.
 local bounds = require("bounds")
 local M = {}
 
@@ -65,8 +65,7 @@ type Codec<State> = {
     finish: (State, integer) -> Step,
 }
 
--- serve answers a codec function request: the normalizer request plus the
--- descriptor's json_paths, which select the codec's protocol fields.
+-- The normalizer request plus the descriptor's json_paths.
 function M.serve<State>(codec: Codec<State>): (unknown) -> Reply<State>
     return function(raw: unknown): Reply<State>
         local request = bounds.object(raw)

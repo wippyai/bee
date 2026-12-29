@@ -1,7 +1,5 @@
--- MIT. The host-facing driver library. A host names a driver by its id and
--- gets the options a person can set, the launch the driver prepares for one
--- placement, and a reader that folds the CLI's output into records. Bindings,
--- descriptors and codecs stay behind this surface.
+-- MIT. The host-facing driver library: by driver id, settable options, the launch
+-- for a placement and an output reader.
 local registry = require("registry")
 local contract = require("contract")
 local bounds = require("bounds")
@@ -23,10 +21,10 @@ local hash = require("hash")
 
 type Object = {[string]: unknown}
 type Placement = placements.Placement
--- The host's MCP and hook endpoint for one run.
+-- The host's MCP and hook endpoint of one run.
 type Gateway = configuration_types.GatewayInput
--- A file to write under the CLI home: secret_fields name environment values
--- the host injects at JSON paths, composition a file it merges onto.
+-- A file under the CLI home: secret_fields inject environment values,
+-- composition merges a file.
 type DeliveredFile = configuration_types.Configuration
 type Observation = record_types.Observation
 type Terminal = driver_types.Terminal
@@ -37,17 +35,14 @@ type Option = {name: string, label: string, description: string, section: string
 type Profile = {id: string, mode: string}
 type Initializer = {path: string, content: string}
 type CredentialFile = {path: string, content_format: "json" | "opaque", write_back: boolean, initialize: {Initializer}}
--- A login file holds a person's subscription login; subscriptions names the
--- variables that carry one too, and the other variables take an API key.
+-- Login files hold subscription logins; subscriptions names their variables, the
+-- rest take API keys.
 type Credentials = {files: {CredentialFile}, variables: {string}, subscriptions: {string}}
--- unattended: the option values the CLI runs with when no person answers its
--- prompts, absent when the driver declares no unattended mode.
--- endpoints: the protocols of host-selected endpoints the CLI can reach.
+-- unattended: values for runs nobody answers. endpoints: reachable protocols.
 type Driver = {id: string, title: string, executable: string, default_profile: string, profiles: {Profile}, options: {Option},
     capabilities: {string}, unattended: Object?, credentials: Credentials, endpoints: {string}}
--- Endpoint: where the CLI sends model traffic instead of its vendor's default,
--- in one of the protocols the driver lists; its key reaches the CLI as a
--- credential variable.
+-- Where the CLI sends model traffic instead of its vendor default, with its key as
+-- a credential variable.
 type Endpoint = {protocol: string, base_url: string, model: string?}
 type LaunchRequest = {brief: string, placement: Placement, home: string, profile_id: string?, resume_ref: string?,
     options: Object?, unattended: boolean?, gateway: Gateway?, instructions: string?, endpoint: Endpoint?}
@@ -56,8 +51,7 @@ type Launch = {executable: string, argv: {string}, stdin: string?, stdin_eof: bo
 type Problem = {index: integer, message: string, sample: string}
 type Step = {observations: {Observation}, terminal: Terminal?, problems: {Problem}}
 type Reader = {feed: (Reader, string) -> (Step?, error?), finish: (Reader) -> (Step?, error?)}
--- configure_target: the binding's configure method, which the configure
--- function validates under its own authority when it renders.
+-- The binding's configure method, validated by the configure function.
 type Selected = {binding_ref: string, driver_id: string, profiles_ref: string, credential_format_ref: string,
     configure_target: string, descriptor: descriptor.Descriptor, descriptor_ref: string}
 
@@ -90,8 +84,7 @@ local function selected_in(pinned: registry.Snapshot, ref: string): (Selected?, 
         configure_target = configure_target, descriptor = loaded, descriptor_ref = descriptor_ref}, nil
 end
 
--- index maps each activated driver id to its binding. Two activated
--- bindings declaring one driver id make the id ambiguous, so it is refused.
+-- Activated driver id to binding; a duplicate id is refused.
 local function index(pinned: registry.Snapshot): ({[string]: string}?, error?)
     local active, active_error = resolver.active(pinned)
     if not active then return nil, fail(errors.INTERNAL, tostring(active_error)) end
@@ -124,9 +117,8 @@ local function snapshot(): (registry.Snapshot?, error?)
     return pinned, nil
 end
 
--- provider_field returns the declaration of an option a host may set: a
--- descriptor field with a provider path. Fields without one are protocol
--- fields the library sets from its own request (resume_ref, gateway tools).
+-- A settable option's descriptor field; fields without a provider path are set by
+-- the library.
 local function provider_field(selected: Selected, name: string): Object?
     local field = bounds.object((bounds.object(selected.descriptor.options.fields) or {})[name])
     if not field or field.path == nil then return nil end
@@ -153,8 +145,7 @@ local function options_of(selected: Selected): {Option}
     return result
 end
 
--- capabilities_of names every capability the driver's option values can
--- take; a placement allows a subset of them.
+-- Every capability the driver's options can take.
 local function capabilities_of(selected: Selected): {string}
     local seen: {[string]: boolean} = {}
     for _, raw in pairs(bounds.object(selected.descriptor.options.fields) or {}) do
@@ -174,9 +165,7 @@ local function capabilities_of(selected: Selected): {string}
     return result
 end
 
--- credentials_of names where a credential reaches the CLI, as the binding's
--- credential format declares it: the variables an API key or token goes to,
--- and the login files its home keeps with the files each one initializes.
+-- Credential variables and login files the binding's format declares.
 local function credentials_of(pinned: registry.Snapshot, selected: Selected): (Credentials?, error?)
     local entry, entry_error = resolver.entry(pinned, selected.credential_format_ref)
     if entry_error then return nil, fail(errors.INTERNAL, selected.credential_format_ref .. ": " .. tostring(entry_error)) end
@@ -225,7 +214,7 @@ local function driver_of(pinned: registry.Snapshot, selected: Selected): (Driver
     return result, nil
 end
 
--- list returns the activated drivers, ordered by id.
+-- Activated drivers by id.
 function M.list(): ({Driver}?, error?)
     local pinned, pin_error = snapshot()
     if not pinned then return nil, pin_error end
@@ -245,7 +234,6 @@ function M.list(): ({Driver}?, error?)
     return result, nil
 end
 
--- get returns one activated driver.
 function M.get(driver_id: string): (Driver?, error?)
     local pinned, pin_error = snapshot()
     if not pinned then return nil, pin_error end
@@ -254,14 +242,11 @@ function M.get(driver_id: string): (Driver?, error?)
     return driver_of(pinned, selected)
 end
 
--- launch returns what the host runs for one turn: the command, the
--- environment and the files to write under the placement's home. Option
--- values, the unattended preset and MCP gateway configuration are all
--- rendered by the driver; the placement bounds what they may allow.
+-- One turn's command, environment and home files, with options, unattended preset
+-- and gateway rendered by the driver within placement bounds.
 M.ENDPOINT_PROVIDER_REF = "bee.drivers:endpoint"
 
--- Endpoint values a mapping reads: base_url, model, and plain_http, set when
--- the host chose a plain http base URL.
+-- plain_http: the host chose a plain http base URL.
 type Reach = {mapping: descriptor.EndpointMapping, values: {[string]: unknown}}
 
 local function reach(selected: Selected, value: Endpoint?): (Reach?, error?)
@@ -289,8 +274,7 @@ local function reach(selected: Selected, value: Endpoint?): (Reach?, error?)
     return {mapping = mapping, values = values}, nil
 end
 
--- endpoint_provider builds the provider entry a mapping hands the driver's
--- configure method.
+-- The provider entry handed to configure.
 local function endpoint_provider(target: Reach): Object?
     local declared = target.mapping.provider
     if not declared then return nil end
@@ -323,8 +307,7 @@ function M.launch(driver_id: string, request: LaunchRequest): (Launch?, error?)
         if not provider_field(selected, name) then return nil, fail(errors.INVALID, "option " .. name .. " is not a " .. driver_id .. " option") end
         values[name] = value
     end
-    -- Instructions arrive as the request field or the instructions option;
-    -- the driver delivers one value through its configuration.
+    -- Instructions come from the request field or option, delivered once.
     local instructions = request.instructions
     if values.system_prompt_append ~= nil then
         if instructions ~= nil then return nil, fail(errors.INVALID, "give instructions once: the instructions field or the system_prompt_append option") end
@@ -360,8 +343,7 @@ function M.launch(driver_id: string, request: LaunchRequest): (Launch?, error?)
         placement = request.placement, option_values = values, context = context, gateway = request.gateway, instructions = instructions,
         provider_ref = provider and M.ENDPOINT_PROVIDER_REF or nil, provider = provider})
     if not delivery then return nil, delivery_error end
-    -- The launch home starts empty, so a file composed onto a base the home
-    -- would keep composes onto an empty document.
+    -- The home starts empty, so base composition starts empty.
     local files: {DeliveredFile} = {}
     for _, file in ipairs(delivery.files) do
         if file.composition then
@@ -400,16 +382,14 @@ function M.launch(driver_id: string, request: LaunchRequest): (Launch?, error?)
         readiness = tostring(prepared.readiness)}, nil
 end
 
--- reader folds one CLI output stream into records: feed takes raw output
--- chunks in order, finish settles a stream that ended without a terminal
--- report. Frames that are not JSON come back as problems with their index.
+-- Folds CLI output: feed takes chunks, finish settles without a terminal report;
+-- non-JSON frames are problems.
 function M.reader(driver_id: string, resumed: boolean?): (Reader?, error?)
     local pinned, pin_error = snapshot()
     if not pinned then return nil, pin_error end
     local selected, find_error = find(pinned, driver_id)
     if not selected then return nil, find_error end
-    -- The codec is pinned for the reader's lifetime: a descriptor change
-    -- applies to the next stream, never to state this one built.
+    -- The codec is pinned per reader; descriptor changes apply to the next stream.
     local codec = selected.descriptor.codec
     if not codec then return nil, fail(errors.INVALID, selected.descriptor_ref .. " declares no codec; it runs only in a window") end
     local target, codec_error = codec_registry.find(pinned, codec)
@@ -417,7 +397,7 @@ function M.reader(driver_id: string, resumed: boolean?): (Reader?, error?)
     local normalize = codec_registry.bind(target, bounds.object(selected.descriptor.json_paths) or {})
     local decoder = stream_json.new(nil)
     local state: unknown = nil
-    -- call folds one request through the codec and keeps the state it returns.
+    -- One request through the codec, keeping its state.
     local function call(request: Object): (Object?, string?)
         request.state, request.resumed = state, resumed == true
         local reply = bounds.object(normalize(request))
@@ -426,7 +406,7 @@ function M.reader(driver_id: string, resumed: boolean?): (Reader?, error?)
         state = reply.state
         return reply, nil
     end
-    -- take decodes what the codec reported into typed records.
+    -- Decodes the codec's report into typed records.
     local function take(step: Step, reported: unknown, terminal: unknown): error?
         local observations = bounds.array(reported)
         if not observations then return fail(errors.INTERNAL, codec .. " produced no observation list") end

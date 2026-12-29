@@ -36,8 +36,7 @@ local function text_of(value: unknown): string
     if not err and encoded then return encoded end
     return tostring(value)
 end
--- Step tokens are provider counters: input and output token counts with an
--- optional prompt-cache read count. Steps accumulate across one run.
+-- Step token counts with optional cache reads, accumulated per run.
 local function accumulate_usage(state: State, value: unknown, cost: unknown)
     local tokens = bounds.object(value) or {}
     local cache = bounds.object(tokens.cache) or {}
@@ -107,8 +106,7 @@ local function tool_observations(state: State, index: integer, envelope: {[strin
         out[#out + 1] = events.extension(key(index, "tool_state"), "opencode.tool_state", M.PROTOCOL_REVISION, (not err and encoded) or "{}")
     end
 end
--- Normalizer state is persisted by the carrier and returns as untrusted input.
--- Decode the complete, bounded schema rather than casting it back to State.
+-- Persisted state returns as untrusted input and is decoded whole.
 function M.decode_state(value: unknown): (State?, string?)
     local object = bounds.object(value)
     if not object then return nil, "state must be an object" end

@@ -1,7 +1,5 @@
--- MIT. A CLI descriptor's writable_roots declaration: the argv token
--- sequences that put the CLI in a mode that honors extra writable roots, and
--- the arguments that name them. argv renders once with {roots} as the roots'
--- canonical JSON list; argv_each renders once per root with {root}.
+-- MIT. A descriptor's writable_roots: the mode tokens that honor extra roots and
+-- their arguments; argv renders once with {roots} as JSON, argv_each per {root}.
 local bounds = require("bounds")
 local canonical = require("canonical")
 local M = {}
@@ -23,8 +21,7 @@ local function tokens(raw: unknown, label: string, minimum: integer): ({string}?
     return result, nil
 end
 
--- placeholders refuses a template that names any placeholder but the one its
--- form renders, or never names it.
+-- Refuses templates without exactly the placeholder their form renders.
 local function placeholders(template: {string}, allowed: string, label: string): string?
     local named = false
     for _, token in ipairs(template) do
@@ -68,7 +65,7 @@ function M.decode(raw: unknown): (Declaration?, string?)
     return result, nil
 end
 
--- enabled: the launch argv holds one of the declared token sequences.
+-- Whether argv holds a declared mode sequence.
 function M.enabled(declaration: Declaration, argv: {string}): boolean
     for _, sequence in ipairs(declaration.when_argv) do
         for start = 1, #argv - #sequence + 1 do
@@ -90,8 +87,7 @@ local function substitute(template: {string}, name: string, value: string): {str
     return result
 end
 
--- arguments renders the declared arguments for the roots; no roots render
--- nothing.
+-- Renders for the roots; none renders nothing.
 function M.arguments(declaration: Declaration, roots: {string}): ({string}?, string?)
     if #roots == 0 then return {}, nil end
     if declaration.argv then

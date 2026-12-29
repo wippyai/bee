@@ -1,8 +1,6 @@
 -- SPDX-License-Identifier: MIT
--- Pi 1.8 print JSON. agent_end closes an agent loop; willRetry marks a loop
--- Pi runs again internally. Settle only at EOF after the last agent_end that
--- will not retry; a turn_end may precede tool execution and is never a
--- terminal.
+-- Pi 1.8 print JSON: agent_end closes a loop and willRetry loops again. Settle at
+-- EOF after the last final agent_end; turn_end may precede tool execution.
 local json = require("json")
 local events = require("events")
 local types = require("types")
@@ -77,8 +75,7 @@ local function extension(index: integer, kind: string, envelope: {[string]: unkn
 end
 local function fault(message: unknown): types.Fault
     local text = type(message) == "string" and message or "Pi reports an API error"
-    -- Pi's provider serializes HTTP status at the start of errorMessage.
-    -- Unknown errors and other 4xx responses are not retryable.
+    -- Pi's errorMessage starts with the HTTP status; only known ones retry.
     local raw_status = text:match("^(%d%d%d)%s")
     local status = tonumber(raw_status)
     local lower = text:lower()
@@ -94,7 +91,7 @@ local function summary(state: State, index: integer, message: {[string]: unknown
     state.error = nil
     if state.stop == "error" then state.error = fault(message.errorMessage)
     elseif state.stop == "aborted" then state.error = events.fault("aborted", "Pi request aborted", false) end
-    -- The last assistant message is the answer, not the tool preambles.
+    -- The last assistant message answers.
     state.answer, state.answer_truncated = nil, false
     local content = bounds.array(message.content, 65536) or {}
     local message_id = state.message_id or bounds.id(message.responseId) or ("message:" .. tostring(index))

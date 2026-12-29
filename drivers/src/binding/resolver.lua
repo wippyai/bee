@@ -1,7 +1,5 @@
--- MIT. The lower binding resolver shared by carrier-adjacent placement and
--- the harness catalog. It reads one pinned registry generation and answers
--- only host selection, consumed driver admission and a contract target; profile presentation and
--- permission adapters remain owned by the harness catalog.
+-- MIT. The binding resolver shared by placement and the harness catalog: host
+-- selection, driver admission and contract target from one registry generation.
 local registry = require("registry")
 local funcs = require("funcs")
 local bounds = require("bounds")
@@ -17,10 +15,7 @@ M.MAX_BINDINGS = 64
 M.MAX_CONTRACTS = 16
 type Entry = {[string]: unknown}
 type Activation = {bindings: {[string]: boolean}, admission: string?}
--- Decode the host declaration independently of any registry access.  The
--- catalog and placement both use this exact boundary after they have pinned
--- their own snapshot, so malformed activation can never silently select a
--- binding in one path but not the other.
+-- Pure decode shared by catalog and placement, so activation reads alike in both.
 function M.decode_activation(ref: string, entry: Entry): (Activation?, string?)
     local meta = bounds.object(entry.meta) or {}
     if meta.type ~= M.ACTIVATION_TYPE then return nil, ref .. " is not a harness activation declaration" end
@@ -46,7 +41,7 @@ function M.pin(): (registry.Snapshot?, string?)
     if err or not pinned then return nil, "pin registry" end
     return pinned, nil
 end
--- A missing entry is (nil, nil); any other lookup failure is returned.
+-- A missing entry is (nil, nil).
 function M.entry(pinned: registry.Snapshot, ref: string): (Entry?, string?)
     local entry, err = pinned:get(ref)
     if err then
@@ -57,10 +52,8 @@ function M.entry(pinned: registry.Snapshot, ref: string): (Entry?, string?)
     return bounds.object(entry), nil
 end
 
--- A CLI descriptor that no harness.driver binding names is a whole driver: it
--- is its own binding, whose methods are the shared implementation and whose
--- one profile is a window on a PTY. A driver that needs its own methods or
--- profiles declares a binding naming the descriptor.
+-- An unnamed CLI descriptor is a whole driver: its own binding with the shared
+-- methods and one PTY window profile.
 M.BINDING_TYPE = "harness.driver"
 M.METHODS = {prepare = "bee.drivers.universal:prepare", dispatch = "bee.drivers.universal:dispatch",
     normalize = "bee.drivers.universal:normalize", configure = "bee.drivers.universal:configure"}
@@ -87,8 +80,7 @@ local function descriptor_binding(id: string, entry: Entry): Entry
         }}}
 end
 
--- driver_refs: the drivers a list of entries declares, its harness.driver
--- bindings and the descriptors none of them names, in id order.
+-- Declared bindings and unnamed descriptors, in id order.
 function M.driver_refs(entries: {Entry}): {string}
     local named: {[string]: boolean} = {}
     for _, entry in ipairs(entries) do
@@ -105,9 +97,7 @@ function M.driver_refs(entries: {Entry}): {string}
     return refs
 end
 
--- binding: the harness binding a driver reference names. A descriptor that is
--- its own driver yields the binding it implies; any other entry comes back as
--- it is, for the caller to refuse.
+-- The named binding, or the one a self-driving descriptor implies.
 function M.binding(pinned: registry.Snapshot, ref: string): (Entry?, string?)
     local entry, entry_error = M.entry(pinned, ref)
     if not entry then return nil, entry_error end
@@ -121,8 +111,6 @@ function M.binding(pinned: registry.Snapshot, ref: string): (Entry?, string?)
     return descriptor_binding(ref, entry), nil
 end
 
--- drivers: every driver binding in the snapshot, declared or implied by a
--- descriptor, in id order.
 function M.drivers(pinned: registry.Snapshot): ({Entry}?, string?)
     local bindings, binding_error = pinned:find({[".kind"] = "contract.binding", ["meta.type"] = M.BINDING_TYPE})
     if binding_error or not bindings then return nil, "read driver bindings" end
@@ -148,8 +136,7 @@ function M.drivers(pinned: registry.Snapshot): ({Entry}?, string?)
     return found, nil
 end
 
--- declaration: the harness.profile record of a driver binding. A descriptor
--- driver's record declares its one window profile.
+-- The binding's harness.profile record; a descriptor declares one window profile.
 function M.declaration(pinned: registry.Snapshot, binding: Entry): (Entry?, string?)
     local meta = bounds.object(binding.meta) or {}
     local profiles_ref = bounds.id(meta.profiles_ref)
@@ -167,8 +154,7 @@ function M.declaration(pinned: registry.Snapshot, binding: Entry): (Entry?, stri
                 answer_path = {strategy = "none"}, resume = {strategy = "none", portable = false}, inbound = {},
                 interrupt = {methods = {"signal_group"}}}}}}}, nil
 end
--- activation_ref names the host's activation declaration, as the activation
--- requirement bound it in the same registry generation.
+-- The activation entry the requirement bound in this generation.
 function M.activation_ref(pinned: registry.Snapshot): (string?, string?)
     local host, host_error = M.entry(pinned, M.HOST)
     if host_error then return nil, host_error end
@@ -249,8 +235,7 @@ function M.configure(pinned: registry.Snapshot, binding_ref: string): (string?, 
     return target, nil, driver_id
 end
 
--- configure_renderer: the renderer the binding's descriptor selects, the decoded
--- descriptor, and its declaration as the configure method receives it.
+-- The descriptor's renderer, the descriptor and the declaration configure receives.
 function M.configure_renderer(pinned: registry.Snapshot, binding_ref: string, target: string?, decoded: descriptor.Descriptor?): (string?, string?, descriptor.Descriptor?, Entry?)
     local declared, declaration_error = M.configure(pinned, binding_ref)
     if not declared then return nil, declaration_error end
@@ -275,9 +260,7 @@ function M.configure_renderer(pinned: registry.Snapshot, binding_ref: string, ta
     return selected and selected.configure or nil, nil, selected, declaration
 end
 
--- The selected immutable driver profile may name a typed CLI adapter for
--- Git's additional metadata roots. The caller cannot supply this choice;
--- placement reads it from the activated binding's profile record.
+-- Placement reads the profile's Git metadata roots adapter from the activated binding.
 function M.profile(pinned: registry.Snapshot, binding_ref: string, profile_id: string): (driver_types.Profile?, string?)
     local active, active_error = M.active(pinned)
     if not active or not active[binding_ref] then return nil, active_error or "binding " .. binding_ref .. " is not activated" end
@@ -300,8 +283,7 @@ function M.profile(pinned: registry.Snapshot, binding_ref: string, profile_id: s
     if not selected then return nil, "binding " .. binding_ref .. " has no profile " .. profile_id end
     return selected, nil
 end
--- writable_roots: the writable roots declaration of the binding's descriptor
--- when the selected profile admits Git metadata roots.
+-- The descriptor's writable roots when the profile admits Git metadata.
 function M.writable_roots(pinned: registry.Snapshot, binding_ref: string, profile: driver_types.Profile?): (writable_roots.Declaration?, string?)
     if not profile or profile.sandbox.git_writable_roots ~= true then return nil, nil end
     local _, renderer_error, selected = M.configure_renderer(pinned, binding_ref, nil)

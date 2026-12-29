@@ -270,7 +270,6 @@ local function subset(selected: {string}, ceiling: {string}): boolean
     return true
 end
 
--- placement_label names the placement a refusal applies to.
 local function placement_label(placed: placements.Placement?): string
     if placed and placed.ref then return " for placement " .. placed.ref end
     return ""
@@ -391,8 +390,7 @@ function M.compile(descriptor: descriptors.Descriptor, policy: Object?, capabili
             end
         end
         local explicit = values ~= nil and values[name] ~= nil
-        -- A default the placement or policy excludes needs a replacement only
-        -- when it would be used; an explicit value takes its place.
+        -- An excluded default needs replacing only when used.
         if default ~= nil and not explicit and (default_ceiling_error or (row.allowed and not allowed_option(row.allowed, default))) then
             local replacement: unknown = nil
             if row.allowed and row.allowed.kind == "enum" then
@@ -449,8 +447,7 @@ function M.compile(descriptor: descriptors.Descriptor, policy: Object?, capabili
     return result, nil
 end
 
--- unattended returns values with the descriptor's unattended option values
--- merged in; an explicit value that differs from the preset is refused.
+-- Merges unattended values; a differing explicit value is refused.
 function M.unattended(descriptor: descriptors.Descriptor, values: Object): (Object?, string?)
     local preset = bounds.object(descriptor.options.unattended)
     if not preset then return nil, "this CLI declares no unattended mode" end
@@ -496,8 +493,7 @@ function M.option_errors(descriptor: descriptors.Descriptor, policy: Object, val
     return errors, nil
 end
 
--- AUTHORITY_NAMESPACES are word sequences; a key bears authority when its
--- words contain one, each word in its plain, plural or listed form.
+-- Word sequences; a key bears authority when its words contain one.
 local AUTHORITY_NAMESPACES: {{string}} = {{"network"}, {"mcp"}, {"provider"}, {"sandbox"}, {"approval"}, {"permission"}, {"env"},
     {"hook"}, {"trust"}, {"plugin"}, {"tool"}, {"project"}, {"profile"}, {"base", "url"}, {"endpoint"}, {"api", "key"}, {"auth"},
     {"token"}, {"command"}, {"socket"}, {"proxy"}}
@@ -505,8 +501,7 @@ local AUTHORITY_FORMS: {[string]: string} = {environment = "env", environments =
     authorize = "auth", authentication = "auth", authenticate = "auth", trusted = "trust", untrusted = "trust", approve = "approval",
     proxies = "proxy", sandboxed = "sandbox", baseurl = "base url", apikey = "api key", apikeys = "api key"}
 
--- key_words splits a key into lowercase words at separators, digits,
--- lower-to-upper case changes and the end of an uppercase run.
+-- Lowercase words split at separators, digits and case changes.
 local function key_words(key: string): {string}
     local spaced = key:gsub("(%l)(%u)", "%1 %2"):gsub("(%u)(%u%l)", "%1 %2"):gsub("(%a)(%d)", "%1 %2"):gsub("(%d)(%a)", "%1 %2")
     local words: {string} = {}

@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: MIT
 
-// Package hive is Bee's native host: it prepares, before the runtime boots,
-// the cluster configuration that joins every Bee node of this machine into
-// the machine's hive once `bee hive init` created it. Everything after boot
-// is Lua.
+// Package hive is Bee's native host: before boot it prepares the cluster
+// configuration joining this machine's nodes into its hive.
 package hive
 
 import (
@@ -54,9 +52,8 @@ type Hive struct {
 	// Port is the gossip port the first node of this machine binds, so other
 	// machines know where to dial.
 	Port int `json:"port,omitempty"`
-	// Advertise is the address other machines reach this machine at. It is
-	// set once the machine joined another, or another joined it; until then
-	// nodes listen on loopback only.
+	// Advertise is how other machines reach this one, set after a join; until then
+	// nodes listen on loopback.
 	Advertise string `json:"advertise,omitempty"`
 	// Seeds are gossip addresses of nodes on other machines.
 	Seeds []string `json:"seeds,omitempty"`
@@ -89,8 +86,8 @@ const (
 type Host struct {
 	dir  string
 	node string
-	// ephemeral marks an in-memory client node, whose key is withdrawn with
-	// its address.
+	// ephemeral marks an in-memory client node, whose key is withdrawn with its
+	// address.
 	ephemeral bool
 	members   Members
 	// watch restarts this bee when the machine's hive changes under it.
@@ -104,19 +101,16 @@ type Host struct {
 	gateway      *gatewayPublisher
 }
 
-// Component returns the Bee native host.
 func Component() *Host { return &Host{} }
 
 // Name implements boot.Component.
 func (h *Host) Name() string { return "bee.hive" }
 
-// DependsOn implements boot.Component: the address exists once the cluster
-// runs, and the machine name module joins the Lua engine.
+// DependsOn implements boot.Component: the address needs the cluster and the
+// name module the Lua engine.
 func (h *Host) DependsOn() []string { return []string{"cluster", string(luaboot.EngineName)} }
 
-// Load implements boot.Component: the cluster created its membership, which
-// resolves the keys of nodes on other machines, and the Lua engine learns the
-// machine name module.
+// Load implements boot.Component.
 func (h *Host) Load(ctx context.Context) (context.Context, error) {
 	if membership := clusterapi.GetMembership(ctx); membership != nil {
 		h.members.bind(membership)
@@ -128,7 +122,7 @@ func (h *Host) Load(ctx context.Context) (context.Context, error) {
 	return ctx, luaboot.AddModules(ctx, code, MachineModule)
 }
 
-// Start records this node's membership address so other nodes can join it.
+// Start records this node's membership address for joiners.
 func (h *Host) Start(ctx context.Context) error {
 	if h.watch != nil {
 		current, err := ReadHive(h.dir)
@@ -170,7 +164,6 @@ func (h *Host) Start(ctx context.Context) error {
 	return writeFile(filepath.Join(h.dir, nodesDir, h.node+addressSuffix), []byte(address))
 }
 
-// Stop withdraws this node's address, and a client node's key.
 func (h *Host) Stop(context.Context) error {
 	if h.gateway != nil {
 		h.gateway.close()
@@ -203,9 +196,7 @@ func removeFile(path string) error {
 
 // Plan implements app.Host.
 func (h *Host) Plan(_ context.Context, launch app.Launch) (app.Plan, error) {
-	// A harness hook process carries a token the gateway authorizes. It posts one
-	// event within the hook deadline and never selects a folder, opens state or
-	// reaches a node.
+	// A hook process posts one event within its deadline using its token.
 	if launch.Op == app.OpRun && len(launch.Args) > 0 && launch.Args[0] == hookCommand {
 		if len(launch.Args) != 5 {
 			return app.Plan{}, errors.New("bee hook-post: expected ENDPOINT ACTION_ID TOKEN_ENV_OR_FILE EVENT")
@@ -291,8 +282,8 @@ func (h *Host) Plan(_ context.Context, launch app.Launch) (app.Plan, error) {
 		if !owned {
 			return app.Plan{}, errors.New("bee mcp connect: this folder needs a running node")
 		}
-		// The pairing CLI reaches the folder's node over the hive's cluster;
-		// a standalone node has no transport another process can reach.
+		// The pairing CLI reaches the node over the hive cluster; a standalone node has
+		// no transport for it.
 		if hive == nil {
 			return app.Plan{}, errors.New("bee mcp connect: this folder's node is in no hive; run bee hive init, restart the node and connect again")
 		}
@@ -315,8 +306,8 @@ func (h *Host) Plan(_ context.Context, launch app.Launch) (app.Plan, error) {
 		plan.Command, plan.Args = nodeCommand, []string{}
 		return plan, nil
 	}
-	// A bee started while this folder's node runs is a display of that
-	// node; an app command it was given (bee claude) opens there.
+	// A bee started beside a running node is its display, opening the given command
+	// there.
 	if explicit || owned {
 		var options clientOptions
 		var command []string
@@ -369,8 +360,7 @@ func (h *Host) watchHive(dir string, applied *Hive) {
 	h.watch = &hiveWatch{dir: dir, applied: applied, interrupt: interruptSelf, renamed: h.members.advertise}
 }
 
-// finish runs after the bee stopped: a bee that stopped to adopt a changed hive
-// starts again as the same command.
+// finish relaunches a bee that stopped to adopt a changed hive.
 func (h *Host) finish() error {
 	if h.watch == nil || !h.watch.restartRequested() {
 		return nil
@@ -381,10 +371,8 @@ func (h *Host) finish() error {
 	return h.relaunch()
 }
 
-// clientPlan runs an in-memory client node of the machine's hive. It displays
-// the explicit node when --node is given, else the node running in this folder
-// when there is one (opening the app command given), else a node of the hive;
-// with --desktop it asks that node for that exact desktop without fallback.
+// clientPlan runs an in-memory client displaying --node, else the folder's node,
+// else a hive node; --desktop requires that exact desktop.
 func (h *Host) clientPlan(dir, state string, hive *Hive, owned bool, options clientOptions, command []string) (app.Plan, error) {
 	if hive == nil {
 		if owned {
@@ -455,7 +443,7 @@ func Dir() (string, error) {
 	return filepath.Join(config, "bee", "hive"), nil
 }
 
-// Init creates the machine's hive. An existing hive is kept.
+// Init creates the machine's hive, keeping an existing one.
 func Init(dir string) error {
 	existing, err := ReadHive(dir)
 	if err != nil {
@@ -539,7 +527,7 @@ func appendUnique(list []string, value string) []string {
 	return append(list, value)
 }
 
-// ReadHive returns the machine's hive, or nil when none was initialized.
+// ReadHive returns the machine's hive, or nil without one.
 func ReadHive(dir string) (*Hive, error) {
 	data, err := os.ReadFile(filepath.Join(dir, hiveFile))
 	if errors.Is(err, os.ErrNotExist) {
@@ -555,8 +543,7 @@ func ReadHive(dir string) (*Hive, error) {
 	return &hive, nil
 }
 
-// Prepare returns the boot configuration that runs this folder's node under
-// its identity, joined into the hive when there is one, and the node's name.
+// Prepare returns the boot configuration and name of this folder's node.
 func Prepare(dir, state string, hive *Hive, members *Members) (boot.Config, string, error) {
 	node, key, err := loadNode(state)
 	if err != nil {
@@ -569,8 +556,8 @@ func Prepare(dir, state string, hive *Hive, members *Members) (boot.Config, stri
 	return config, node.Name, err
 }
 
-// PrepareClient returns the boot configuration of an in-memory client node:
-// a fresh identity that is never written to disk, joined into the hive.
+// PrepareClient returns the configuration of an in-memory client with a fresh
+// identity kept in memory.
 func PrepareClient(dir string, hive Hive, members *Members) (boot.Config, string, error) {
 	node, key, err := newNode("bee-client-")
 	if err != nil {

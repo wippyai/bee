@@ -26,7 +26,6 @@ import (
 	"github.com/wippyai/bee/native/hive/invite"
 )
 
-// lockedBuffer is a writer the invite goroutine and the test share.
 type lockedBuffer struct {
 	mu   sync.Mutex
 	data bytes.Buffer
@@ -86,8 +85,7 @@ func TestInviteAndJoinMergeTheHivesOfTwoMachines(t *testing.T) {
 	require.Contains(t, notes.String(), "Valid for 0 minutes to join", "the notes say the lifetime bounds the join")
 	require.Contains(t, notes.String(), "a machine that joined stays in the hive")
 
-	// The invite's lifetime bounds the setup only: once it passed, the joined
-	// machines start and restart on what the join wrote.
+	// Joined machines keep working after the invite's lifetime.
 	time.Sleep(lifetime + 200*time.Millisecond)
 	raw, err := os.ReadFile(filepath.Join(joiner, hiveFile))
 	require.NoError(t, err)

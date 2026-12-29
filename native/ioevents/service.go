@@ -75,14 +75,12 @@ func NewManager() *Manager {
 	return &Manager{directories: make(map[string]int), active: make(map[*Watch]struct{}), owners: make(map[string]int)}
 }
 
-// Close cancels the watch; Done closes once its native watches are released.
+// Close cancels the watch; Done closes once released.
 func (watch *Watch) Close()                { watch.cancel() }
 func (watch *Watch) Done() <-chan struct{} { return watch.done }
 
-// Start watches one directory under root and, when recursive, every directory
-// below it, including directories created later. The first event is a rescan
-// of the watched directory. Call it outside the Lua scheduler step because
-// installing native watches may block.
+// Start watches a directory (recursively when asked) and first emits a rescan.
+// Call outside the scheduler step, since installing watches may block.
 func (manager *Manager) Start(ctx context.Context, owner, resource, root, relative string, recursive bool, emit func(Event) error) (*Watch, error) {
 	if ctx == nil || owner == "" || resource == "" || emit == nil {
 		return nil, fmt.Errorf("watch context, owner, resource and receiver are required")
@@ -144,9 +142,7 @@ func (manager *Manager) openBackend() error {
 	return nil
 }
 
-// follow installs native watches on directory and, for a recursive watch,
-// on every directory below it. Symbolic links are never followed, so a
-// recursive watch stays below the directory it started from.
+// follow watches directory and its subtree, leaving symbolic links unfollowed.
 func (manager *Manager) follow(watch *Watch, directory string) error {
 	if !watch.recursive {
 		return manager.hold(watch, directory)
@@ -201,8 +197,7 @@ func (manager *Manager) unfollow(watch *Watch, directory string) {
 			continue
 		}
 		delete(manager.directories, path)
-		// The kernel drops the native watch of a removed or moved directory
-		// itself, which the backend then reports as nonexistent.
+		// The kernel drops watches of removed or moved directories itself.
 		if err := manager.backend.Remove(path); err != nil && !errors.Is(err, fsnotify.ErrNonExistentWatch) {
 			manager.end(watch)
 		}

@@ -27,7 +27,6 @@ func probeListener(t *testing.T, joiner ed25519.PrivateKey) int {
 	return listener.Addr().(*net.TCPAddr).Port
 }
 
-// The hive node reaches the joiner on the address that answers.
 func TestReachFindsTheJoinerAddressTheHiveNodeCanDial(t *testing.T) {
 	hive, joiner := identity(t), identity(t)
 	port := probeListener(t, joiner)
@@ -37,7 +36,7 @@ func TestReachFindsTheJoinerAddressTheHiveNodeCanDial(t *testing.T) {
 	}
 }
 
-// A listener that is not the joiner never counts as its address.
+// A foreign listener is refused as the joiner's address.
 func TestReachRefusesAListenerThatIsNotTheJoiner(t *testing.T) {
 	hive, joiner, impostor := identity(t), identity(t), identity(t)
 	port := probeListener(t, impostor)

@@ -38,8 +38,7 @@ const (
 	maxConcurrent = 8
 )
 
-// Request is the joiner's only message. Secret is the invite secret, which
-// the joiner sends only after it has pinned the hive node's identity key.
+// Request is the joiner's message; Secret is sent after pinning the hive key.
 type Request struct {
 	Version int    `json:"version"`
 	Invite  string `json:"invite"`
@@ -54,13 +53,10 @@ type Request struct {
 	ProbePort int      `json:"probe_port"`
 	// Port is the joiner's gossip port.
 	Port int `json:"port"`
-	// Observed is the IP the hive node saw on this authenticated TCP
-	// connection. The listener writes it from the accepted socket before the
-	// handler runs; a value arriving on the wire is overwritten and is never
-	// trusted.
+	// Observed is the joiner IP from the accepted socket; the listener overwrites
+	// any wire value.
 	Observed string `json:"observed,omitempty"`
-	// Local is the accepted socket's local IP. It is listener-owned evidence
-	// for the handler and never travels on the wire.
+	// Local is the accepted socket's local IP, listener evidence kept off the wire.
 	Local string `json:"-"`
 }
 
@@ -70,18 +66,15 @@ type Admission struct {
 	Version int    `json:"version"`
 	Node    string `json:"node"`
 	Secret  string `json:"secret"`
-	// Name is the name the hive gives the joining machine, which differs from
-	// the requested one when another machine of the hive holds it.
+	// Name is the name the hive gives the joiner, differing on collision.
 	Name string `json:"name,omitempty"`
 	// Machines are the names of the hive's machines by machine id, the hive
 	// node's own included.
 	Machines map[string]string `json:"machines,omitempty"`
 	// Seeds are gossip addresses of hive nodes, reachable from the joiner.
 	Seeds []string `json:"seeds"`
-	// Observed is the IP the hive node saw the joiner connect from.
 	Observed string `json:"observed,omitempty"`
-	// Reached is the joiner address the hive node dialed back successfully;
-	// it is empty when no joiner address answered.
+	// Reached is the joiner address dialed back, empty when none answered.
 	Reached string `json:"reached,omitempty"`
 }
 
@@ -105,10 +98,8 @@ type Rejected struct{ Refusal Refused }
 func (Accepted) inviteDecision() {}
 func (Rejected) inviteDecision() {}
 
-// Accept admits the authenticated joiner with the supplied mesh credentials.
 func Accept(admission Admission) Decision { return Accepted{Admission: admission} }
 
-// Reject refuses the authenticated joiner with a definite protocol fault.
 func Reject(refusal Refused) Decision { return Rejected{Refusal: refusal} }
 
 // Handler admits or refuses one joiner. peer is the identity key the joiner
@@ -265,9 +256,8 @@ type dialResult struct {
 	err        error
 }
 
-// DialCandidates races all bounded endpoints. Only the first TLS-verified
-// connection receives the single-use secret; an uncertain redemption is never
-// blindly replayed on another endpoint.
+// DialCandidates races endpoints; only the first TLS-verified connection gets
+// the single-use secret, and uncertain redemptions are not replayed.
 func DialCandidates(ctx context.Context, line Invite, identity ed25519.PrivateKey, request Request) (Admission, ed25519.PublicKey, Candidate, error) {
 	if ctx == nil || !line.valid() || len(identity) != ed25519.PrivateKeySize {
 		return Admission{}, nil, Candidate{}, ErrInvite
@@ -336,8 +326,8 @@ func DialCandidates(ctx context.Context, line Invite, identity ed25519.PrivateKe
 	}()
 	connection := selected.connection
 	defer connection.Close()
-	// The peer's socket address is the route actually authenticated. In
-	// particular a MagicDNS name may resolve to one of several tailnet IPs.
+	// The authenticated route is the socket's peer address, as MagicDNS may resolve
+	// to several IPs.
 	selected.candidate.Endpoint = connection.RemoteAddr().String()
 	if deadline, ok := ctx.Deadline(); ok {
 		_ = connection.SetDeadline(deadline)
@@ -440,8 +430,7 @@ func serve(ctx context.Context, connection *tls.Conn, handler Handler) {
 	if err != nil {
 		return
 	}
-	// The accepted socket is the only trustworthy statement of where this
-	// joiner connects from, so the listener replaces whatever the wire said.
+	// Only the accepted socket proves where the joiner connects from.
 	request.Observed = ""
 	if host, _, err := net.SplitHostPort(connection.RemoteAddr().String()); err == nil {
 		request.Observed = host
@@ -459,8 +448,7 @@ func serve(ctx context.Context, connection *tls.Conn, handler Handler) {
 	answer := handler(decision, peer, request)
 	if admission, ok := answer.(Accepted); ok {
 		admission.Admission.Version = Version
-		// The listener owns the observed address: whatever the handler said is
-		// replaced with what the accepted socket actually showed.
+		// The listener owns the observed address.
 		admission.Admission.Observed = request.Observed
 		answer = admission
 	}

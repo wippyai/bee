@@ -102,9 +102,8 @@ func watchDirectory(l *lua.LState) int {
 	if invalid != "" {
 		return fail(lua.Invalid, invalid)
 	}
-	// The caller's frame context carries its actor and policy scope and the
-	// registries its fs handle came from; the dispatcher context the command
-	// handler runs under carries none of them.
+	// Actor, scope and registries come from the caller's frame context, not the
+	// dispatcher's.
 	ctx := l.Context()
 	resource, root, err := watchSource(ctx, files.Backend())
 	if err != nil {
@@ -138,12 +137,9 @@ func watchDirectory(l *lua.LState) int {
 	return -1
 }
 
-// watchSource names the registry volume an fs handle came from and the host
-// directory behind it. The handle's backend is the instance the filesystem
-// registry holds for exactly one fs.directory entry. A host-backed volume is
-// watched at its root; a read-only volume withholds its host directory, so
-// the one host-backed fs.directory whose meta.watch_for names the volume
-// serves its watches, and the caller never acquires it.
+// watchSource names the registry volume and host directory of an fs handle; a
+// read-only volume is watched through the fs.directory whose meta.watch_for
+// names it, keeping the directory hidden from the caller.
 func watchSource(ctx context.Context, backend fsapi.FS) (string, string, error) {
 	filesystems, finder := fsapi.GetRegistry(ctx), registryapi.GetFinder(ctx)
 	if filesystems == nil || finder == nil {
@@ -254,11 +250,8 @@ func watchOptions(raw lua.LValue) (bool, string) {
 	return recursive, invalid
 }
 
-// delivery builds the topic handler that turns native events into Lua
-// records. The runtime drops a routed frame that finds the channel full, so
-// the last free slot carries a rescan of the watched directory instead, and
-// notices are dropped until the consumer has received it: the listing the
-// consumer makes on that rescan covers them.
+// delivery turns native events into Lua records. Full channels drop frames, so
+// the last slot carries a rescan and notices wait until it is consumed.
 func delivery(channel *engine.Channel, rescan Event) engine.TopicHandler {
 	behind := false
 	return func(_ context.Context, l *lua.LState, _ pid.PID, _ string, items []payload.Payload) lua.LValue {
@@ -320,9 +313,9 @@ func (manager *Manager) Handle(ctx context.Context, command dispatcher.Command, 
 		if watch == nil {
 			return
 		}
-		// The channel closes when the native watch ends, whichever side ends it.
+		// The channel closes with the native watch.
 		<-watch.Done()
-		// An exited owner has no channel left to close.
+		// An exited owner has no channel to close.
 		_ = send(payload.NewTerminal(), 0)
 	}()
 	return nil

@@ -2,7 +2,7 @@
 
 package host
 
-// processGroupPresent has no process group to observe on Windows.
+// processGroupPresent: Windows has no process groups.
 func processGroupPresent(int) (bool, error) {
 	return false, errGroupUnsupported
 }

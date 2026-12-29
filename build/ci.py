@@ -36,12 +36,11 @@ PLATFORM_CACHE_VERSION = 2
 
 
 def application_key():
-    names = run('git', 'ls-files', 'src', 'modules', 'tests/lua', 'tests/fixtures/gateway_clock',
-                'tests/fixtures/resource_clock', 'tests/fixtures/memory', 'tests/fixtures/harness/host.yaml',
+    names = run('git', 'ls-files', 'src', 'tests/lua', 'tests/fixtures/memory', 'tests/fixtures/harness/host.yaml',
                 'tests/__init__.py', 'tests/runner/__init__.py', 'tests/runner/compose.py', 'tests/runner/locked.py', 'tests/.wippy.yaml',
                 'tests/wippy.lock', 'tests/requirements.txt', 'build/ci.py', 'build/prepare.py',
                 'build/lua_seed.py', 'build/binary_identity.py', 'build/release_builder.py', 'build/tools.py', 'Makefile',
-                'wippy.yaml', 'wippy.lock', '.wippy.yaml', 'resources').splitlines()
+                'wippy.yaml', 'wippy.lock', '.wippy.yaml').splitlines()
     paths = [ROOT / name for name in names if (ROOT / name).is_file()]
     manifest = json.loads((ROOT / 'wippy.build.json').read_text())
     for pack in manifest['application']['packs']:
@@ -73,13 +72,9 @@ def tools_outputs(target, host=None):
     go_cache = Path.home() / ('Library/Caches/go-build' if system == 'macOS' else '.cache/go-build')
     builder = run('make', '--no-print-directory', 'builder-version')
     lua_key = tools.content_key(tools.inputs(manifest, builder, {}))
-    legacy_platform = dict(platform, GOOS='linux', GOARCH='arm64', GOAMD64='', CC='gcc', CXX='g++')
-    legacy_key = tools.content_key(tools.inputs(manifest, builder, legacy_platform))
     return {'go': manifest['runtime']['go'], 'tools-key': key,
             'lua-key': lua_key, 'application-key': application_key(),
-            'lua-legacy-key': legacy_key,
-            'tools-path': str(cache / 'bee-tools' / key), 'lua-path': str(cache / 'bee-lua' / legacy_key),
-            'runtime': manifest['runtime']['version'],
+            'tools-path': str(cache / 'bee-tools' / key), 'lua-path': str(cache / 'bee-lua' / lua_key),
             'cache-key': prefix + bundle, 'cache-prefix': prefix,
             'go-path': str(Path.home() / 'go/pkg/mod') + '\n' + str(go_cache)}
 

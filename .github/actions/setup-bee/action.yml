@@ -29,9 +29,6 @@ outputs:
   lua-path:
     description: Lua cache directory for the pinned toolchain
     value: ${{ steps.key.outputs.lua-path }}
-  runtime:
-    description: Exact runtime commit
-    value: ${{ steps.key.outputs.runtime }}
   application-key:
     description: Content fingerprint of prepared inputs
     value: ${{ steps.key.outputs.application-key }}
@@ -83,10 +80,7 @@ runs:
         .wippy/cache
         ${{ steps.key.outputs.lua-path }}
       key: bee-lua-v5-${{ steps.key.outputs.lua-key }}-${{ steps.key.outputs.application-key }}
-      restore-keys: |-
-        bee-lua-v5-${{ steps.key.outputs.lua-key }}-
-        bee-lua-v4-${{ steps.key.outputs.lua-legacy-key }}-
-        bee-lua-v3-Linux-ARM64-${{ steps.key.outputs.runtime }}-
+      restore-keys: bee-lua-v5-${{ steps.key.outputs.lua-key }}-
   - if: inputs.lua-cache == 'true'
     shell: bash
     run: printf "LUA_CACHE=%s\n" "${{ steps.key.outputs.lua-path }}" >> "$GITHUB_ENV"

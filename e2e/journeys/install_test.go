@@ -1,0 +1,162 @@
+package journeys
+
+import (
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/wippyai/bee/e2e/bee"
+	"github.com/wippyai/bee/e2e/term"
+	"github.com/wippyai/bee/e2e/ui"
+)
+
+//go:embed testdata/pantry.lua
+var pantrySource string
+
+// capability is one access an application entry asks for.
+type capability struct {
+	Capability string         `json:"capability"`
+	Parameters map[string]any `json:"parameters,omitempty"`
+	Reason     string         `json:"reason"`
+}
+
+var (
+	pantryDatabase = capability{Capability: "app.database", Parameters: map[string]any{"name": "pantry"}, Reason: "Keep the jars you add"}
+	pantryFiles    = capability{Capability: "workspace.files.read", Parameters: map[string]any{"subpath": "recipes"}, Reason: "Read the recipes folder"}
+)
+
+// pantry is the entries of an application that lists jars, adds them with A
+// and deletes them with D.
+func pantry(t *testing.T, capabilities ...capability) string {
+	t.Helper()
+	entries := []map[string]any{{
+		"id": "app.pantry.app:app", "kind": "process.lua",
+		"data": map[string]any{"source": pantrySource, "method": "main", "modules": []string{"tty", "process", "channel"},
+			"imports": map[string]string{"client": "bee.app:client", "appearance": "bee.ui:appearance", "frame": "bee.ui:frame"}},
+		"meta": map[string]any{"type": "bee.application", "application": map[string]any{
+			"api_version": 1, "lifetime": "view", "revision": "1", "title": "Pantry", "instance_policy": "singleton",
+			"restart_policy": "never", "menus": []string{"bee.shell:apps_menu"}, "capabilities": capabilities}},
+	}}
+	raw, err := json.Marshal(entries)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+// author is a paired client that writes one overlay and asks for its delivery.
+type author struct {
+	j       *journey
+	d       *bee.Display
+	client  *bee.Client
+	overlay string
+	writes  int
+	current float64
+}
+
+// newAuthor pairs a client and grants it the authoring tools.
+func (j *journey) newAuthor(t *testing.T, d *bee.Display, overlay string) *author {
+	t.Helper()
+	a := &author{j: j, d: d, client: j.client(t, d, "app-author"), overlay: overlay}
+	j.grant(t, d, a.client, "authoring", "Build workspace applications", "bee.mcp:authoring")
+	return a
+}
+
+func (a *author) write(t *testing.T, operation string, fields map[string]any) map[string]any {
+	t.Helper()
+	a.writes++
+	arguments := map[string]any{"operation": operation, "overlay_id": a.overlay, "expected_revision": a.current,
+		"idempotency_key": a.overlay + "-" + string(rune('a'+a.writes))}
+	for name, value := range fields {
+		arguments[name] = value
+	}
+	value := a.j.call(t, a.d, a.client, "overlay", arguments)
+	if revision, ok := value["revision"].(float64); ok {
+		a.current = revision
+	}
+	return value
+}
+
+// deliver writes entries as the version and asks for its installation.
+func (a *author) deliver(t *testing.T, version, entries string) map[string]any {
+	t.Helper()
+	if a.writes == 0 {
+		a.write(t, "create", nil)
+	}
+	a.write(t, "put", map[string]any{"path": "entries.json", "content": entries})
+	frozen := a.write(t, "freeze", nil)
+	return a.j.call(t, a.d, a.client, "delivery", map[string]any{"operation": "request", "source_overlay_id": a.overlay,
+		"version": version, "snapshot_digest": frozen["digest"]})
+}
+
+// use opens the installed application, adds two jars and deletes one.
+func (j *journey) use(t *testing.T, d *bee.Display) {
+	t.Helper()
+	j.openApp(t, d, "Pantry", "PANTRY LIST", "0 in stock", "The pantry is empty")
+	j.do(t, d, "A adds a jar", key(d, "a"), ui.WindowShows("Pantry", "1 in stock", "jar 1"))
+	j.do(t, d, "A adds another", key(d, "a"), ui.WindowShows("Pantry", "2 in stock", "jar 2"))
+	j.do(t, d, "D deletes one", key(d, "d"), ui.WindowShows("Pantry", "1 in stock", "jar 1"))
+	j.closeWindow(t, d)
+}
+
+// onlyAdds refuses a card whose "Now also" group names what the installed
+// version already holds.
+func onlyAdds(card term.Snapshot, held string) error {
+	w, ok := ui.Find(card, "Needs you")
+	if !ok {
+		return errors.New("Needs you is not on screen")
+	}
+	_, added, ok := strings.Cut(w.Prose(card), "Now also")
+	added, _, _ = strings.Cut(added, "For this version")
+	if !ok || strings.Contains(added, held) {
+		return fmt.Errorf("the update names as added: %q", added)
+	}
+	return nil
+}
+
+// An application delivered through the overlay tools is installed after the
+// person reads its access in Needs you, works from Start, updates with a card
+// that names only what it adds, and leaves when the person removes it.
+func TestInstallPath(t *testing.T) {
+	j := start(t, "install-path")
+	j.hive(t)
+	d := j.display(t, bootSize)
+	a := j.newAuthor(t, d, "pantry")
+	// The folder the update asks to read.
+	if err := os.MkdirAll(filepath.Join(j.run.Project, "recipes"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	j.run.Record.Phase("install")
+	a.deliver(t, "0.1.0", pantry(t, pantryDatabase))
+	j.review(t, d, "Install Pantry", "Install Pantry 0.1.0", "app-author · this bee", "It can",
+		"Use an isolated application database named pantry", "For this version in this workspace")
+	j.approve(t, d)
+	j.startOffers(t, d, "Pantry", true)
+	j.use(t, d)
+
+	j.run.Record.Phase("update")
+	a.deliver(t, "0.2.0", pantry(t, pantryDatabase, pantryFiles))
+	card := j.review(t, d, "Install Pantry", "Install Pantry 0.2.0", "Now also ◆ Read workspace files under recipes")
+	j.check(t, d, "the update lists only what it adds", card, onlyAdds(card, "database"))
+	j.approve(t, d)
+	j.startOffers(t, d, "Pantry", true)
+
+	j.run.Record.Phase("remove")
+	j.openApp(t, d, "Library", "LIBRARY", "›▣ Pantry", "✓ Installed", "X Remove")
+	j.do(t, d, "X asks to remove", key(d, "x"), ui.WindowReads("Library", "Remove Pantry"))
+	removed := j.do(t, d, "remove", key(d, "enter"), ui.WindowShows("Library", "pantry was removed", "1 installed"))
+	var listed error
+	if removed.Contains("▣ Pantry") {
+		listed = errors.New("the removed application stays listed")
+	}
+	j.check(t, d, "the application leaves the list", removed, listed)
+	j.closeWindow(t, d)
+	j.startOffers(t, d, "Pantry", false)
+	j.quit(t, d)
+}

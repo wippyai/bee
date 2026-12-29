@@ -113,3 +113,19 @@ func (j *journey) grant(t *testing.T, d *bee.Display, c *bee.Client, key, ask st
 		j.check(t, d, "the access is granted", d.Screen(), fmt.Errorf("access status %v", status["status"]))
 	}
 }
+
+// startOffers opens Start, waits until the entry is listed or absent as asked,
+// and closes it.
+func (j *journey) startOffers(t *testing.T, d *bee.Display, label string, offered bool) {
+	t.Helper()
+	frame, err := ui.OpenStart(deadline(t), d.Terminal)
+	if err == nil {
+		frame, err = d.WaitFor(deadline(t), ui.StartOffers(label, offered))
+	}
+	what := "Start offers " + label
+	if !offered {
+		what = "Start no longer offers " + label
+	}
+	j.check(t, d, what, frame, err)
+	j.do(t, d, "close Start", key(d, "esc"), ui.StartClosed())
+}

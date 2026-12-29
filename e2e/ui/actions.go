@@ -141,3 +141,12 @@ func WindowReads(title string, sentences ...string) term.Predicate {
 		return true, "read"
 	}}
 }
+
+// StartOffers holds when the open Start menu has an entry labelled label.
+func StartOffers(label string, offered bool) term.Predicate {
+	return term.Predicate{Name: fmt.Sprintf("Start offering %q: %t", label, offered), Check: func(s term.Snapshot) (bool, string) {
+		entries, open := StartMenu(s)
+		labels := Labels(entries)
+		return open && len(entries) > 0 && slices.Contains(labels, label) == offered, fmt.Sprintf("open=%t entries=%q", open, labels)
+	}}
+}

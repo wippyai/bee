@@ -25,7 +25,7 @@ type Launch = part_handover.Launch
 type SavedWindow = part_handover.SavedWindow
 type Saved = part_handover.Saved
 type Jobs = {attach_job: (string, string) -> Result, call_job: (string, {[string]: unknown}) -> Result,
-    watch_job: (string, string, integer, boolean?) -> Result}
+    watch_job: (string, string, integer, client.WindowSizes, boolean?) -> Result}
 type DesktopReview = {id: string, approval_id: string, node: string}
 type Served = {check: membership.Check, serving: boolean}
 -- themed is set once the display knows its node's appearance; until then it
@@ -45,6 +45,7 @@ type Served = {check: membership.Check, serving: boolean}
 -- while the owner alone exiting means the node service restarts.
 -- revision is the last node event applied. Until a watch snapshot is
 -- applied (synced), events wait in pending and replay after it.
+-- reported is the terminal size whose window sizes the node holds.
 -- welcomed is set once the first desktop is shown; only then does an empty
 -- desktop open the Start panel.
 -- notice explains a change the display made on its own; it shows after the
@@ -76,7 +77,7 @@ type State = {
     -- own is set on the shell of the node's own terminal; failed marks a
     -- service failure the person has not looked at.
     own: boolean, failed: boolean, failures: failures.Panel?,
-    generation: integer, welcomed: boolean, notice: string?, noticed: boolean,
+    generation: integer, welcomed: boolean, notice: string?, noticed: boolean, reported: string,
 }
 
 M.APP_DIALOG = "app:"
@@ -104,7 +105,7 @@ function M.new(target: string, saved: Saved?, launch: Launch?, surface: tty.Surf
         jobs = work,
         revision = 0, synced = false, pending = {}, pending_from = {}, generation = 0,
         own = own == true, failed = false,
-        welcomed = saved ~= nil and saved.welcomed == true, noticed = false,
+        welcomed = saved ~= nil and saved.welcomed == true, noticed = false, reported = "",
     }
     if saved then
         for _, item in ipairs(saved.windows) do
@@ -240,6 +241,16 @@ function M.refresh(state: State, id: string)
         state.contents[id] = {rows = snapshot.rows, cursor = snapshot.cursor}
         state.revisions[id] = snapshot.revision
     end
+end
+
+-- window_sizes are the content sizes of a window this display opens on a
+-- terminal of width by height.
+function M.window_sizes(width: integer, height: integer): client.WindowSizes
+    local scene = model.add(model.new(width, height), "new", "new", "")
+    local full = model.toggle_fullscreen(scene, "new")
+    local window = layout.interior(scene.windows[1], scene.windows[1].bounds)
+    local pane = layout.interior(full.windows[1], full.windows[1].bounds)
+    return {window = {width = window.width, height = window.height}, pane = {width = pane.width, height = pane.height}}
 end
 
 -- fit sizes each visible app to its window body: the display takes over an

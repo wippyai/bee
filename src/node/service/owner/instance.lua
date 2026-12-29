@@ -1,9 +1,12 @@
--- MIT. Launch an application execution into a new or retained viewport.
+-- MIT. Launch an application execution into a new or retained viewport. A new
+-- viewport takes the size of the window that will show it, so the app's first
+-- frame is laid out for that window.
 local process = require("process")
 local registry = require("registry")
 local tty = require("tty")
 local uuid = require("uuid")
 local appearance = require("appearance")
+local client = require("client")
 local application = require("application")
 local workspaces = require("workspaces")
 local canonical = require("canonical")
@@ -14,7 +17,7 @@ type Instance = handover.Instance
 type AppAlias = handover.AppAlias
 local words = handover.words
 
-function M.start(id: string, app: string, desktop_id: string, app_args: {[string]: unknown}, workspace_id: string?, retained: Instance?, current: appearance.Preferences, attest: (string, string, string) -> (AppAlias?, string?), retire: (AppAlias) -> ()): (Instance?, string?)
+function M.start(id: string, app: string, desktop_id: string, app_args: {[string]: unknown}, workspace_id: string?, retained: Instance?, current: appearance.Preferences, size: client.Size?, attest: (string, string, string) -> (AppAlias?, string?), retire: (AppAlias) -> ()): (Instance?, string?)
     local before_version, version_error = registry.current_version()
     if not before_version then return nil, "registry version: " .. tostring(version_error) end
     local entry, entry_error = registry.get(app)
@@ -33,7 +36,7 @@ function M.start(id: string, app: string, desktop_id: string, app_args: {[string
     if private then return nil, definition.title .. " is not started: " .. private end
     local view, view_error = retained and retained.view or nil, nil
     if not view then
-        view, view_error = tty.viewport({width = 80, height = 24,
+        view, view_error = tty.viewport({width = size and size.width, height = size and size.height,
             page = appearance.page(current.theme, definition.terminal)})
     end
     if not view then return nil, "viewport: " .. tostring(view_error) end

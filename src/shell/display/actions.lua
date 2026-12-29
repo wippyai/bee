@@ -119,6 +119,21 @@ function M.show(state: State, next_desktop: string)
     end
 end
 
+local function screen(state: State): string
+    return tostring(state.width) .. "x" .. tostring(state.height)
+end
+
+-- report_sizes gives the node the window sizes of the display's terminal when
+-- they differ from the ones it holds. A display that is still connecting
+-- reports once its watch is applied.
+function M.report_sizes(state: State)
+    if not state.synced or state.reported == screen(state) then return end
+    state.reported = screen(state)
+    local args: {[string]: unknown} = {desktop = state.desktop, sizes = display_state.window_sizes(state.width, state.height)}
+    local call_job = state.jobs.call_job
+    M.run(state, function(): Result return call_job("show", args) end)
+end
+
 -- connect watches target again from a new connection: results of the
 -- earlier one are dropped and events wait for the new snapshot.
 -- leaving names a node to leave first, in the same job, so the leave
@@ -129,9 +144,11 @@ function M.connect(state: State, requested: string, leaving: string?)
     state.attaching = {}
     local node, stamp, strict = state.target, state.generation, state.strict_desktop
     local watch_job = state.jobs.watch_job
+    state.reported = screen(state)
+    local sizes = display_state.window_sizes(state.width, state.height)
     run(state, function(): Result
         if leaving then client.call(leaving, "leave", {}) end
-        return watch_job(node, requested, stamp, strict)
+        return watch_job(node, requested, stamp, sizes, strict)
     end)
 end
 local connect = M.connect
@@ -195,7 +212,7 @@ function M.launch_command(state: State, given: Launch)
         local resolved, resolve_error = client.call(state.target, "command", {name = given.name, arguments = given.arguments})
         if not resolved then return {kind = "unlaunched", problem = resolve_error} end
         local opened, open_error = client.call(state.target, "open", {app = resolved.app, desktop = shown,
-            args = {arguments = resolved.arguments}})
+            args = {arguments = resolved.arguments}, fullscreen = resolved.fullscreen == true})
         if not opened then return {kind = "unlaunched", problem = open_error} end
         if type(opened.id) ~= "string" then return {kind = "unlaunched", problem = "open returned no instance"} end
         return {kind = "launched", id = opened.id, fullscreen = resolved.fullscreen == true}

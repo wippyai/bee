@@ -154,6 +154,7 @@ local function watched(state: State, result: Result, node_state: client.State)
     state.welcomed = true
     actions.show_app_dialog(state)
     state.synced = true
+    actions.report_sizes(state)
     local queued, senders = state.pending, state.pending_from
     state.pending, state.pending_from = {}, {}
     for index, event in ipairs(queued) do

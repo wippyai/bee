@@ -27,12 +27,13 @@ type DesktopReview = {review: confirmation.State, display: string, desktop: stri
 -- refreshed; they are out of date while it is set. watchers maps each
 -- watching display to the desktop it shows. desktop_reviews holds the
 -- pending desktop close confirmations by approval, each with the display that
--- asked the person and the desktop it closes.
+-- asked the person and the desktop it closes. window_sizes holds the window
+-- sizes each watching display gives.
 type State = {
     node: string, home_id: string,
     installed_apps: {CatalogApp}, installed_themes: {Theme}, default_theme: string?, current: appearance.Preferences,
     catalog_problem: string?, instances: {[string]: Instance}, by_pid: {[string]: string}, watchers: {[string]: string},
-    alerts: {[string]: client.Alert}, update_problems: {[string]: part_handover.UpdateProblem}, revision: integer,
+    window_sizes: {[string]: client.WindowSizes}, alerts: {[string]: client.Alert}, update_problems: {[string]: part_handover.UpdateProblem}, revision: integer,
     desktop_reviews: {[string]: DesktopReview},
 }
 
@@ -45,7 +46,7 @@ function M.new(node: string, home_id: string): State
     if not installed_themes then error("installed themes: " .. tostring(themes_error)) end
     return {node = node, home_id = home_id, installed_apps = installed_apps, installed_themes = installed_themes,
         default_theme = default_theme, current = part_catalog.stored_appearance(installed_themes, default_theme),
-        instances = {}, by_pid = {}, watchers = {}, alerts = {}, update_problems = {}, revision = 0, desktop_reviews = {}}
+        instances = {}, by_pid = {}, watchers = {}, window_sizes = {}, alerts = {}, update_problems = {}, revision = 0, desktop_reviews = {}}
 end
 
 function M.problem(state: State): string?
@@ -86,6 +87,16 @@ local function restyle(state: State)
         process.send(instance.pid, appearance.TOPIC, {appearance = state.current})
     end
     broadcast(state, {kind = "appearance", appearance = state.current})
+end
+
+-- window_size is the content size of an app's window on desktop, as the
+-- display showing it opens windows; a desktop no display shows has no window.
+function M.window_size(state: State, desktop: string, fullscreen: boolean): client.Size?
+    for pid, shown in pairs(state.watchers) do
+        local sizes = shown == desktop and state.window_sizes[pid] or nil
+        if sizes then return fullscreen and sizes.pane or sizes.window end
+    end
+    return nil
 end
 
 -- shown_elsewhere reports whether a display other than caller shows desktop.
@@ -258,7 +269,9 @@ function M.handover(state: State): Saved
             relaunch = instance.relaunch, alias = instance.alias, request = instance.request}
     end
     local saved_watchers: {SavedWatcher} = {}
-    for pid, desktop in pairs(state.watchers) do saved_watchers[#saved_watchers + 1] = {pid = pid, desktop = desktop} end
+    for pid, desktop in pairs(state.watchers) do
+        saved_watchers[#saved_watchers + 1] = {pid = pid, desktop = desktop, sizes = state.window_sizes[pid]}
+    end
     local saved_alerts: {client.Alert} = {}
     for _, alert in pairs(state.alerts) do saved_alerts[#saved_alerts + 1] = alert end
     return {instances = saved_instances, watchers = saved_watchers, revision = state.revision, alerts = saved_alerts, update_problems = state.update_problems}

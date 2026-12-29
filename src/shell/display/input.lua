@@ -274,6 +274,7 @@ function M.on_input(state: State, event: tty.TTYEvent): boolean
         copy.cancel(state.clip)
         state.capture, state.preview = nil, nil
         if state.workspaces_open and not workspace_menu.available(state.width, state.height) then state.workspaces_open = nil end
+        actions.report_sizes(state)
         return false
     end
     if event.type == "key" and event.ctrl == true and event.key == "q" and event.action ~= "release" then return true end

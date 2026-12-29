@@ -40,6 +40,12 @@ type Event = {review: Review?, changed: boolean?, alert: Alert?, kind: string, r
 type State = {alerts: {Alert}?, node: string, owner: string, supervisor: string, revision: integer, home: string, desktop: string?, appearance: appearance.Preferences,
     apps: {App}, running: {Instance}, workspaces: {Workspace}, desktops: {Desktop}, dialogs: {Dialog}, problem: string?}
 
+-- The sizes a display gives an app's content in a window it opens: in a framed
+-- window and in the full pane. The node starts an app at the size of the
+-- display showing its desktop.
+type Size = {width: integer, height: integer}
+type WindowSizes = {window: Size, pane: Size}
+
 local M = {}
 M.EVENTS = "bee.node.event"
 M.TIMEOUT = "10s"
@@ -166,6 +172,21 @@ function M.alert(value: unknown): Alert?
         failed = value.failed == true, installed = value.installed == true, app = type(value.app) == "string" and value.app or nil,
         desktop = type(value.desktop) == "string" and value.desktop or nil,
         workspace = type(value.workspace) == "string" and value.workspace or nil}
+end
+
+local function size(value: unknown): Size?
+    if type(value) ~= "table" or type(value.width) ~= "number" or type(value.height) ~= "number" then return nil end
+    local width, height = math.tointeger(value.width), math.tointeger(value.height)
+    if not width or not height or width < 1 or height < 1 then return nil end
+    return {width = width, height = height}
+end
+
+-- window_sizes decodes the sizes a watching display reports.
+function M.window_sizes(value: unknown): WindowSizes?
+    if type(value) ~= "table" then return nil end
+    local window, pane = size(value.window), size(value.pane)
+    if not window or not pane then return nil end
+    return {window = window, pane = pane}
 end
 
 -- state decodes a list or watch reply.

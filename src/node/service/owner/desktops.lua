@@ -8,6 +8,7 @@ local workspaces = require("workspaces")
 local protocol = require("protocol")
 local confirmation = require("confirmation")
 local seam = require("seam")
+local client = require("client")
 local node_state = require("node_state")
 local private_check = require("private_check")
 local apps = require("apps")
@@ -43,7 +44,8 @@ end
 -- watch starts sending node events to caller and chooses the desktop it
 -- shows: the one it asks for unless another display shows that, else a
 -- free one. When strict is true, desktop must exist and not be shown elsewhere.
-function M.watch(state: State, caller: string, desktop: unknown, strict: unknown): protocol.Reply
+-- sizes are the window sizes the display opens apps at.
+function M.watch(state: State, caller: string, desktop: unknown, strict: unknown, sizes: unknown): protocol.Reply
     if strict ~= nil and type(strict) ~= "boolean" then
         return protocol.fail("watch strict must be a boolean")
     end
@@ -76,6 +78,7 @@ function M.watch(state: State, caller: string, desktop: unknown, strict: unknown
         if not monitored then return protocol.fail("watch: " .. tostring(monitor_error)) end
     end
     state.watchers[caller] = chosen or ""
+    state.window_sizes[caller] = client.window_sizes(sizes)
     node_state.announce_workspaces(state)
     local value = node_state.snapshot(state, caller)
     value.desktop = chosen
@@ -86,17 +89,21 @@ end
 -- leave forgets a display that stops watching this node.
 function M.leave(state: State, caller: string): protocol.Reply
     if state.watchers[caller] then
-        state.watchers[caller] = nil
+        state.watchers[caller], state.window_sizes[caller] = nil, nil
         process.unmonitor(caller)
         node_state.announce_workspaces(state)
     end
     return protocol.ok({})
 end
 
-function M.show(state: State, caller: string, desktop: unknown): protocol.Reply
+-- show records the desktop a watching display shows and the window sizes its
+-- terminal gives.
+function M.show(state: State, caller: string, desktop: unknown, sizes: unknown): protocol.Reply
     if not state.watchers[caller] then return protocol.fail("show needs a watching display") end
     if type(desktop) ~= "string" or not workspaces.desktop(desktop) then return protocol.fail("no such desktop") end
     if node_state.shown_elsewhere(state, desktop, caller) then return protocol.fail("that desktop is shown on another display") end
+    state.window_sizes[caller] = client.window_sizes(sizes) or state.window_sizes[caller]
+    if state.watchers[caller] == desktop then return protocol.ok({desktop = desktop}) end
     state.watchers[caller] = desktop
     node_state.broadcast(state, {kind = "catalog"})
     node_state.announce_workspaces(state)

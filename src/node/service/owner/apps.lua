@@ -62,8 +62,9 @@ function M.retire(alias: AppAlias)
     if not recorded then logger:error("Application retirement intent not stored", {instance = alias.instance, error = problem}) end
 end
 
-local function start(state: State, id: string, app: string, desktop: string, args: {[string]: unknown}, workspace: string?, retained: Instance?): (Instance?, string?)
-    local instance, err = part_instance.start(id, app, desktop, args, workspace, retained, state.current, attest, M.retire)
+local function start(state: State, id: string, app: string, desktop: string, args: {[string]: unknown}, workspace: string?, retained: Instance?, fullscreen: boolean?): (Instance?, string?)
+    local size = node_state.window_size(state, desktop, fullscreen == true)
+    local instance, err = part_instance.start(id, app, desktop, args, workspace, retained, state.current, size, attest, M.retire)
     if instance then
         state.instances[id] = instance
         state.by_pid[instance.pid] = id
@@ -114,6 +115,7 @@ function M.restore(state: State, value: unknown): boolean
         for _, item in ipairs(value.watchers) do
             if type(item) == "table" and type(item.pid) == "string" and type(item.desktop) == "string" then
                 state.watchers[item.pid] = item.desktop
+                state.window_sizes[item.pid] = client.window_sizes(item.sizes)
             end
         end
     end
@@ -196,8 +198,9 @@ end
 -- open starts app on desktop; attention marks an app opened to ask for the
 -- person, which displays bring forward without taking the keyboard;
 -- request names the agent open request that starts it, and a repeated
--- request returns the window the first one opened.
-function M.open(state: State, app: unknown, desktop: unknown, app_args: unknown, attention: boolean?, request: Request?, scope_workspace: string?): protocol.Reply
+-- request returns the window the first one opened. fullscreen says the window
+-- opens in the full pane.
+function M.open(state: State, app: unknown, desktop: unknown, app_args: unknown, attention: boolean?, request: Request?, scope_workspace: string?, fullscreen: boolean?): protocol.Reply
     if type(app) ~= "string" then return protocol.fail("open needs an app id") end
     if type(desktop) ~= "string" then return protocol.fail("open needs a desktop") end
     local selected_desktop = workspaces.desktop(desktop)
@@ -275,7 +278,7 @@ function M.open(state: State, app: unknown, desktop: unknown, app_args: unknown,
             end
         end
     end
-    local instance, problem = start(state, tostring(uuid.v7()), app, desktop, opened_args)
+    local instance, problem = start(state, tostring(uuid.v7()), app, desktop, opened_args, nil, nil, fullscreen)
     if not instance then return protocol.fail(problem or "open failed") end
     instance.request = request
     local kept, keep_error = workspaces.keep({id = instance.id, desktop_id = instance.desktop, workspace_id = instance.workspace,
@@ -579,7 +582,7 @@ end
 -- error an app failed with.
 function M.exited(state: State, pid: string, problem: string?)
     if state.watchers[pid] then
-        state.watchers[pid] = nil
+        state.watchers[pid], state.window_sizes[pid] = nil, nil
         node_state.announce_workspaces(state)
     end
     local id = state.by_pid[pid]

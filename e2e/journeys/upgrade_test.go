@@ -9,6 +9,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -86,6 +87,38 @@ func changes(before, after map[string]string) []string {
 
 var refusedState = regexp.MustCompile(`Bee refuses to start: state in "([^"]+)" was written by an older Bee, \S+, whose state this Bee does not read\. Start fresh with a new state folder or remove the old state database\.`)
 
+// refused starts bee in the project and checks that it shows message, exits
+// with a failure and leaves the folder as it was. It returns what the message's
+// first group names.
+func (j *journey) refused(t *testing.T, what string, message *regexp.Regexp) string {
+	t.Helper()
+	before := listing(t, j.run.Project)
+	d, err := j.run.Display(bootSize)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var named string
+	frame := j.see(t, d, what, term.Where("the refusal with its remedy", func(s term.Snapshot) bool {
+		found := message.FindStringSubmatch(ui.Flow(s))
+		if found == nil || !strings.HasPrefix(strings.TrimSpace(ui.Flow(s)), "bee: Bee refuses") {
+			return false
+		}
+		named = found[len(found)-1]
+		return true
+	}))
+	code, err := d.Wait(deadline(t))
+	if err == nil && code == 0 {
+		err = fmt.Errorf("bee exits 0 after refusing the state")
+	}
+	j.check(t, d, "the refusal ends bee with a failure", d.Screen(), err)
+	var touched error
+	if changed := changes(before, listing(t, j.run.Project)); len(changed) > 0 {
+		touched = fmt.Errorf("refusing the folder changes it: %s", strings.Join(changed, ", "))
+	}
+	j.expect(t, "the refused folder is left as it was", frame, touched)
+	return named
+}
+
 // A folder that the previous release left is refused with the remedy on screen,
 // is left as it was, and starts clean once the person follows the remedy.
 func TestUpgradeRefusal(t *testing.T) {
@@ -103,35 +136,12 @@ func TestUpgradeRefusal(t *testing.T) {
 	j.see(t, previous, "the previous release shows its desktop", ui.Desktop())
 	j.openApp(t, previous, "Settings", "BEE SETTINGS")
 	j.quit(t, previous)
-	before := listing(t, j.run.Project)
-	if _, ok := before[".bee/bee.db"]; !ok {
+	if _, ok := listing(t, j.run.Project)[".bee/bee.db"]; !ok {
 		t.Fatal("the previous release left no state database")
 	}
 
 	j.run.Record.Phase("refusal")
-	refused, err := j.run.Display(bootSize)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var folder string
-	frame := j.see(t, refused, "the state of the previous release is refused", term.Where("the refusal with its remedy", func(s term.Snapshot) bool {
-		found := refusedState.FindStringSubmatch(ui.Flow(s))
-		if found == nil {
-			return false
-		}
-		folder = found[1]
-		return true
-	}))
-	code, err := refused.Wait(deadline(t))
-	if err == nil && code == 0 {
-		err = fmt.Errorf("bee exits 0 after refusing the state")
-	}
-	j.check(t, refused, "the refusal ends bee with a failure", refused.Screen(), err)
-	var touched error
-	if changed := changes(before, listing(t, j.run.Project)); len(changed) > 0 {
-		touched = fmt.Errorf("refusing the folder changes it: %s", strings.Join(changed, ", "))
-	}
-	j.expect(t, "the refused folder is left as it was", frame, touched)
+	folder := j.refused(t, "the state of the previous release is refused", refusedState)
 
 	// The screen names the folder of the state and the remedy: remove the old
 	// state database.
@@ -148,4 +158,15 @@ func TestUpgradeRefusal(t *testing.T) {
 	fresh := j.display(t, bootSize)
 	j.openApp(t, fresh, "Agents", "SESSIONS", "No sessions yet")
 	j.quit(t, fresh)
+
+	// The state as a later release records it: the next format revision.
+	j.run.Record.Phase("newer state")
+	later := exec.Command("sqlite3", filepath.Join(folder, "bee.db"),
+		"UPDATE _migrations SET description = json_set(description, '$.format_revision', json_extract(description, '$.format_revision') + 1) WHERE id = 'bee.persist:state_writer'")
+	if out, err := later.CombinedOutput(); err != nil {
+		t.Fatalf("write newer state: %v: %s", err, out)
+	}
+	j.refused(t, "the state of a newer release is refused", newerState)
 }
+
+var newerState = regexp.MustCompile(`Bee refuses to start: state in "[^"]+" was written by Bee \S+ \(schema format revision \d+\), which this Bee does not support\. Install Bee containing schema format revision \d+ or newer and open this folder again\.`)

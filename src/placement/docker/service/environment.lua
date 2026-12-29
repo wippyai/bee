@@ -208,7 +208,7 @@ function M.run(profile_ref: string, digest: string, network: string, workspace: 
             local stand_in = seam.call("bee.placement.docker.service.environment.provisioned")
             if stand_in ~= nil then return tostring(stand_in) end
             local function unprovisioned(cause: unknown): (string?, string?)
-                return nil, keep.service(image.OWNER_SERVICE, "network_provision", M.UNPROVISIONED, cause)
+                return nil, keep.service(image.OWNER_SERVICE, "network_provision", daemon.reason(cause, M.UNPROVISIONED), cause)
             end
             local net, network_error = daemon.inspect("network", selected.network, cancel)
             if network_error then return unprovisioned(network_error) end

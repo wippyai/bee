@@ -8,8 +8,17 @@ import subprocess
 import re
 
 ROOT = Path(__file__).resolve().parents[1]
-STATE_FORMAT_REVISION = 7
 NATIVE = "github.com/wippyai/bee/native"
+
+
+def state_format():
+    """The state format revision and writer row, as the native host declares them."""
+    source = (ROOT / "native/host/state_format.go").read_text()
+    revision = re.search(r"\bStateFormatRevision\s*=\s*(\d+)", source)
+    row = re.search(r'\bStateWriterRow\s*=\s*"([^"]+)"', source)
+    if not revision or not row:
+        raise ValueError("the native host does not declare the state format")
+    return int(revision.group(1)), row.group(1)
 
 
 def generate(manifest, provenance, go_mod, version, revision):
@@ -70,8 +79,9 @@ def main():
     entry = generate(manifest, provenance, go_mod, args.version, revision)
     target = ROOT / "src/env/identity/_index.yaml"
     target.parent.mkdir(parents=True, exist_ok=True)
+    format_revision, writer_row = state_format()
     writer = {"name": "state_writer_version", "kind": "library.lua",
-              "source": "return {version = " + json.dumps(args.version) + ", build = " + json.dumps(revision) + ", format_revision = " + str(STATE_FORMAT_REVISION) + "}"}
+              "source": "return {version = " + json.dumps(args.version) + ", build = " + json.dumps(revision) + ", format_revision = " + str(format_revision) + ", row = " + json.dumps(writer_row) + "}"}
     content = json.dumps({"version": "1.0", "namespace": "bee.env.identity", "entries": [entry, writer]}, indent=2) + "\n"
     if not target.exists() or target.read_text() != content:
         target.write_text(content)

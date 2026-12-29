@@ -8,6 +8,12 @@ local quote = require("quote")
 local M = {}
 type Channel = channel.Channel
 type Reader = {read: (Reader, integer) -> (unknown, unknown)}
+M.UNREACHABLE = "Bee cannot reach the Docker daemon at /var/run/docker.sock. Start Docker or give this user access to that socket, then start the agent again."
+-- The person's reason for a failed daemon call: curl exit 7 means the socket
+-- takes no connection, any other failure has the reason of its step.
+function M.reason(cause: unknown, step: string): string
+    return tostring(cause):find("^curl exit 7:") and M.UNREACHABLE or step
+end
 function M.command(argv: {string}, progress: ((string) -> ())?, cancel: Channel<boolean>?): (string?, string?, integer?)
     local ref, ref_error = resources.executor()
     local executor = ref and exec.get(ref) or nil

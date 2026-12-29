@@ -22,7 +22,7 @@ func TestAccessCardOutsideProfile(t *testing.T) {
 	j.run.Record.Phase("install")
 	a := j.newAuthor(t, d, "pantry")
 	a.deliver(t, "0.1.0", pantry(t, pantryDatabase, pantryTools))
-	j.review(t, d, "Install Pantry", "Install Pantry 0.1.0", "It can", "Let agents you enable call app.pantry.app:count")
+	j.review(t, d, "Install Pantry", "Install Pantry 0.1.0", "It can", "Let agents you enable call pantry_count")
 	j.approveInstall(t, d, "Pantry", "PANTRY LIST", "0 in stock")
 
 	j.run.Record.Phase("ask")

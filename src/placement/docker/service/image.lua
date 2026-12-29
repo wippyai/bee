@@ -75,7 +75,9 @@ local function elf(volume: fs.FS, path: string): string?
     file:close()
     return type(header) == "string" and M.artifact_arch(header) or nil
 end
-function M.discover(ref: string, cancel: Channel<boolean>?): (Discovery?, string?)
+-- The image holds every installed CLI a Linux container runs. runtime names the
+-- CLI a launch runs, which refuses that launch alone when no container runs it.
+function M.discover(ref: string, cancel: Channel<boolean>?, runtime: string?): (Discovery?, string?)
     local entry = registry.get(ref)
     local meta = entry and bounds.object(entry.meta) or nil
     if not entry or entry.kind ~= "registry.entry" or not meta or meta.type ~= "bee.runtime_recipe" then return nil, "runtime recipe is unavailable" end
@@ -91,35 +93,38 @@ function M.discover(ref: string, cancel: Channel<boolean>?): (Discovery?, string
         local installed = env.get(artifact.executable_ref)
         if type(installed) == "string" and installed ~= "" then
             local resolved, resolve_error = real_file(installed, cancel)
-            if not resolved then return nil, resolve_error or "installed runtime path cannot be resolved: " .. artifact.name end
-            local parent = resolved:match("^(.*)/[^/]+$")
-            if not parent then return nil, "installed runtime has no parent directory" end
-            local source: string? = elf(volume, resolved) and resolved or nil
-            for _, candidate in ipairs(artifact.candidates) do
-                if not source then
-                    local selected = real_file(parent .. "/" .. candidate, cancel)
-                    if selected and elf(volume, selected) then source = selected end
-                end
-            end
-            if not source and artifact.sibling_prefix then
-                local iterator, state = volume:readdir(parent)
-                if iterator then
-                    local candidates: {string} = {}
-                    for item in iterator, state do
-                        if item.name:sub(1, #artifact.sibling_prefix) == artifact.sibling_prefix then candidates[#candidates + 1] = parent .. "/" .. item.name end
+            local parent = resolved and resolved:match("^(.*)/[^/]+$")
+            local source: string? = resolved and elf(volume, resolved) and resolved or nil
+            if parent then
+                for _, candidate in ipairs(artifact.candidates) do
+                    if not source then
+                        local selected = real_file(parent .. "/" .. candidate, cancel)
+                        if selected and elf(volume, selected) then source = selected end
                     end
-                    table.sort(candidates)
-                    for _, candidate in ipairs(candidates) do if elf(volume, candidate) then source = candidate end end
+                end
+                if not source and artifact.sibling_prefix then
+                    local iterator, state = volume:readdir(parent)
+                    if iterator then
+                        local candidates: {string} = {}
+                        for item in iterator, state do
+                            if item.name:sub(1, #artifact.sibling_prefix) == artifact.sibling_prefix then candidates[#candidates + 1] = parent .. "/" .. item.name end
+                        end
+                        table.sort(candidates)
+                        for _, candidate in ipairs(candidates) do if elf(volume, candidate) then source = candidate end end
+                    end
                 end
             end
-            if not source then return nil, "installed runtime has no Linux executable artifact: " .. artifact.name end
-            local arch = elf(volume, source)
-            if not arch or (architecture and architecture ~= arch) then return nil, "installed CLI artifacts have incompatible architectures" end
-            architecture = arch
-            local measured, measure_error = executable.measure(source)
-            local digest = measured and measured.digest or nil
-            if not digest or #digest ~= 64 then return nil, measure_error or "runtime artifact digest failed" end
-            inputs[#inputs + 1] = {name = artifact.name, source = source, digest = digest}
+            if source then
+                local arch = elf(volume, source)
+                if not arch or (architecture and architecture ~= arch) then return nil, "installed CLI artifacts have incompatible architectures" end
+                architecture = arch
+                local measured, measure_error = executable.measure(source)
+                local digest = measured and measured.digest or nil
+                if not digest or #digest ~= 64 then return nil, measure_error or "runtime artifact digest failed" end
+                inputs[#inputs + 1] = {name = artifact.name, source = source, digest = digest}
+            elseif artifact.name == runtime then
+                return nil, resolve_error or "installed runtime has no Linux executable artifact: " .. artifact.name
+            end
         end
     end
     if #inputs == 0 then return nil, "no installed Linux CLI artifacts were discovered" end
@@ -144,7 +149,7 @@ function M.verified_image(value: unknown, digest: string, inputs: {Input}, arch:
     return image_id(value)
 end
 function M.readiness(ref: string, runtime: string): ({[string]: unknown}?, string?)
-    local discovered, discover_error = M.discover(ref)
+    local discovered, discover_error = M.discover(ref, nil, runtime)
     if not discovered then return nil, discover_error end
     local installed, inspect_error = daemon.inspect("image", discovered.tag)
     if inspect_error then return nil, inspect_error end

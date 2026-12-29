@@ -312,14 +312,42 @@ function M.rows(state: State, tab: Tab?): {Row}
     return history_rows(state)
 end
 
--- Installed apps and packages excluding pending ones, and installable others.
-function M.summary(state: State): string
-    local shared, installed = 0, 0
-    for _, row in ipairs(shared_rows(state)) do if row.kind ~= "section" then shared = shared + 1 end end
-    for _, row in ipairs(installed_rows(state)) do
-        if row.status == M.STATUS_INSTALLED or row.status == M.STATUS_UPDATE then installed = installed + 1 end
+type Answer = "reading" | "failed" | "answered"
+
+-- How far the reads behind a tab have come: only an answered tab that lists
+-- nothing has nothing.
+function M.answer(state: State, tab: Tab): Answer
+    local reads: {string} = {state.governed.installs_read}
+    if tab == "history" then reads[2] = state.hub.history_read
+    else reads[2] = state.hub.installed_read end
+    if tab == "shared" then
+        reads[3], reads[4] = state.governed.available_read, state.hub.catalog_read
     end
-    return tostring(installed) .. " installed · " .. tostring(shared) .. " shared"
+    local answer: Answer = "answered"
+    for _, read in ipairs(reads) do
+        if read == "error" then return "failed" end
+        if read ~= "ready" then answer = "reading" end
+    end
+    return answer
+end
+
+-- Installed apps and packages excluding pending ones, and installable others,
+-- each once its reads answered.
+function M.summary(state: State): string
+    local counted: {string} = {}
+    if M.answer(state, "installed") == "answered" then
+        local installed = 0
+        for _, row in ipairs(installed_rows(state)) do
+            if row.status == M.STATUS_INSTALLED or row.status == M.STATUS_UPDATE then installed = installed + 1 end
+        end
+        counted[#counted + 1] = tostring(installed) .. " installed"
+    end
+    if M.answer(state, "shared") == "answered" then
+        local shared = 0
+        for _, row in ipairs(shared_rows(state)) do if row.kind ~= "section" then shared = shared + 1 end end
+        counted[#counted + 1] = tostring(shared) .. " shared"
+    end
+    return table.concat(counted, " · ")
 end
 
 function M.listed(state: State): {Row}

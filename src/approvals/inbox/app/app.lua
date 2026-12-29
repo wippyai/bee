@@ -222,7 +222,7 @@ local function main(value: unknown)
                 pages = pages + 1
             end
         end
-        rows = model.rows(state)
+        rows = model.listing(state)
         if model.arrive(state, rows) then offset = 0; list_needs_focus = true; list_armed = nil end
         if not state.selected and rows[1] then model.select(state, rows[1].approval_id) end
         state.requester_names = state.requester_names or {}
@@ -285,9 +285,15 @@ local function main(value: unknown)
                     else after = nil end
                 until not after
             end
-            state.grants = collected
+            state.grants, state.grants_read = collected, true
             state.grant_selected = math.floor(math.max(1, math.min(state.grant_selected, #collected)))
         end
+        dirty = true
+    end
+    -- A read in flight is followed by one that carries the access list.
+    local function show_access()
+        state.grants_view = true
+        if busy then refresh_pending = true else perform(refresh) end
         dirty = true
     end
     local function open_selected()
@@ -753,12 +759,11 @@ local function main(value: unknown)
                         local choice = state.longer_choices[math.floor(tonumber(text))]
                         if choice then allow_window(choice.ttl_ms) end
                     elseif text == "u" then
-                        state.grants_view = true; perform(refresh); dirty = true
+                        show_access()
                     elseif text == "f" then allow_window(1800000)
                     elseif text == "l" and model.window_cap(state) > 0 then longer()
                     elseif text == "v" then
-                        state.grants_view = true; perform(refresh); offset = 0
-                        perform(refresh); dirty = true
+                        show_access(); offset = 0
                     elseif state.detail and (key == "up" or key == "down" or key == "pgup" or key == "pgdown" or text == "j" or text == "k") then
                         offset = math.floor(math.max(0, offset + ((key == "up" or text == "k") and -1 or (key == "pgup" and -math.max(1, capacity) or (key == "pgdown" and math.max(1, capacity) or 1)))))
                         dirty = true
@@ -790,7 +795,7 @@ local function main(value: unknown)
                         status = ""
                         if hit.kind == "window_row" then state.grant_selected = hit.index; dirty = true
                         elseif hit.kind == "window_revoke" then revoke_window("click")
-                        elseif hit.kind == "windows" then state.grants_view = true; perform(refresh)
+                        elseif hit.kind == "windows" then show_access()
                         elseif hit.kind == "grant_history" then grant_history()
                         elseif hit.kind == "window_back" then state.grants_view = false; dirty = true
                         elseif hit.kind == "allow_30" then allow_window(1800000)

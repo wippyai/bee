@@ -53,6 +53,8 @@ type State = {
     requester_names: {[string]: string}?,
     displays: {[string]: Display}?,
     resyncing: {[string]: boolean},
+    -- listed: every workspace answered the rows shown; grants_read: the grants are.
+    listed: boolean, grants_read: boolean,
     grant_line_count: integer?, grant_detail: {string}?, grants_view: boolean, grants: {grants.Grant}, grant_selected: integer, longer: boolean, longer_choices: {windows.Choice},
     workspaces: {string},
     cursors: {[string]: integer},
@@ -192,7 +194,7 @@ function M.reset_cursor(state: State, workspace: string)
     state.cursors[workspace] = 0
 end
 function M.new(workspaces: {string}, node: string?): State
-    return {node = node, machines = {}, resyncing = {}, grants_view = false, grants = {}, grant_selected = 1, longer = false, longer_choices = {}, workspaces = workspaces, cursors = {}, unavailable = {}, rows = {}, known = nil, selected = nil, detail = nil, technical = false, pending = nil, notice = ""}
+    return {node = node, machines = {}, resyncing = {}, listed = false, grants_read = false, grants_view = false, grants = {}, grant_selected = 1, longer = false, longer_choices = {}, workspaces = workspaces, cursors = {}, unavailable = {}, rows = {}, known = nil, selected = nil, detail = nil, technical = false, pending = nil, notice = ""}
 end
 -- The next page of one workspace's changes.
 function M.inbox_intent(state: State, workspace: string): Intent
@@ -279,6 +281,15 @@ function M.apply_inbox(state: State, workspace: string, reply: Reply): boolean
     for _, change in ipairs(page.changes) do keep(state, change.request, change.seq) end
     state.cursors[workspace] = page.next_seq
     return page.more
+end
+-- The rows to show once a read of every workspace ended.
+function M.listing(state: State): {Row}
+    local listed = true
+    for _, workspace in ipairs(state.workspaces) do
+        if state.cursors[workspace] == nil or state.resyncing[workspace] or state.unavailable[workspace] then listed = false end
+    end
+    state.listed = listed
+    return M.rows(state)
 end
 -- Pending first, then newest; bounded.
 function M.rows(state: State): {Row}

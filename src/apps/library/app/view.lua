@@ -168,8 +168,16 @@ end
 local COLUMNS: {frame.Column} = {{title = "Name", width = 0, min = 16}, {title = "Version", width = 14},
     {title = "Status", width = 28}, {title = "Source", width = 0, min = 30}}
 
+-- What a list without rows says.
 local function empty_title(state: model.State): (string, string)
     local tab = state.tab
+    local answer = model.answer(state, tab)
+    if answer == "failed" then return "This list could not be read", "R refresh" end
+    if answer == "reading" then
+        if tab == "installed" then return "Reading what is installed…", "Esc close" end
+        if tab == "shared" then return "Reading what is shared…", "Esc close" end
+        return "Reading history…", "Esc close"
+    end
     if tab == "shared" and #(state.hub.all_catalog or {}) > 0 then
         return "Only developer packages are shared", "Developer packages are hidden · enable Developer packages to show them"
     end

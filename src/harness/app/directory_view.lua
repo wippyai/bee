@@ -73,11 +73,14 @@ function M.notice(painter: frame.Painter, message: string)
 end
 
 function M.draw(width: integer, height: integer, preferences: appearance.Preferences,
-    rows: {protocol.SessionSnapshot}, selected: integer, status: string, filtered: boolean, workspaces: {[string]: agents.Workspace}?,
+    listed: {protocol.SessionSnapshot}?, selected: integer, status: string, filtered: boolean, workspaces: {[string]: agents.Workspace}?,
     show_closed: boolean?, waits: agents.Waits?): Frame
     local painter = frame.new(width, height, preferences)
     local work = frame.layout(painter, false, true).work
-    frame.header(painter, "SESSIONS", tostring(#rows) .. (#rows == 1 and " session" or " sessions") .. (filtered and " · this workspace" or "") .. (show_closed and " · closed shown" or ""))
+    -- nil until the sessions are read.
+    local rows: {protocol.SessionSnapshot} = listed or {}
+    local counted = listed and tostring(#rows) .. (#rows == 1 and " session" or " sessions") or "Sessions"
+    frame.header(painter, "SESSIONS", counted .. (filtered and " · this workspace" or "") .. (show_closed and " · closed shown" or ""))
     local capacity = math.floor(math.max(0, (work.height - math.max(1, #M.notice_lines(width, height, status))) / 3))
     local window = frame.window(#rows, capacity, selected, 0)
     local y = work.y
@@ -94,8 +97,12 @@ function M.draw(width: integer, height: integer, preferences: appearance.Prefere
         frame.line(painter, y + 1, text.bound(detail_line(item, workspaces and home and workspaces[home] or nil), 512), painter.theme.muted)
         y = y + 2
     end
-    if #rows == 0 and status == "" then frame.empty(painter, work.y, "No sessions yet", "Start an agent to open one") end
-    M.notice(painter, status)
+    if not listed then
+        frame.empty(painter, work.y, status ~= "" and status or "Loading sessions…", "Esc back")
+    else
+        if #rows == 0 and status == "" then frame.empty(painter, work.y, "No sessions yet", "Start an agent to open one") end
+        M.notice(painter, status)
+    end
     local buttons: {frame.Button} = {}
     local function button(kind: string, key: string, label: string, enabled: boolean, primary: boolean?, more: boolean?)
         if height >= 6 then buttons[#buttons + 1] = {kind = kind, key = key, label = label, enabled = enabled, primary = primary, more = more} end

@@ -117,7 +117,11 @@ function M.draw(width: integer, height: integer, snapshot: probe.Snapshot, histo
         {title = services and "Restarts" or "Steps", width = 10, align = "right"}}
     local window = frame.table(painter, first, last, {columns = columns, cells = cells, keys = keys, kind = "row",
         selected = selected_index, offset = offset})
-    if #rows == 0 then frame.empty(painter, first + 1, services and "No services" or "No processes", paused and "P resume updates" or "Apps appear here while they are running") end
+    if #rows == 0 then
+        local title = services and "No services" or "No processes"
+        if snapshot.error ~= "" then title = services and "Services could not be read" or "Processes could not be read" end
+        frame.empty(painter, first + 1, title, paused and "P resume updates" or "Apps appear here while they are running")
+    end
     if detail_y > 0 and selected_index > 0 then
         frame.fill(painter, detail_y)
         local label = services and "Service" or "PID"
@@ -156,8 +160,9 @@ function M.draw_hive(width: integer, height: integer, nodes: {hive.Node}, prefer
     local theme = painter.theme
     local online = 0
     for _, item in ipairs(nodes) do if item.online then online = online + 1 end end
-    frame.header(painter, "PROCESSES", (paused and "Paused" or "Live · 1s") .. " · " .. tostring(online) .. " of "
-        .. tostring(#nodes) .. (#nodes == 1 and " node" or " nodes"))
+    -- A sampling round names at least this node; none yet means none answered.
+    local counted = #nodes > 0 and " · " .. tostring(online) .. " of " .. tostring(#nodes) .. (#nodes == 1 and " node" or " nodes") or ""
+    frame.header(painter, "PROCESSES", (paused and "Paused" or "Live · 1s") .. counted)
     frame.tabs(painter, 2, TABS, "hive")
     local first = 4
     if width >= 48 and height >= 18 and #nodes > 0 then
@@ -192,13 +197,13 @@ function M.draw_hive(width: integer, height: integer, nodes: {hive.Node}, prefer
     end
     local detail_y = height >= 10 and height - 2 or 0
     local last = (detail_y > 0 and detail_y or height - 1) - 1
-    frame.section(painter, first, "Nodes", tostring(#nodes) .. (#nodes == 1 and " node" or " nodes"), nil)
+    frame.section(painter, first, "Nodes", #nodes > 0 and tostring(#nodes) .. (#nodes == 1 and " node" or " nodes") or nil, nil)
     local columns: {frame.Column} = {{title = "Node", width = 0}, {title = "State", width = 10},
         {title = "Heap", width = 12, align = "right"}, {title = "Goroutines", width = 11, align = "right"},
         {title = "Apps", width = 6, align = "right"}}
     local window = frame.table(painter, first + 1, last, {columns = columns, cells = cells, keys = keys_by_row, kind = "row",
         selected = selected_index, offset = offset})
-    if #nodes == 0 then frame.empty(painter, first + 2, "No nodes answered yet", "Nodes of the hive appear as they answer") end
+    if #nodes == 0 then frame.empty(painter, first + 2, "Asking the nodes of the hive…", "Nodes appear as they answer") end
     if detail_y > 0 and selected_index > 0 then
         local item = nodes[selected_index]
         frame.fill(painter, detail_y)

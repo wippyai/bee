@@ -17,8 +17,11 @@ local function tag(item: agents.Entry): string
     return ""
 end
 function M.draw(width: integer, height: integer, preferences: appearance.Preferences,
-    listing: agents.Listing, selected: integer, status: string, busy: boolean?, show_unavailable: boolean?, query: string?, sort: string?, searching: boolean?): Frame
+    read: agents.Listing?, selected: integer, status: string, busy: boolean?, show_unavailable: boolean?, query: string?, sort: string?, searching: boolean?): Frame
     local painter = frame.new(width, height, preferences)
+    -- nil until the profiles are read.
+    local unread: agents.Listing = {items = {}, unavailable = 0, notes = {}}
+    local listing: agents.Listing = read or unread
     local theme, count, search = painter.theme, #listing.items, query or ""
     local item = listing.items[selected]
     local needs = item ~= nil and (not item.ready or item.needs_setup == true)
@@ -37,6 +40,8 @@ function M.draw(width: integer, height: integer, preferences: appearance.Prefere
     if count == 0 and height >= 5 then
         if status ~= "" then
             for index, line in ipairs(directory_view.notice_lines(width, height, status)) do frame.line(painter, first + index - 1, line, theme.text) end
+        elseif not read then
+            frame.empty(painter, first, "Loading profiles…", "Esc sessions")
         else
             local title, action = "No profiles are ready on this node", "Install a harness and log in, then R refresh, or U to see unavailable profiles"
             if search ~= "" then title, action = "No profiles match " .. text.bound(query, 64), "/ edits the search; clear it to see every profile" end

@@ -65,9 +65,10 @@ local function draw_windows(width: integer, height: integer, preferences: appear
         frame.footer(painter,status,frame.hints({{key = "↑↓",verb = "scroll"},{key = "X",verb = "revoke"},{key = "Esc",verb = "grants"}}))
         return {rows = frame.rows(painter),hits = painter.hits,controls = frame.controls(painter),capacity = visible,offset = offset}
     end
-    frame.header(painter, "YOUR ACCESS", tostring(#state.grants) .. " permissions")
+    frame.header(painter, "YOUR ACCESS", state.grants_read and tostring(#state.grants) .. " permissions" or "")
     local window = frame.window(#state.grants, height - 5, state.grant_selected, offset)
-    if #state.grants == 0 then frame.empty(painter, 3, "No saved permissions", "Approved access appears here. Esc returns to requests.") end
+    if not state.grants_read then frame.empty(painter, 3, "Reading your access…", "Esc returns to requests.")
+    elseif #state.grants == 0 then frame.empty(painter, 3, "No saved permissions", "Approved access appears here. Esc returns to requests.") end
     for slot = 1, window.capacity do
         local index = window.offset + slot
         local grant = state.grants[index]
@@ -250,9 +251,11 @@ function M.draw(width: integer, height: integer, preferences: appearance.Prefere
     local capacity = math.floor((list_height + 1) / (card_height + 1))
     local window = frame.window(#rows, capacity, selected_index, offset)
     if #rows == 0 and list_last >= list_first then
-        local resyncing = next(state.resyncing) ~= nil
-        frame.empty(painter, list_first, resyncing and "Refreshing approvals…" or "No decisions needed",
-            list_last > list_first and (resyncing and "Rebuilding the current workspace snapshot" or "Bee notifies you when a request arrives. R refreshes.") or nil)
+        local title, action = "No decisions needed", "Bee notifies you when a request arrives. R refreshes."
+        if next(state.resyncing) ~= nil then title, action = "Refreshing approvals…", "Rebuilding the current workspace snapshot"
+        elseif next(state.unavailable) ~= nil then title, action = "Requests could not be read", "R refreshes."
+        elseif not state.listed then title, action = "Reading requests…", "R refreshes." end
+        frame.empty(painter, list_first, title, list_last > list_first and action or nil)
     end
     for slot = 1, window.capacity do
         local row = rows[window.offset + slot]

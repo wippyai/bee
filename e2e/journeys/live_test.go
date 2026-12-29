@@ -323,7 +323,8 @@ func TestLiveGoal(t *testing.T) {
 	j.do(t, d, "F11 restores the window", key(d, "f11"), framed(true))
 
 	run.Record.Phase("build")
-	l.spend(1, "building the application")
+	// The goal, and the turn Bee starts to tell the agent it is installed.
+	l.spend(2, "building the application")
 	text := "Build a small Bee application and request its installation, using Bee's docs, overlay and delivery tools. " +
 		"Its title is Marker Notes. It has one list view with the heading MARKER NOTES and a line that reads N notes, N being their number. " +
 		"The key A adds a note named note N and the key D deletes the last note. Do not ask me anything."

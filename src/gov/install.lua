@@ -210,8 +210,9 @@ local function owner_reply(reply: FacadeReply): FacadeReply
 end
 
 local function install_summary(row: Install): Object
-    local rev = row.review or row.applied_review
     local prev = row.previous_review
+    -- A removed slot describes the version that was removed.
+    local rev = row.review or row.applied_review or (phase_of(row) == "removed" and prev or nil)
     local origin = rev and bounds.object((rev :: Object).origin) or nil
     local prev_origin = prev and bounds.object((prev :: Object).origin) or nil
     local apps = rev and bounds.array((rev :: Object).applications, 32) or nil

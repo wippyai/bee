@@ -150,12 +150,20 @@ func TestInstallPath(t *testing.T) {
 	j.run.Record.Phase("remove")
 	j.openApp(t, d, "Library", "LIBRARY", "›▣ Pantry", "✓ Installed", "X Remove")
 	j.do(t, d, "X asks to remove", key(d, "x"), ui.WindowReads("Library", "Remove Pantry"))
-	removed := j.do(t, d, "remove", key(d, "enter"), ui.WindowShows("Library", "pantry was removed", "1 installed"))
+	removed := j.do(t, d, "remove", key(d, "enter"), ui.WindowShows("Library", "Pantry was removed", "1 installed"))
 	var listed error
 	if removed.Contains("▣ Pantry") {
 		listed = errors.New("the removed application stays listed")
 	}
 	j.check(t, d, "the application leaves the list", removed, listed)
+	// History reads the removal from its owner, which names it by its title.
+	j.do(t, d, "Tab to Shared", key(d, "tab"), ui.WindowShows("Library", "SOURCE"))
+	history := j.do(t, d, "Tab to History", key(d, "tab"), ui.WindowShows("Library", "Removed"))
+	var named error
+	if !history.Contains("▣ Pantry") || history.Contains("▣ pantry") {
+		named = errors.New("History does not name the removed application by its title")
+	}
+	j.expect(t, "the removal is told by the application's title", history, named)
 	j.closeWindow(t, d)
 	j.startOffers(t, d, "Pantry", false)
 	j.quit(t, d)

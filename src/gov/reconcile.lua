@@ -54,7 +54,7 @@ end
 
 M.workspace_folder = author.workspace_folder
 
-local function preserve_previous(patch: store.Patch, row: store.InstallRow, wanted: string)
+local function preserve_previous(patch: store.Patch, row: store.InstallRow, wanted: string?)
     if row.applied_digest and row.applied_digest ~= wanted and row.applied_review and not row.applied_review_malformed then
         patch.previous_digest, patch.set_previous = row.applied_digest, true
         patch.previous_review, patch.set_previous_review = row.applied_review, true
@@ -118,10 +118,12 @@ function M.reconcile(slot: admission.Slot, opts: ReconcileOptions?): (Outcome?, 
                 return nil, refusal
             end
             if row and (row.applied_digest ~= nil or row.applied_review ~= nil or (row.problem ~= nil and row.problem.code ~= "DENIED")) then
-                local updated, cas_err = store.cas_install(slot, cur_gen, {
+                local removal: store.Patch = {
                     applied_digest = nil, set_applied = true, applied_review = nil, set_applied_review = true,
                     problem = nil, set_problem = true, bump_generation = false,
-                }, empty_cas)
+                }
+                preserve_previous(removal, row, nil)
+                local updated, cas_err = store.cas_install(slot, cur_gen, removal, empty_cas)
                 if not updated then return nil, cas_err end
                 return {install = updated, phase = "removed"}, nil
             end

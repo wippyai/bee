@@ -19,6 +19,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -162,7 +163,10 @@ func serve(args []string) error {
 	if err != nil {
 		return err
 	}
-	r, err := bee.NewRun(*dir, "beeui", *binary)
+	if err := bee.Isolate(*binary); err != nil {
+		return err
+	}
+	r, err := bee.NewRun(*dir, "beeui", cmp.Or(os.Getenv("BEE"), *binary))
 	if err != nil {
 		return err
 	}
@@ -182,7 +186,7 @@ func serve(args []string) error {
 		return err
 	}
 	s := &session{run: r, display: display, sent: display.Mark()}
-	fmt.Println("session", r.Dir)
+	fmt.Println("session", bee.HostPath(r.Dir))
 	for {
 		conn, err := listener.Accept()
 		if err != nil {
@@ -313,7 +317,7 @@ func (s *session) handle(q request) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		out := files.PNG + "\n" + files.ANSI + "\n" + files.Text
+		out := bee.HostPath(files.PNG) + "\n" + bee.HostPath(files.ANSI) + "\n" + bee.HostPath(files.Text)
 		if files.Missing != "" {
 			out += "\nmissing glyphs: " + files.Missing
 		}

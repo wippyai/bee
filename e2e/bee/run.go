@@ -90,7 +90,7 @@ func NewRun(parent, name, binary string) (*Run, error) {
 		return nil, err
 	}
 	if parent == "" {
-		parent = filepath.Join(ModuleDir(), ".runs")
+		parent = runsDir()
 	}
 	parent, err = filepath.Abs(parent)
 	if err != nil {
@@ -266,8 +266,32 @@ func (r *Run) Close(ctx context.Context) error {
 		errs = append(errs, fmt.Errorf("processes left behind: %s", Describe(left)))
 		kill(left)
 	}
-	errs = append(errs, r.Collect(), r.Record.Finish())
+	errs = append(errs, r.Collect(), r.Record.Finish(), r.checkArtifacts())
 	return errors.Join(errs...)
+}
+
+// checkArtifacts refuses recorded text that names the host's home directory.
+func (r *Run) checkArtifacts() error {
+	if !strings.HasPrefix(r.Dir, neutralRuns+"/") {
+		return nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	return filepath.WalkDir(r.Artifacts, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() || strings.HasSuffix(path, ".png") {
+			return err
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if strings.Contains(string(data), home+"/") {
+			return fmt.Errorf("artifact %s names the host's home directory", HostPath(path))
+		}
+		return nil
+	})
 }
 
 // Collect copies Bee's logs and diagnostics into the artifacts, redacted.

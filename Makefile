@@ -176,8 +176,8 @@ budgets: boot-check
 	for run in $$(seq $(RUNS)); do python3 -m tests.runner.run --wippy $(abspath $(WIPPY)) --lua-cache $(LUA_CACHE) --lua-cache-mode $(TEST_CACHE_MODE) --shards $(SHARDS) --ceilings --record-budgets --tests $(TESTS) || exit 1; done
 
 # The end-to-end harness is its own Go module. Its journeys run the given
-# binary in isolated run directories with stub agent CLIs and need git and
-# sqlite3 on the host.
+# binary in isolated run directories with stub agent CLIs and need git, sqlite3
+# and unprivileged user namespaces on the host.
 e2e-self:
 	cd e2e && go vet ./... && env -u BEE go test -count=1 ./...
 

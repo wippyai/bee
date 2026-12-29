@@ -479,3 +479,32 @@ func TestWriteAndCrop(t *testing.T) {
 		t.Error("empty contact sheet")
 	}
 }
+
+func TestRedactionFollowsAWrappedSecret(t *testing.T) {
+	secret := "sk-abcdefghijklmnopqrstuvwxyz0123456789"
+	for name, output := range map[string]string{
+		"terminal rows": "key sk-abcdefghijklmnop\r\nqrstuvwxyz0123456789 end",
+		"window body":   "│ key sk-abcdefghijklmnop │ other\r\n│ qrstuvwxyz0123456789    │ pane\r\n",
+	} {
+		cols := 23
+		if name == "window body" {
+			cols = 34
+		}
+		shown := Replay(Size{Cols: cols, Rows: 4}, []byte(output)).Redacted().Text()
+		for _, part := range []string{"sk-abc", "lmnop", "qrstuv", secret[len(secret)-6:]} {
+			if strings.Contains(shown, part) {
+				t.Errorf("%s keeps %q:\n%s", name, part, shown)
+			}
+		}
+		if !strings.Contains(shown, "key ") {
+			t.Errorf("%s loses its text:\n%s", name, shown)
+		}
+	}
+}
+
+func TestRedactionKeepsUnwrappedRowsApart(t *testing.T) {
+	shown := Replay(Size{Cols: 40, Rows: 3}, []byte("the token\r\nnext row")).Redacted().Text()
+	if !strings.Contains(shown, "next row") {
+		t.Errorf("a short row is chained to the next:\n%s", shown)
+	}
+}

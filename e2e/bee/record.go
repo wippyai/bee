@@ -80,13 +80,26 @@ func (r *Recorder) Frame(action string, s term.Snapshot, failure error) (Entry, 
 	}
 	files, err := term.Write(filepath.Join(r.dir, "frames"), fmt.Sprintf("%03d-%s", entry.Number, slug(action)), s, term.RenderOptions{})
 	entry.Files = files
-	r.manifest.Frames = append(r.manifest.Frames, entry)
+	recorded := entry
+	recorded.Files = r.relative(files)
+	r.manifest.Frames = append(r.manifest.Frames, recorded)
 	label := fmt.Sprintf("%03d %s", entry.Number, action)
 	if entry.Failed {
 		label = "FAIL " + label
 	}
 	r.tiles = append(r.tiles, term.Tile{Label: label, Frame: s})
 	return entry, errors.Join(err, r.write())
+}
+
+// relative names the files from the artifacts directory, so that a manifest
+// holds wherever its run is read.
+func (r *Recorder) relative(f term.Files) term.Files {
+	for _, path := range []*string{&f.JSON, &f.ANSI, &f.Text, &f.PNG} {
+		if rel, err := filepath.Rel(r.dir, *path); err == nil {
+			*path = rel
+		}
+	}
+	return f
 }
 
 // Ring writes the frames that precede a failure.

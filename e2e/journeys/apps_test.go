@@ -46,7 +46,7 @@ func TestStockApps(t *testing.T) {
 				}
 				if err != nil {
 					entry, _ := j.run.Record.Frame("composition "+app.Name+" "+size.String(), frame, err)
-					t.Errorf("composition of %s at %s: %v\nframe %s", app.Name, size, err, entry.Files.PNG)
+					t.Errorf("composition of %s at %s: %v\nframe %s", app.Name, size, err, bee.HostPath(entry.Files.PNG))
 				}
 				j.do(t, d, "close "+app.Name+" "+size.String(), key(d, "ctrl+w"), ui.NoWindows())
 			})

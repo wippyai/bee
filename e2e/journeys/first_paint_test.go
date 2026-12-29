@@ -61,19 +61,26 @@ func (j *journey) firstPaint(t *testing.T, d *bee.Display, app ui.App, size term
 	}
 	history := d.History()
 	j.check(t, d, action, loaded, err)
-	if len(history) > 0 && history[0].Generation > mark.Generation+1 {
-		t.Fatalf("the frames between the click and the loaded window exceed the history: %d > %d", history[0].Generation, mark.Generation+1)
+	j.everyFrame(t, history, mark.Generation, loaded, app, action)
+}
+
+// everyFrame checks the frames of history committed after generation and up to
+// the loaded one.
+func (j *journey) everyFrame(t *testing.T, history []term.Snapshot, after uint64, loaded term.Snapshot, app ui.App, action string) {
+	t.Helper()
+	if len(history) > 0 && history[0].Generation > after+1 {
+		t.Fatalf("the frames of %s exceed the history: %d > %d", action, history[0].Generation, after+1)
 	}
 	for _, frame := range history {
-		if frame.Generation <= mark.Generation || frame.Generation > loaded.Generation {
+		if frame.Generation <= after || frame.Generation > loaded.Generation {
 			continue
 		}
 		if fault := layout(app, frame); fault != nil {
-			entry, recordErr := j.run.Record.Frame("first paint of "+app.Name+" "+size.String(), frame, fault)
+			entry, recordErr := j.run.Record.Frame("paint of "+action, frame, fault)
 			if recordErr != nil {
 				t.Fatal(recordErr)
 			}
-			t.Errorf("first paint of %s at %s: %v\nframe %s", app.Name, size, fault, entry.Files.PNG)
+			t.Errorf("%s: %v\nframe %s", action, fault, entry.Files.PNG)
 			return
 		}
 	}

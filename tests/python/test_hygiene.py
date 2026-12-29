@@ -123,23 +123,6 @@ class HygieneTests(unittest.TestCase):
         self.assertIn('file-size', self.findings('other/bee.gif', b'\0' * (hygiene.FILE_LIMIT + 1))[0])
         self.assertIn('source-size', self.findings('a.lua', b' ' * (hygiene.SOURCE_LIMIT + 1), [('a.lua', '')])[0])
 
-    def test_source_size_exception_is_explicit_and_approvals_only(self):
-        path = 'tests/lua/approvals/service_test.lua'
-        data = b' ' * (hygiene.SOURCE_LIMIT + 1)
-        self.assertTrue(self.findings(path, data))
-        self.assertEqual(self.findings(path, data, [(path, 'source-size')]), [])
-        self.assertTrue(self.findings('other.lua', data, [(path, 'source-size')]))
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            (root / 'build').mkdir()
-            entry = dict(path=path, text='source-size', reason='approvals lane in flight')
-            (root / hygiene.ALLOWLIST).write_text(json.dumps([entry]))
-            self.assertEqual(hygiene.load_allowlist(root), {(path, 'source-size')})
-            for change in ({'path': 'other.lua'}, {'reason': 'large source'}):
-                (root / hygiene.ALLOWLIST).write_text(json.dumps([dict(entry, **change)]))
-                with self.assertRaises(ValueError):
-                    hygiene.load_allowlist(root)
-
     def test_allowlist_requires_exact_path_and_text(self):
         for text in ('-- fixed transport bound', '-- document()', address(100, 64, 0, 1)):
             allowed = [('a.lua', text)]

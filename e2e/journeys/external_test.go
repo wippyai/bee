@@ -1,11 +1,14 @@
 package journeys
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/wippyai/bee/e2e/bee"
 	"github.com/wippyai/bee/e2e/ui"
 )
 
@@ -45,4 +48,43 @@ func TestExternalClient(t *testing.T) {
 		err = nil
 	}
 	j.check(t, d, "the revoked client is refused", d.Screen(), err)
+}
+
+// traitID is the id of the trait titled title in the workspace's catalog.
+func (j *journey) traitID(t *testing.T, d *bee.Display, c *bee.Client, title string) string {
+	t.Helper()
+	read := j.call(t, d, c, "session", map[string]any{"operation": "read"})
+	var found string
+	var walk func(any)
+	walk = func(value any) {
+		switch v := value.(type) {
+		case map[string]any:
+			if id, ok := v["id"].(string); ok && v["title"] == title {
+				found = id
+			}
+			for _, child := range v {
+				walk(child)
+			}
+		case []any:
+			for _, child := range v {
+				walk(child)
+			}
+		}
+	}
+	walk(read)
+	if found == "" {
+		raw, _ := json.Marshal(read)
+		j.check(t, d, "find the trait "+title, d.Screen(), fmt.Errorf("session read lists no trait %q: %s", title, raw))
+	}
+	return found
+}
+
+// jsonValue is the value the JSON text names.
+func jsonValue(t *testing.T, text string) any {
+	t.Helper()
+	var value any
+	if err := json.Unmarshal([]byte(text), &value); err != nil {
+		t.Fatal(err)
+	}
+	return value
 }

@@ -27,8 +27,14 @@ func (j *journey) startAgy(t *testing.T, d *bee.Display) term.Snapshot {
 // tell types a line into the agy window and waits for what it shows.
 func (j *journey) tell(t *testing.T, d *bee.Display, action, line string, shows ...string) term.Snapshot {
 	t.Helper()
+	return j.tellIn(t, d, agyTitle, action, line, shows...)
+}
+
+// tellIn is tell for the window titled title.
+func (j *journey) tellIn(t *testing.T, d *bee.Display, title, action, line string, shows ...string) term.Snapshot {
+	t.Helper()
 	j.write(t, d, action, line)
-	return j.do(t, d, action, key(d, "enter"), atPrompt(shows...))
+	return j.do(t, d, action, key(d, "enter"), atPromptOf(title, shows...))
 }
 
 // write types a line into the agy window and waits until it is echoed.
@@ -45,14 +51,16 @@ func (j *journey) write(t *testing.T, d *bee.Display, action, line string) {
 
 // atPrompt holds when the agy window has printed every one of texts and the stub
 // waits at its prompt again, so that what is typed next follows its answer.
-func atPrompt(texts ...string) term.Predicate {
-	shows := ui.WindowPrints(agyTitle, texts...)
+func atPrompt(texts ...string) term.Predicate { return atPromptOf(agyTitle, texts...) }
+
+func atPromptOf(title string, texts ...string) term.Predicate {
+	shows := ui.WindowPrints(title, texts...)
 	return term.Predicate{Name: shows.Name + " at the prompt", Check: func(s term.Snapshot) (bool, string) {
 		ok, observed := shows.Check(s)
 		if !ok {
 			return ok, observed
 		}
-		w, _ := ui.Find(s, agyTitle)
+		w, _ := ui.Find(s, title)
 		last := lastLine(w.Body(s))
 		return last == ">", fmt.Sprintf("the last line is %q", last)
 	}}

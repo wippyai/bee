@@ -26,7 +26,15 @@ type capability struct {
 	Reason     string         `json:"reason"`
 }
 
+// pantryCount is the function the pantry offers to agents.
+const (
+	pantryCount       = "app.pantry.app:count"
+	pantryCountSource = `local function handle() return {ok = true, value = {jars = 7}} end
+return {handle = handle}`
+)
+
 var (
+	pantryTools    = capability{Capability: "agent.tools", Parameters: map[string]any{"tools": []string{pantryCount}}, Reason: "Count the jars"}
 	pantryDatabase = capability{Capability: "app.database", Parameters: map[string]any{"name": "pantry"}, Reason: "Keep the jars you add"}
 	pantryFiles    = capability{Capability: "workspace.files.read", Parameters: map[string]any{"subpath": "recipes"}, Reason: "Read the recipes folder"}
 )
@@ -43,6 +51,13 @@ func pantry(t *testing.T, capabilities ...capability) string {
 			"api_version": 1, "lifetime": "view", "revision": "1", "title": "Pantry", "instance_policy": "singleton",
 			"restart_policy": "never", "menus": []string{"bee.shell:apps_menu"}, "capabilities": capabilities}},
 	}}
+	if slices.ContainsFunc(capabilities, func(c capability) bool { return c.Capability == pantryTools.Capability }) {
+		entries = append(entries, map[string]any{
+			"id": pantryCount, "kind": "function.lua",
+			"data": map[string]any{"source": pantryCountSource, "method": "handle"},
+			"meta": map[string]any{"type": "tool", "llm_alias": "pantry_count", "llm_description": "Count the jars of the pantry",
+				"input_schema": `{"type":"object","properties":{}}`}})
+	}
 	raw, err := json.Marshal(entries)
 	if err != nil {
 		t.Fatal(err)

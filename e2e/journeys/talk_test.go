@@ -1,6 +1,7 @@
 package journeys
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -8,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/wippyai/bee/e2e/bee"
 	"github.com/wippyai/bee/e2e/term"
 	"github.com/wippyai/bee/e2e/ui"
 )
@@ -64,8 +66,16 @@ func TestAgentsTalk(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(j.run.Project, "team"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	j.hive(t)
 	d := j.display(t, bootSize)
+	client := j.client(t, d, "coordinator")
+	j.grant(t, d, client, "sessions", "Manage agent sessions", "bee.mcp:sessions")
 	j.startAgy(t, d)
+	// The second agent writes to this session.
+	first := j.sessionRefs(t, d, client)
+	if len(first) != 1 {
+		j.check(t, d, "one session is listed", d.Screen(), fmt.Errorf("sessions %q", first))
+	}
 
 	j.run.Record.Phase("open")
 	refused := j.tell(t, d, "a folder outside is refused",
@@ -95,6 +105,15 @@ func TestAgentsTalk(t *testing.T) {
 	j.closeWindow(t, d)
 	j.see(t, d, "the answer reaches the sender", ui.WindowPrints(agyTitle, "session_await ok", "agy stub is free"))
 
+	j.run.Record.Phase("second writes first")
+	j.openApp(t, d, "Agents", "2 sessions")
+	j.do(t, d, "open the second session", key(d, "enter"), ui.FocusedPrints("> done", "agy stub is free"))
+	j.write(t, d, "the second agent writes to the first",
+		`call session_send {"session":`+first[0]+`,"input":"hello from the second","operation_key":"back"}`)
+	j.do(t, d, "it sends", key(d, "enter"), ui.FocusedPrints("session_send ok"))
+	j.closeWindow(t, d)
+	j.see(t, d, "the first agent takes the message and answers", ui.WindowPrints(agyTitle, "agy stub received: [Bee message", "hello from the second"))
+
 	j.run.Record.Phase("missing")
 	j.tell(t, d, "start work in a missing folder", openCall("session_run", "bee.env:project_root", "nowhere", "nowhere", `"input":"hi",`),
 		"session_run ok")
@@ -111,4 +130,22 @@ func TestAgentsTalk(t *testing.T) {
 		return open && failures.Count > 0 && strings.Contains(strings.Join(failures.Lines, " "), "nowhere")
 	}))
 	j.expect(t, "the failure names the folder by its path", listed, inPersonTerms(listed))
+}
+
+// sessionRefs are the sessions the client lists, each as the JSON that names it
+// to a tool.
+func (j *journey) sessionRefs(t *testing.T, d *bee.Display, c *bee.Client) []string {
+	t.Helper()
+	listed := j.call(t, d, c, "session_list", map[string]any{})
+	items, _ := listed["items"].([]any)
+	var refs []string
+	for _, item := range items {
+		row, _ := item.(map[string]any)
+		raw, err := json.Marshal(row["session"])
+		if err != nil {
+			t.Fatal(err)
+		}
+		refs = append(refs, string(raw))
+	}
+	return refs
 }

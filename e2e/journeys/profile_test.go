@@ -28,7 +28,7 @@ func (j *journey) selectField(t *testing.T, d *bee.Display, label string) {
 		}
 		return strings.Join(w.SelectedRows(s), "\n")
 	}
-	for range 40 {
+	for range 120 {
 		before := selected(d.Screen())
 		if strings.HasPrefix(before, label) {
 			return

@@ -7,8 +7,7 @@ local formats = require("formats")
 local bounds = require("bounds")
 local types = require("types")
 local M = {}
--- The container paths a delivered configuration may name: its home and the
--- folders its placement profile mounts.
+-- Container paths a configuration may name: the home and mounted folders.
 function M.roots(home: string, profile: profiles.Resolved?): {string}
     local roots: {string} = {home}
     for _, mount in ipairs(profile and profile.profile.mounts or {}) do roots[#roots + 1] = mount.target end

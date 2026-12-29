@@ -1,5 +1,5 @@
--- MIT. A driver's prepare reply: the declarative launch it describes, decoded
--- once with exact shapes and bounded sizes before the host fixes its spec.
+-- MIT. A driver's prepare reply: the declarative launch, decoded once with exact
+-- shapes and bounded sizes.
 local login_evidence_types = require("login_evidence_types")
 local bounds = require("bounds")
 local types = require("types")
@@ -12,7 +12,7 @@ M.MAX_ARGV_ITEM_BYTES = 65536
 M.MAX_STDIN_BYTES = 65536
 M.MAX_REQUIRED_FILES = 8
 M.MAX_REQUIRED_PATH_BYTES = 512
--- How a launch declares its session ends once the turn is settled.
+-- How a launch declares its session ends after the turn settles.
 M.SESSION_ENDS = {"stdin_close"}
 local ENVIRONMENT_NAME = "^[A-Z_][A-Z0-9_]*$"
 local function safe_relative(value: string): boolean
@@ -202,8 +202,7 @@ function M.launch(value: unknown): (driver_types.Launch?, string?)
         home = bounds.id(object.home_ref)
         if not home then return nil, "launch.home_ref is not an identifier" end
     end
-    -- A required file is a host file the launch needs before it starts. Bee
-    -- checks existence only; it never reads contents and never copies one.
+    -- A required host file is checked for existence only.
     local required: {driver_types.RequiredFile} = {}
     if object.required_files ~= nil then
         local files, files_error = decode_files(object.required_files, "launch.required_files", false)
@@ -256,8 +255,7 @@ function M.launch(value: unknown): (driver_types.Launch?, string?)
     launch.provider_home = provider_home
     return launch, nil
 end
--- unsupplied is what the launch declares and the host did not supply: its
--- folders among the granted resources and its environment names.
+-- The declared folders and environment names the host did not supply.
 function M.unsupplied(launch: driver_types.Launch, resources: {types.ResourceGrant}, environment: {[string]: string}, refs: {[string]: string}): string?
     local by_name: {[string]: types.ResourceGrant} = {}
     for _, grant in ipairs(resources) do

@@ -79,9 +79,8 @@ function M.request(method: string, endpoint: string, cancel: Channel<boolean>?):
     if not output then return nil, err end
     return M.decode_response(output)
 end
--- events streams the container die, stop and oom events of the Docker daemon.
--- Each event sends its container id to sink, and the empty string is sent
--- once the stream has ended. The returned function stops the stream.
+-- Streams die, stop and oom container ids to sink, then "" at stream end. Returns
+-- the stop function.
 function M.events(sink: Channel<string>): ((() -> ())?, string?)
     local ref, ref_error = resources.executor()
     local executor = ref and exec.get(ref) or nil

@@ -1,8 +1,6 @@
--- MIT. Attempt materialization shared by native and Docker execution.
--- Runs only inside the admitted placement owner after its starting transition.
--- File credentials go only to the selected private home; receipts retain no
--- credential bytes. The caller owns gateway retirement even
--- when materialization fails after minting the binding.
+-- MIT. Attempt materialization for native and Docker, run by the admitted owner
+-- after the starting transition. Credentials go only to the private home,
+-- receipts keep no bytes, and the caller retires the gateway even on failure.
 local env = require("env")
 local funcs = require("funcs")
 local sql = require("sql")
@@ -123,10 +121,8 @@ function M.prepare(db: sql.DB, request: types.Spec, attempt_id: string, generati
         return refused(home_error or "attempt home")
     end
     store.transition(db, attempt_id, {change = "home", facts = {home_key = home_key}, evidence = {kind = "home.created", detail = "attempt home under derived key"}})
-    -- A retained session is an explicit writable session resource. Select its
-    -- private /home before any provider, gateway, hook or trust file is
-    -- materialized; the attempt directory remains separate for evidence and
-    -- cleanup. Only the persisted host-generated delivery files are replaced.
+    -- A retained session's /home is selected before any provider, gateway, hook or
+    -- trust file; only persisted delivery files are replaced.
     local selected_home_path = home_path
     local retained_home = false
     if request.session_ref then
@@ -142,7 +138,7 @@ function M.prepare(db: sql.DB, request: types.Spec, attempt_id: string, generati
         end
         evidence(db, attempt_id, "session.attached", retained_home and "retained session home selected" or "retained session directory")
     end
-    -- Parents this runner creates in the home for its configuration files.
+    -- Parents this runner creates for configuration files.
     local created_parents: {[string]: boolean} = {}
     local home_os, home_os_error = homes.os_path(selected_home_path .. "/home")
     if not home_os then
@@ -159,9 +155,7 @@ function M.prepare(db: sql.DB, request: types.Spec, attempt_id: string, generati
         if environment[name] ~= nil and environment[name] ~= value then return refused("profile environment conflicts with a host-selected variable: " .. name) end
         environment[name] = value
     end
-    -- A credential's bytes go only to its selected destination. File logins
-    -- run before immutable driver configuration so their provider parent
-    -- remains runner-owned for this materialization.
+    -- File logins run before driver configuration so their parent stays runner-owned.
     local rules = request.rules
     local descriptor = rules.descriptor
     local function configuration_refusal(path: string, content: string): string?
@@ -176,7 +170,7 @@ function M.prepare(db: sql.DB, request: types.Spec, attempt_id: string, generati
     local provider_home = request.launch.provider_home
     local trust_mapping: {[string]: unknown}? = nil
     local trusted_path: string? = nil
-    -- What a login initializer gives the trust file, which is composed once below.
+    -- What a login initializer gives the trust file, composed once below.
     local trust_input: string? = nil
     local isolated = provider_home and provider_home.private
     if isolated then
@@ -201,9 +195,8 @@ function M.prepare(db: sql.DB, request: types.Spec, attempt_id: string, generati
         end
         local raw, call_error = funcs.call(resources.CREDENTIAL_MATERIALIZE, {attempt_id = attempt_id, name = secret.name,
             provider_files = #provider_files > 0 and provider_files or nil})
-        -- Credential materialization reads an external source and can yield
-        -- while the owner stops this attempt. Fence the reply before touching
-        -- retained login state or recording materialization evidence.
+        -- Credential reads can yield while the owner stops the attempt, so fence before
+        -- touching retained state.
         if not owns_attempt() then
             return refused("attempt no longer owns configuration materialization")
         end
@@ -240,9 +233,8 @@ function M.prepare(db: sql.DB, request: types.Spec, attempt_id: string, generati
             local protected: {string} = {source.path}
             local login_file = source.format.file
             if not login_file then return refused("file login format unavailable") end
-            -- A composed base holds the person's own configuration and enters
-            -- only through configuration admission; the login carries only
-            -- an empty base.
+            -- A composed base enters only through configuration admission; login carries an
+            -- empty one.
             local initializers: {formats.Initializer} = {}
             for _, item in ipairs(login_file.initialize) do
                 if item.content == "" or not composed[item.path] then initializers[#initializers + 1] = item end
@@ -257,8 +249,7 @@ function M.prepare(db: sql.DB, request: types.Spec, attempt_id: string, generati
                 evidence(db, attempt_id, "configuration.refused", "configuration overlaps provider login state")
                 return refused("configuration overlaps provider login state")
             end
-            -- An initializer for the trust file is an input of its composition,
-            -- neither written nor bound on its own.
+            -- A trust-file initializer is an input of its composition.
             local own_files: {formats.Initializer} = {}
             local trust_initializer: formats.Initializer? = nil
             for _, item in ipairs(login_file.initialize) do
@@ -317,8 +308,7 @@ function M.prepare(db: sql.DB, request: types.Spec, attempt_id: string, generati
                     end
                 end
             end
-            -- A login initializer describes a home that has a login: the
-            -- delivered one, or the one this session's retained home holds.
+            -- A login initializer applies to a home that has a login.
             if trust_initializer then
                 local held = delivered.value ~= nil
                 if not held and replayed then
@@ -342,12 +332,9 @@ function M.prepare(db: sql.DB, request: types.Spec, attempt_id: string, generati
     end
     local arguments: {string} = {}
     for _, argument in ipairs(delivery.arguments) do arguments[#arguments + 1] = argument end
-    -- The gateway token is minted at delivery for the binding this attempt
-    -- holds under the attached carrier epoch. Bytes fill only the admitted
-    -- environment and declared private configuration fields. The stored template
-    -- and evidence retain no bytes.
-    -- The tools Bee serves this attempt, which its CLI may be told to call
-    -- without asking.
+    -- The token is minted for this attempt's binding under the carrier epoch and
+    -- fills only admitted environment and private fields. served_tools: tools the CLI
+    -- may call unasked.
     local served_tools: {string} = {}
     if request.gateway then
         local gateway = request.gateway
@@ -428,9 +415,8 @@ function M.prepare(db: sql.DB, request: types.Spec, attempt_id: string, generati
             arguments[#arguments + 1] = flag
         end
     end
-    -- The CLI's own settings files Bee authors at every launch: what Bee gives
-    -- them, then the Bee tools its driver declares allowed, then the trust the
-    -- consent admits. Each is published once.
+    -- Bee authors the CLI settings each launch: its values, then declared allowed Bee
+    -- tools, then the consented trust, each published once.
     local tool_allow = isolated and request.gateway and #request.gateway.tools > 0 and descriptor and descriptor.tool_allow or nil
     local authored: {string} = {}
     if trust_mapping and trust_mapping.file then
@@ -526,7 +512,7 @@ function M.prepare(db: sql.DB, request: types.Spec, attempt_id: string, generati
             local invalid = configuration_refusal(file.composition.base_path, base)
             if invalid then return refused(invalid) end
         end
-        -- The authored trust document is recorded with the attempt, which holds no credential.
+        -- The trust document is recorded with the attempt and holds no credential.
         if trusted_path and trust_mapping and trust_mapping.file == file.path and file.secret_fields then
             local reason = "Folder trust cannot record a configuration that carries credentials"
             evidence(db, attempt_id, "configuration.refused", reason)

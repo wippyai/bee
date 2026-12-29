@@ -1,6 +1,5 @@
--- MIT. The module's linked resources: the receipts database, the placement
--- root, the executor and the runner host. The host fills the references
--- through requirements; nothing here names a resource directly.
+-- MIT. The module's linked resources, filled by host requirements: receipts
+-- database, placement root, executor and runner host.
 local registry = require("registry")
 local bounds = require("bounds")
 local folders = require("folders")
@@ -12,14 +11,14 @@ M.RUNNER_HOST_REF = "bee.placement.native.env:runner_host_ref"
 M.EXECUTOR_REF = "bee.placement.native.env:executor_ref"
 M.HOST_FILES_REF = "bee.placement.native.env:host_files_ref"
 M.WORKDIR_PREPARERS_REF = "bee.placement.native.env:workdir_preparers_ref"
--- The runner service's node-local name and its adoption topics.
+-- Runner service name and adoption topics.
 M.RUNNERS = "bee.placement.runners"
 M.RUNNERS_ADOPT = "bee.placement.runners.adopt"
 M.RUNNERS_ADOPTED = "bee.placement.runners.adopted"
--- The Docker owner's node-local name and the topic that wakes it.
+-- Docker owner name and wake topic.
 M.DOCKER_OWNER = "bee.placement.docker/image"
 M.DOCKER_WAKE = "bee.placement.docker.wake"
--- The demand name of the native sweeper.
+-- The native sweeper's demand name.
 M.SWEEPER = "bee.placement.sweeper"
 M.CREDENTIAL_CHECK = "bee.credentials.binding:check"
 M.CREDENTIAL_MATERIALIZE = "bee.credentials.binding:materialize"
@@ -50,7 +49,6 @@ end
 function M.host_files(): (string?, string?)
     return reference(M.HOST_FILES_REF, "resource_ref", "host files")
 end
--- The OS directory behind an admitted fs.directory root.
 function M.directory(root_ref: string): (string?, string?)
     return folders.directory(root_ref)
 end

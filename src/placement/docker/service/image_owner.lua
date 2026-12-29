@@ -14,10 +14,9 @@ local logger = require("logger")
 local keep = require("keep")
 local M = {}
 type Request = {sender: string, id: string}
--- The Docker owner is a permanent service. It serializes Docker operations
--- and supervises Docker attempts; with no attempt live it holds no event
--- stream, no timer and reads nothing. A wake on image.WAKE makes it supervise,
--- and its stop settles what the stopped holders of containers left.
+-- The permanent Docker owner serializes Docker operations and supervises
+-- attempts; idle it holds no stream or timer. image.WAKE supervises, and stop
+-- settles what stopped holders left.
 function M.main()
     local requests = assert(process.listen(image.REQUEST, {message = true}))
     local wakes = assert(process.listen(image.WAKE, {message = true}))
@@ -50,9 +49,8 @@ function M.main()
     local sweep: task.Task = task.new("Docker supervision", function(): boolean
         return service.sweep().ok
     end)
-    -- A live container's exit arrives from the Docker daemon's event stream;
-    -- the stream is open while attempts are live and reopened, at a doubling
-    -- delay, when it ends.
+    -- Container exits arrive on the daemon event stream, open while attempts live and
+    -- reopened with doubling delay.
     local container_events: channel.Channel<string> = channel.new(64)
     local close_events: (() -> ())? = nil
     local grant_changes: channel.Channel<unknown>? = nil
@@ -88,8 +86,7 @@ function M.main()
         end
     end
     while true do
-        -- The pass an opened stream requests starts in this iteration, before
-        -- the owner waits for anything else.
+        -- The pass an opened stream requests starts before the owner waits.
         watch()
         if not stopping then task.advance(build) end
         task.advance(sweep)
@@ -112,8 +109,7 @@ function M.main()
             if not stopping then
                 stopping = true
                 cancel:send(true)
-                -- One last pass settles the attempts whose holders stopped
-                -- before this owner.
+                -- A last pass settles attempts whose holders stopped before this owner.
                 if live then task.wake(sweep) end
             end
             if not selected.ok then break end
@@ -132,7 +128,7 @@ function M.main()
             end
             task.wake(sweep)
         elseif selected.channel == sweep.completed then
-            -- A stopping owner makes no further attempt after its last pass.
+            -- A stopping owner runs its last pass only.
             task.finish(sweep, stopping or selected.value == true)
             if selected.value == true or stopping then
                 live = service.pending()

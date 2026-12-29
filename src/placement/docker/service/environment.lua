@@ -61,8 +61,8 @@ local function receipt(value: unknown): environment.Receipt?
     local result: environment.Receipt = {state = state, selection_digest = digest, approval_id = id, proposal_digest = proposal, address = address,grant_id = bounds.id(data.grant_id)}
     return result
 end
--- admitted holds the person's standing consent for this exact environment on
--- this node, and counts the environment as its one use.
+-- Requires the person's standing consent for this exact environment on this node
+-- and counts one use.
 function M.admitted(recorded: environment.Receipt, selected: environment.Selection): string?
     local holder, node = security.actor(), system.node.id()
     if not holder or not node then return "Docker owner identity is unavailable" end
@@ -82,7 +82,6 @@ function M.admitted(recorded: environment.Receipt, selected: environment.Selecti
     end))
     return not done.ok and (done.message or "Docker consent no longer admits provisioning") or nil
 end
--- standing reads the consent a recorded environment rests on.
 local function standing(recorded: environment.Receipt): (grants.Grant?, string?)
     local db, open_error = database.open()
     if not db then return nil, open_error end

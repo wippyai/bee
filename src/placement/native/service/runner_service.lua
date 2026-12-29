@@ -1,10 +1,7 @@
 -- SPDX-License-Identifier: MIT
--- The runner service watches every runner on the node. A runner is adopted
--- before it claims its attempt; one that ends without having settled it is
--- settled here, with the cause of its end. When the service stops it cancels
--- each runner, which ends its child, and returns only after all of them have
--- exited. Services that clean up what runners leave behind are its lifecycle
--- requirements, so the runtime stops this service before them.
+-- Watches every runner on the node: each is adopted before claiming, and one that
+-- ends unsettled is settled with its cause. Stopping cancels every runner and
+-- waits; cleanup services require it, so the runtime stops it first.
 local process = require("process")
 local channel = require("channel")
 local bounds = require("bounds")
@@ -13,8 +10,7 @@ local service = require("service")
 local function main()
     local adoptions = assert(process.listen(resources.RUNNERS_ADOPT, {message = true}))
     local events = assert(process.events())
-    -- Which attempt each runner runs. The runners of an earlier service are
-    -- named on their attempts.
+    -- Each runner's attempt; earlier services' runners are named on their attempts.
     local runners: {[string]: string} = {}
     for runner, attempt_id in pairs(service.runners()) do
         if process.monitor(runner) then runners[runner] = attempt_id end

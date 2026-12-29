@@ -25,11 +25,6 @@
     "reason": "Describes an immutable bound, scope, role or host-selected value."
   },
   {
-    "path": "src/placement/native/service/homes.lua",
-    "text": "-- content, read to a fixed bound; it never overwrites an existing file.",
-    "reason": "Describes an immutable bound, scope, role or host-selected value."
-  },
-  {
     "path": "src/sync/persist/store.lua",
     "text": "-- MIT. Owner-local ordered feed and projection.  The owner is fixed when a",
     "reason": "Describes an immutable bound, scope, role or host-selected value."

@@ -6,8 +6,7 @@ local driver_placement = require("driver_placement")
 local registry = require("registry")
 local funcs = require("funcs")
 local M = {}
--- HOST_USER runs a Docker profile's containers as the user the node runs as,
--- so the container owns the files it shares with the host.
+-- Runs containers as the node's user, who then owns shared files.
 M.HOST_USER = "host"
 M.DEFAULT = "bee.placement.profiles:native"
 M.TYPE = "bee.placement_profile"
@@ -120,7 +119,7 @@ function M.tune(resolved: Resolved, value: unknown): (Resolved?, string?)
                     if amount < 16777216 or amount > base.limits.memory then return nil, "Docker memory override exceeds the host ceiling" end
                     limits.memory = amount
                 elseif field == "cpu_millicpus" then
-                    -- The Docker template uses quota microseconds in a 100ms period.
+                    -- Quota microseconds per 100ms period.
                     if amount < 10 or amount > math.floor(base.limits.cpu / 100) then return nil, "Docker CPU override exceeds the host ceiling" end
                     limits.cpu = amount * 100
                 else
@@ -207,16 +206,13 @@ function M.decode_isolation(value: unknown): (Isolation?, string?)
     end
     return {kind = kind, credentials = credentials, mounted_roots = mounted, network = network, option_ceilings = ceilings}, nil
 end
--- driver_placement is the bee/drivers placement of a placement profile: its
--- isolation with the per-option ceilings that bound each driver's options,
--- named by ref in refusals.
+-- The bee/drivers placement of a profile with per-option ceilings, named by ref.
 function M.driver_placement(isolation: Isolation?, ref: string?): (driver_placement.Placement?, string?)
     if not isolation then return nil, "Placement isolation is unavailable" end
     return driver_placement.decode({kind = isolation.kind, mounts = isolation.mounted_roots, network = isolation.network,
         option_ceilings = isolation.option_ceilings, credentials = isolation.credentials, ref = ref})
 end
--- placement reads the driver placement of a profile, the default one when
--- ref is nil, for a caller that holds no registry snapshot.
+-- The default profile when ref is nil.
 function M.placement(ref: string?): (driver_placement.Placement?, string?)
     local isolation, err = M.context(ref)
     if not isolation then return nil, err end

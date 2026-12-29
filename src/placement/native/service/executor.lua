@@ -1,7 +1,6 @@
 -- SPDX-License-Identifier: MIT
--- An executor is all that differs between two placements: how it turns a
--- materialized spec into a command, names the child, ends it and cleans up
--- after it. The runner does the rest, for pipes and for a terminal alike.
+-- An executor is the only difference between placements: command, child name,
+-- stop and cleanup. The runner does the rest.
 -- This executor runs host processes.
 local exec = require("exec")
 local sql = require("sql")
@@ -14,21 +13,21 @@ local materialization = require("materialization")
 local observer = require("observer")
 type Mount = {source: string, target: string, read_only?: boolean}
 type Options = {work_dir?: string, env?: {[string]: string}, process_group?: boolean, mounts?: {Mount}}
--- input_given says the command already carries the launch's whole input.
--- release and stop belong to what runs beside the child.
+-- input_given: the command carries the whole input; release and stop belong to
+-- what runs beside the child.
 type Ready = {runtime: exec.Executor, argv: {string}, options: Options, input_given: boolean?, release: (() -> ())?, stop: (() -> ())?}
 type Executor = {
     kind: "native" | "docker",
     binding: string,
-    -- The provider home as the child sees it, where that is not the host's.
+    -- The provider home as the child sees it, when not the host's.
     home: string?,
     prepare: (sql.DB, types.Spec, materialization.Prepared, boolean) -> (Ready?, string?),
     identify: (types.Spec, integer?, boolean) -> (store.Facts?, string?),
-    -- Ends the child before its terminal is closed.
+    -- Ends the child before its terminal closes.
     stop: ((types.Attempt) -> (boolean, string?))?,
-    -- Whether nothing of the child can write any more.
+    -- Whether nothing of the child can write.
     gone: (types.Spec) -> (boolean, string?),
-    -- Cleans up after an ended attempt; whole says nobody else will.
+    -- Cleans an ended attempt; whole means nothing else will.
     cleanup: (types.Attempt, boolean) -> (boolean, string?),
 }
 local function prepare(db: sql.DB, spec: types.Spec, prepared: materialization.Prepared, terminal: boolean): (Ready?, string?)
@@ -40,8 +39,7 @@ local function prepare(db: sql.DB, spec: types.Spec, prepared: materialization.P
         note("executor.failed", tostring(runtime_error))
         return nil, "executor unavailable: " .. tostring(runtime_error)
     end
-    -- The plan's measurement is checked against what the path opens; a
-    -- change refuses the start on record.
+    -- A measurement mismatch refuses the start on record.
     if spec.executable then
         local verified, changed = executable.verify(spec.launch.executable, spec.executable)
         if not verified then
@@ -66,8 +64,7 @@ local function prepare(db: sql.DB, spec: types.Spec, prepared: materialization.P
 end
 local M: Executor = {
     kind = "native", binding = "bee.placement.native.binding:binding", prepare = prepare,
-    -- A child that leads its group is named by its group too. Its claim
-    -- recorded the boot.
+    -- A group-leading child is named by its group; the claim recorded the boot.
     identify = function(_: types.Spec, pid: integer?, group: boolean): (store.Facts?, string?)
         return {pid = pid, pgid = group and pid or nil}, nil
     end,

@@ -23,9 +23,8 @@ local function fields(choices: {forms.Option}, levels: {forms.Option}, requested
         forms.field_select("action", "Action", {{label = "Allow", value = "grant"}, {label = fixed and "Deny" or "Revoke", value = "revoke"}}, "grant"),
     })
 end
--- new builds the form. machines names each node's machine; known lists the
--- nodes offered, the cluster's other nodes when nil. Opened for a request, the
--- form shows the requesting machine and cannot change it.
+-- machines names each node's machine; known lists the nodes offered (nil: the
+-- other cluster nodes). For a request, the form shows its machine read-only.
 function M.new(workspace: string, approval: Object?, known: {string}?, machines: {[string]: string}?): State
     local names = machines or machinelist.read()
     local proposal = approval and bounds.object(approval.proposal)
@@ -60,9 +59,7 @@ function M.new(workspace: string, approval: Object?, known: {string}?, machines:
         local local_node = system.node.id()
         local own = names[local_node]
         if own then seen[own:lower()] = true end
-        -- A machine is offered once under its name; a node that advertises
-        -- no machine is not live and is not offered, unless it already holds
-        -- an allowance.
+        -- Each machine is offered once. A node advertising none is offered only when held.
         local function offer(raw: unknown, held: boolean)
             local node = bounds.id(raw)
             local name = node and names[node]
@@ -86,8 +83,7 @@ function M.new(workspace: string, approval: Object?, known: {string}?, machines:
 end
 local LEVELS: {[string]: string} = {list = "list sessions", message = "message and await sessions", open = "open and control sessions"}
 local RANK: {[string]: integer} = {list = 1, message = 2, open = 3}
--- access_lines words the sessions an agent may use on other bees: a heading,
--- then one line per machine with the broadest level it holds there.
+-- A heading, then a line per machine with the broadest level held there.
 function M.access_lines(items: {Object}, names: {[string]: string}): {string}
     local held: {[string]: Object} = {}
     local order: {string} = {}
@@ -107,7 +103,7 @@ function M.access_lines(items: {Object}, names: {[string]: string}): {string}
     end
     return lines
 end
--- agent_access reads the access one agent session holds on other bees.
+-- The access one agent session holds on other bees.
 function M.agent_access(workspace: string, subject: string): {string}
     local raw = funcs.call("bee.threads.sessions.binding:allowance", {operation = "list", workspace_id = workspace, subject = subject})
     local reply = bounds.object(raw)
@@ -137,7 +133,6 @@ function M.intent(state: State): (Intent?, string?)
 end
 local PHRASES = {list = "list sessions", message = "message and await sessions", open = "open and control sessions"}
 local LASTING = {["3600000"] = "for 1 hour", ["86400000"] = "for 24 hours", ["604800000"] = "for 7 days", permanent = "until you revoke it"}
--- confirmation words the applied choice for the status line.
 function M.confirmation(state: State): string
     local peer = forms.value(state.form.fields[1])
     local name = state.machines[peer] or UNKNOWN

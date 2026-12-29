@@ -1,4 +1,4 @@
--- MIT. Projection method status_update: the caller's actor, the linked store, one operation.
+-- MIT.
 local boundary = require("boundary")
 local status = require("status")
 local types = require("types")

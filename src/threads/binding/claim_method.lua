@@ -1,4 +1,4 @@
--- MIT. Carrier method claim: the caller's actor, the linked store, one operation.
+-- MIT.
 local boundary = require("boundary")
 local carrier = require("carrier")
 local types = require("types")

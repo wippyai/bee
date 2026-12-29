@@ -1,4 +1,4 @@
--- MIT. Lifecycle method start_attempt: the caller's actor, the linked store, one operation.
+-- MIT.
 local boundary = require("boundary")
 local lifecycle = require("lifecycle")
 local types = require("types")

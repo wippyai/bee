@@ -1,5 +1,5 @@
--- MIT. Session, work and operation observations, and the close and removal a
--- session reaches once its agent is proved stopped.
+-- MIT. Session, work and operation observations, and the close and removal of a
+-- session whose agent is proved stopped.
 local sql = require("sql")
 local bounds = require("bounds")
 local access = require("access")
@@ -36,9 +36,8 @@ type WorkAwait = protocol.WorkAwait
 local fail, unavailable, succeed = replies.fail, replies.unavailable, replies.succeed
 local request_input, key, ref = replies.request_input, replies.key, replies.ref
 
--- admission_refusal is the step the person takes before an active terminal
--- session's agent may use its tools again: the hook refuses each tool call
--- of a session whose admitted choices stand changed.
+-- The step the person takes before an agent may use tools again: hooks refuse
+-- tool calls of a session whose admitted choices changed.
 local function admission_refusal(session: session_store.Description): string?
     local route = session.route
     if route.delivery ~= "hook" or session.state ~= "active" or not route.definition or not route.driver_binding_ref or not route.profile_id then return nil end
@@ -52,7 +51,6 @@ local function uncertainty_of(work: Described): protocol.Evidence?
     return work.uncertainty and {summary = work.uncertainty.summary, artifacts = none} or nil
 end
 
--- result_of is the settled result of a work as callers see it.
 local function result_of(work: Described): protocol.Result?
     local result = work.result
     if not result then return nil end
@@ -62,8 +60,7 @@ local function result_of(work: Described): protocol.Result?
     return {outcome = result.state, error = {code = result.error.code, message = result.error.message, retry = "never"}, artifacts = result.artifacts or {}} :: protocol.Result
 end
 
--- observed reports a work as an await observation. A work without a result or
--- uncertainty is pending; its wait ended at the caller's timeout.
+-- A work without result or uncertainty is pending at the caller's timeout.
 local function observed(work: Described): WorkAwait
     local cursor, result, evidence = tostring(work.revision), result_of(work), uncertainty_of(work)
     if result and (result.outcome == "succeeded" or result.error.code ~= "AGENT_EXITED") then
@@ -83,9 +80,7 @@ local function described(work: string): (Described?, Result)
     return value, result
 end
 
--- blocking records the calling session's wait for the time a read is about to
--- block, on the node where the session lives. A caller that is no session
--- records nothing.
+-- Records the calling session's wait while a read blocks, on its own node.
 function M.blocking(): (integer) -> (() -> (), Result?)
     return function(wait_ms: integer): (() -> (), Result?)
         local function nothing() end
@@ -105,7 +100,7 @@ function M.blocking(): (integer) -> (() -> (), Result?)
     end
 end
 
--- awaited observes works once one of them reached an outcome or wait_ms passed.
+-- Observes works once one has an outcome or wait_ms passed.
 local function awaited(works: {string}, wait_ms: integer): ({[string]: WorkAwait}?, Result)
     local who, unknown_caller = access.sessions_principal()
     if not who then return nil, transaction.failure("DENIED", tostring(unknown_caller)) end
@@ -130,10 +125,9 @@ local function timeout_of(request: Object): integer?
     return timeout
 end
 
--- waits answers what each named session waits for, to a caller that may read
--- sessions through the sessions contract. With review it names one session and
--- also answers the request waiting on its thread, as the approvals owner's
--- waiting does for a member of that thread, or why it may not.
+-- What each named session waits for, to a caller that may read sessions. With
+-- review it names one session and the request waiting on its thread, if the
+-- member may see it.
 function M.waits(raw_request: unknown): Reply
     if not security.can("contract.call", "list") then return fail("DENIED", "reading session waits requires reading sessions") end
     local request, refused = request_input(raw_request)
@@ -172,8 +166,7 @@ function M.waits(raw_request: unknown): Reply
     end))
 end
 
--- relayed_wait says whether a request for another bee's answer may block: a
--- bounded await or join that names refs.
+-- Whether a relayed request may block: a bounded await or join naming refs.
 local function relayed_wait(operation: string, request: Object): integer?
     local timeout = timeout_of(request)
     if not timeout or timeout == 0 then return nil end
@@ -190,8 +183,7 @@ local function relayed_wait(operation: string, request: Object): integer?
     return timeout
 end
 
--- relayed waits for another bee to answer an await or join. The calling session
--- lives here, so its wait is recorded here while the call is with that bee.
+-- Records the calling session's wait while another bee answers.
 function M.relayed(operation: string, request: Object, relay: () -> Reply): Reply
     local timeout = relayed_wait(operation, request)
     if not timeout then return relay() end
@@ -200,7 +192,7 @@ function M.relayed(operation: string, request: Object, relay: () -> Reply): Repl
     return commits.holding(release, relay)
 end
 
--- finish_removal completes a removal the session's close waited for.
+-- Completes a removal the close waited for.
 function M.finish_removal(session: string): string?
     local stored, result = replies.describe(session)
     if not stored then return result.message or "closed session unavailable" end
@@ -208,9 +200,8 @@ function M.finish_removal(session: string): string?
     return removal.complete(stored)
 end
 
--- finish_closing closes a closing session once placement proves its agent
--- stopped: its unsettled work is cancelled and the session closes in one
--- transaction. Until then the session stays closing.
+-- Closes a closing session once placement proves its agent stopped, cancelling
+-- unsettled work in one transaction.
 function M.finish_closing(session: string): string?
     local current, read = replies.describe(session)
     if not current then return read.message or "closing session unavailable" end
@@ -234,8 +225,7 @@ function M.finish_closing(session: string): string?
 end
 
 type Observed = {state: protocol.OperationState, awaits: string?}
--- operation_state reports one of the caller's operations. awaits names the
--- work whose settlement completes a pending one.
+-- One of the caller's operations; awaits names the work that completes it.
 local function operation_state(subject: string): (Observed?, Result)
     local stored: work_queries.Operation? = nil
     local read = replies.read(function(tx: sql.Transaction, who: Principal): Result
@@ -274,7 +264,7 @@ local function operation_state(subject: string): (Observed?, Result)
             local closed: protocol.ControlResult = {effect = "close", state = "closed", session = target, cleanup = "complete"}
             observation = {subject_kind = "operation", subject = subject, cursor = "1", tag = "ready", result = {kind = "control", value = closed}}
         elseif current.activity == "blocked" or current.quiet then
-            -- A quiet turn holds the close whatever it waits for.
+            -- A quiet turn holds the close.
             local blocker: protocol.Blocker = {kind = current.quiet and "stalled" or "recovery",
                 message = "session work must settle before the session can close", subject = target, actions = {}}
             observation = {subject_kind = "operation", subject = subject, cursor = "1", tag = "blocked", blocker = blocker}
@@ -303,8 +293,6 @@ function M.get(raw_request: unknown): Reply
         local current, result = replies.describe(session)
         if not current then return replies.answer(result) end
         local value = replies.snapshot(current)
-        -- The standing refusal and why the recorded profile is absent are both
-        -- the person's next step.
         local standing, recorded = admission_refusal(current), value.admission_refusal
         value.admission_refusal = standing and recorded and standing .. " " .. recorded or standing or recorded
         return succeed({kind = "session", value = value})
@@ -319,8 +307,7 @@ function M.get(raw_request: unknown): Reply
     return succeed({kind = "operation", value = state.state})
 end
 
--- blocked is why a queued work will not be delivered while it waits: the
--- session's driver takes no work, or its agent's last turn failed.
+-- Why a queued work waits: the driver takes no work or the last turn failed.
 local function blocked(work: string): Reply?
     local waiting = described(work)
     local owner = waiting and waiting.phase == "queued" and replies.describe(waiting.session) or nil
@@ -334,8 +321,8 @@ local function blocked(work: string): Reply?
                 .. "\nThe message stays queued until the agent takes a prompt in its terminal or restarts"}})
 end
 
--- await waits up to timeout_ms for the subject to settle and reports it;
--- reaching the timeout reports pending and cancels nothing.
+-- Waits up to timeout_ms for the subject to settle; a timeout reports pending and
+-- leaves the work running.
 function M.await(raw_request: unknown): Reply
     seam.call("bee.threads.sessions.await.invoked")
     local request, refused = request_input(raw_request)
@@ -402,8 +389,7 @@ function M.join(raw_request: unknown): Reply
     end
     local digest = assert(hash.sha256("bee.sessions.join\n" .. operation_key .. "\n" .. table.concat(works, "\n")))
     local joined_ref = "bj:" .. (node or "node") .. ":" .. who.workspace .. ":" .. digest:sub(1, 32)
-    -- decide applies the policy to the current child observations; pending
-    -- means the policy needs a child that has not settled yet.
+    -- Applies the policy to child observations; pending means a child is unsettled.
     local function decide(children: {WorkAwait}): Object
         local successful: {string} = {}
         local values: {unknown} = {}

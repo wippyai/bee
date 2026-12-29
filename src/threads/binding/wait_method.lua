@@ -1,4 +1,4 @@
--- MIT. Delivery method wait: the caller's actor, the linked store, one operation.
+-- MIT.
 local boundary = require("boundary")
 local waits = require("waits")
 local types = require("types")

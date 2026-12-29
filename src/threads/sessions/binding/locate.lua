@@ -1,5 +1,5 @@
--- MIT. Candidate readiness is a bounded observation, never an authority grant.
--- Cache identity includes every measured input that can change launchability.
+-- MIT. Candidate readiness is an observation; authority comes from admission. The cache identity
+-- includes every input that changes launchability.
 local time = require("time")
 local bounds = require("bounds")
 local protocol = require("protocol")

@@ -1,5 +1,4 @@
--- MIT. SQL repository for the Sessions journal in the Threads owner transaction.
--- Its typed rows are the columns the schema constrains.
+-- MIT. SQL repository of the Sessions journal in the Threads owner transaction.
 local sql = require("sql")
 local json = require("json")
 local bounds = require("bounds")
@@ -14,7 +13,7 @@ type Work = {work_ref: string, session_ref: string, workspace_id: string, sequen
 type Turn = {turn_ref: string, session_ref: string, work_ref: string, claim_token: string, owner_epoch: integer,
     input_digest: string, phase: string, checkpoint_json: string?, reserve_record_id: string, last_progress_at_ms: integer?}
 type PlacementMethods = {reconcile: string?, stop: string?, activity: string?}
--- Route is what admission decided for the session and its current attempt.
+-- What admission decided for the session and its current attempt.
 type Route = {session_ref: string, thread_id: string, owner_id: string, workspace_id: string, action_id: string, delivery: string?,
     provider: string?, definition: string?, driver_binding_ref: string?, profile_id: string?, plan_digest: string?, native_attempt_id: string?,
     prompt_attempt_id: string?, prompt_epoch: integer?, prompt_state: string?,
@@ -35,15 +34,14 @@ end
 
 local execute = transaction.execute
 
--- route reads the admission facts the session stores as JSON.
 function M.route(session: Session): (Route?, string?)
     local decoded, err = json.decode(session.route_json)
     if err or type(decoded) ~= "table" then return nil, "session route is corrupt" end
     return decoded :: Route, nil
 end
 
--- checkpoint reads where an accepted turn stands in its agent: the attempt
--- that took it, and what its carrier keeps. A turn no agent took has none.
+-- Where an accepted turn stands: its attempt and what its carrier keeps. Nil
+-- when no agent took the turn.
 function M.checkpoint(stored: unknown): (Row?, string?)
     if stored == nil then return nil, nil end
     local checkpoint = type(stored) == "string" and bounds.object((json.decode(stored))) or nil
@@ -65,7 +63,6 @@ function M.work(tx: sql.Transaction, work_ref: string, workspace: string?): (Wor
     return row and row :: Work, err
 end
 
--- queued_work is the oldest queued work of a session, or the one named.
 function M.queued_work(tx: sql.Transaction, session_ref: string, work_ref: string?): (Work?, string?)
     local row, err = query_one(tx, WORK .. "WHERE session_ref = ? AND phase = 'queued' AND (? IS NULL OR work_ref = ?) ORDER BY sequence LIMIT 1",
         {session_ref, work_ref or sql.NULL, work_ref or sql.NULL}, "queued work")
@@ -86,7 +83,7 @@ function M.turn(tx: sql.Transaction, turn_ref: string): (Turn?, string?)
     return row and row :: Turn, err
 end
 
--- active_turn is the one turn a session has in flight.
+-- A session has at most one turn in flight.
 function M.active_turn(tx: sql.Transaction, session_ref: string): (Turn?, string?)
     local row, err = query_one(tx, TURN .. "WHERE session_ref = ? AND phase IN ('reserved','accepted')", {session_ref}, "active turn")
     return row and row :: Turn, err
@@ -123,7 +120,6 @@ function M.attach_session(tx: sql.Transaction, route_json: string, now: string, 
     return execute(tx, "UPDATE bee_sessions SET route_json = ?, state = 'active', revision = revision + 1, updated_at = ? WHERE session_ref = ?", {route_json, now, session_ref}, "attach session window")
 end
 
--- store_prompt stores the route of a session whose prompt fact changed.
 function M.store_prompt(tx: sql.Transaction, route_json: string, session_ref: string): string?
     return execute(tx, "UPDATE bee_sessions SET route_json = ? WHERE session_ref = ?", {route_json, session_ref}, "record the agent's prompt")
 end
@@ -148,18 +144,16 @@ function M.last_result(tx: sql.Transaction, session_ref: string): ({Row}?, strin
         {session_ref}, "read last session result")
 end
 
--- first_work is the first work the session's owner sent, or the session
--- recorded for a prompt typed into its own window.
+-- The first work the owner sent, or the session recorded for a typed prompt.
 function M.first_work(tx: sql.Transaction, session_ref: string, owner_actor: string): (Row?, string?)
     return query_one(tx, "SELECT input_json FROM bee_session_work WHERE session_ref = ? AND ((sender_kind = 'principal' AND sender_id = ?) OR (sender_kind = 'session' AND sender_id = ?)) ORDER BY sequence LIMIT 1",
         {session_ref, owner_actor, session_ref}, "first session work")
 end
 
 type TerminalInput = "ready" | "held" | "unproven"
--- terminal_input reports what a native attempt's last ended turn proves about
--- its terminal: ready to take a typed message; held after a turn that failed,
--- whose screen may ask the person something; or unproven before any turn ends,
--- when only the agent's own session start can prove its prompt.
+-- What the last ended turn proves about the terminal: ready, held after a failed
+-- turn whose screen may ask the person something, or unproven before any turn
+-- ends, when only a session start proves the prompt.
 function M.terminal_input(tx: sql.Transaction, session_ref: string, attempt_id: string): (TerminalInput?, string?)
     local rows, err = transaction.query(tx, "SELECT COALESCE(json_extract(w.result_json, '$.error.code'), '') AS code " ..
         "FROM bee_session_turns t JOIN bee_session_work w ON w.work_ref = t.work_ref JOIN bee_thread_records r ON r.record_id = t.settle_record_id " ..
@@ -170,8 +164,8 @@ function M.terminal_input(tx: sql.Transaction, session_ref: string, attempt_id: 
     return rows[1].code == "INTERACTIVE_FAILED" and "held" or "ready", nil
 end
 
--- waiting_sessions lists the window sessions with a message no agent has taken
--- and no turn an agent began: what a node that stopped left to deliver.
+-- Window sessions with an untaken message and no accepted turn: what a stopped
+-- node left to deliver.
 function M.waiting_sessions(tx: sql.Transaction): ({Row}?, string?)
     return transaction.query(tx, "SELECT s.session_ref, s.workspace_id, s.owner_actor FROM bee_sessions s " ..
         "WHERE s.state IN ('active', 'suspended') AND json_extract(s.route_json, '$.delivery') = 'hook' " ..
@@ -197,7 +191,7 @@ function M.scan_sessions(tx: sql.Transaction, workspaces: {string}, cursor: stri
             table.concat(placeholders, ",") .. ") AND (? IS NULL OR session_ref > ?) ORDER BY session_ref LIMIT ?", parameters, "scan sessions")
 end
 
--- end_intervals closes what a session's traits listen to at its last record.
+-- Closes what a session's traits listen to at its last record.
 function M.end_intervals(tx: sql.Transaction, session_ref: string, sequence: integer): string?
     return execute(tx, "UPDATE bee_session_trait_intervals SET end_sequence = ? WHERE session_ref = ? AND end_sequence IS NULL", {sequence, session_ref}, "close session listen intervals")
 end
@@ -242,7 +236,7 @@ function M.mark_cancelling(tx: sql.Transaction, work_ref: string): string?
         "WHERE work_ref = ? AND phase IN ('reserved','accepted')", {work_ref}, "mark work cancelling")
 end
 
--- operation reads one receipt of the principal by its reference or its key.
+-- One receipt of the principal, by reference or key.
 function M.operation(tx: sql.Transaction, workspace: string, caller: string, by: "operation_ref" | "operation_key", value: string): (Row?, string?)
     return query_one(tx, "SELECT operation_key, operation_ref, operation, target_ref, receipt_json, committed_at " ..
         "FROM bee_session_operations WHERE workspace_id = ? AND owner_actor = ? AND " .. by .. " = ?", {workspace, caller, value}, "operation")
@@ -308,15 +302,13 @@ function M.delete_waits(tx: sql.Transaction, session_ref: string): string?
     return execute(tx, "DELETE FROM bee_session_waits WHERE session_ref = ?", {session_ref}, "end session waits")
 end
 
--- delete_dead_waits removes the waits no call can still be in: those of an
--- earlier owner lifetime and those past their deadline.
+-- Removes waits no call can be in: an earlier owner lifetime, or past deadline.
 function M.delete_dead_waits(tx: sql.Transaction, session_ref: string, epoch: integer, now_ms: integer): string?
     return execute(tx, "DELETE FROM bee_session_waits WHERE session_ref = ? AND (owner_epoch <> ? OR deadline_ms <= ?)",
         {session_ref, epoch, now_ms}, "remove dead session waits")
 end
 
--- live_waits counts the calls the session's turn, or the session outside a
--- turn, is in.
+-- The calls the session's turn, or the session outside a turn, is in.
 function M.live_waits(tx: sql.Transaction, session_ref: string, turn_ref: string?, epoch: integer, now_ms: integer): (Row?, string?)
     return query_one(tx, "SELECT COUNT(*) AS count FROM bee_session_waits WHERE session_ref = ? AND turn_ref IS ? AND owner_epoch = ? AND deadline_ms > ?",
         {session_ref, turn_ref or sql.NULL, epoch, now_ms}, "live session waits")
@@ -337,8 +329,7 @@ function M.settle_work(tx: sql.Transaction, next_revision: integer, checked_json
         "WHERE work_ref = ? AND phase = 'accepted'", {next_revision, checked_json, work_ref}, "settle work")
 end
 
--- removal_requested reports whether a removal of the session waits for its
--- close, and whether any of its requests asked to remove the history too.
+-- Whether a removal waits for the close, and whether any asked to remove history.
 function M.removal_requested(tx: sql.Transaction, session_ref: string): (boolean?, boolean?, string?)
     local row, err = query_one(tx, "SELECT COUNT(*) AS count, COALESCE(MAX(json_extract(receipt_json, '$.history') = 1), 0) AS history " ..
         "FROM bee_session_operations WHERE operation = 'session_remove' AND target_ref = ?", {session_ref}, "session removal")
@@ -351,10 +342,8 @@ function M.rename_session(tx: sql.Transaction, name: string?, revision: integer,
         {name or sql.NULL, revision, now, session_ref}, "rename session")
 end
 
--- thread_shared reports whether anyone besides the session and the thread's
--- owner takes part in the session's thread: another session, a member such
--- as an app instance, a peer bee or a session removed before, or another
--- thread whose messages, replies or watches point at it.
+-- Whether anyone besides the session and the thread's owner takes part: another
+-- session, a member, a removed session, or a thread pointing at it.
 function M.thread_shared(tx: sql.Transaction, thread_id: string, session_ref: string): (boolean?, string?)
     local row, err = query_one(tx, "SELECT " ..
         "EXISTS(SELECT 1 FROM bee_sessions WHERE thread_id = ?1 AND session_ref <> ?2) " ..
@@ -367,9 +356,8 @@ function M.thread_shared(tx: sql.Transaction, thread_id: string, session_ref: st
     return integer(row.shared) == 1, nil
 end
 
--- remove_thread deletes a thread no one else takes part in, children first:
--- its deliveries, notices, inbox, work lifecycle, projections,
--- records, members and head. Its sessions are removed before.
+-- Deletes a thread only its sessions take part in, children first. Callers remove
+-- its sessions before.
 function M.remove_thread(tx: sql.Transaction, thread_id: string): string?
     for _, statement in ipairs({
         "DELETE FROM bee_thread_subscription_pages WHERE subscription_id IN (SELECT subscription_id FROM bee_thread_subscriptions WHERE thread_id = ?1)",
@@ -398,9 +386,8 @@ function M.remove_thread(tx: sql.Transaction, thread_id: string): string?
     return nil
 end
 
--- remove_session deletes the rows the journal keeps only for one closed
--- session, children first. The session's thread, its records and the
--- receipts of its removal stay.
+-- Deletes the journal rows of one closed session, children first. The thread,
+-- its records and the removal receipts stay.
 function M.remove_session(tx: sql.Transaction, session_ref: string): string?
     for _, statement in ipairs({
         "DELETE FROM bee_session_hook_originals WHERE session_ref = ?",

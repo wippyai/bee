@@ -1,5 +1,5 @@
--- MIT. Follows a process's lifecycle events: active reports whether the process
--- is still running and stopped delivers once when it is cancelled.
+-- MIT. Follows process lifecycle events: active reports a running process and
+-- stopped delivers once on cancel.
 local channel = require("channel")
 local process = require("process")
 

@@ -37,8 +37,7 @@ local function data(record: record_types.Record, session: string, turn: string):
     if record.action_id == session and record.turn_id == turn then return bounds.object(observed) end
     return nil
 end
--- turn counts what the thread's records say a turn used, with what its agent
--- reported at its end.
+-- What the records say a turn used, with what its agent reported at its end.
 function M.turn(tx: sql.Transaction, thread: string, turn: journal.Turn, reported: unknown): (Usage?, transaction.Result?)
     local rows, err = transaction.query(tx, "SELECT record_json FROM bee_thread_records WHERE thread_id=? AND kind='observation' AND sequence>(SELECT sequence FROM bee_thread_records WHERE record_id=?) ORDER BY sequence", {thread, turn.reserve_record_id},
         "read committed turn usage")

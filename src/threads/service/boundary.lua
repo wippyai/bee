@@ -1,5 +1,5 @@
--- MIT. The shared edge of every authority method: authenticate, open the
--- node database, run one operation, release, and shape the reply.
+-- MIT. Edge of every authority method: authenticate, open the database, run one
+-- operation and reply.
 local sql = require("sql")
 local database = require("database")
 local transaction = require("transaction")

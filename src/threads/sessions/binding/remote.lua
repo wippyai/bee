@@ -1,16 +1,15 @@
--- MIT. An operation another bee answers. Its reply enters this bee here and is
--- checked once, against the shapes of the owner contract.
+-- MIT. An operation another bee answers; its reply is checked once against the
+-- owner contract on entry.
 local hive = require("hive")
 local bounds = require("bounds")
 local protocol = require("protocol")
 local M = {}
 type Object = {[string]: unknown}
--- problem_of says how a value breaks what the operation answers, or nil.
+-- How a value breaks what the operation answers, or nil.
 local function problem_of(operation: string, value: unknown): string?
     local problem: string?
     if operation == "open" then
         local answer = bounds.object(value)
-        -- Resuming a conversation answers the approval it waits for.
         if answer and answer.status == "approval_required" then
             return not bounds.id(answer.approval_id) and "resume approval omits its identity" or nil
         end
@@ -29,7 +28,7 @@ local function problem_of(operation: string, value: unknown): string?
     return problem
 end
 
--- answers_another says that a peer answered about a subject nobody asked for.
+-- Whether a peer answered about an unrequested subject.
 local function answers_another(operation: string, arguments: Object, value: Object): boolean
     if operation == "await" then return value.subject ~= arguments.subject end
     if operation == "send" or operation == "remove" or operation == "rename" then return value.session ~= arguments.session end

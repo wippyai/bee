@@ -1,4 +1,4 @@
--- MIT. Delivery method watch: one read-only bounded wait that claims nothing.
+-- MIT. One read-only bounded wait that claims nothing.
 local boundary = require("boundary")
 local waits = require("waits")
 local types = require("types")

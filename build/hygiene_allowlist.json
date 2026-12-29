@@ -45,16 +45,6 @@
     "reason": "Describes an immutable bound, scope, role or host-selected value."
   },
   {
-    "path": "src/threads/delivery/subscriptions.lua",
-    "text": "-- time. A page is a fixed range of the immutable stream; acknowledging it by",
-    "reason": "Describes an immutable bound, scope, role or host-selected value."
-  },
-  {
-    "path": "src/threads/delivery/subscriptions.lua",
-    "text": "-- Returns the outstanding page, or opens the next one. Pages are fixed",
-    "reason": "Describes an immutable bound, scope, role or host-selected value."
-  },
-  {
     "path": "src/ui/appearance.lua",
     "text": "-- A theme is a palette over fixed roles. Themes are registry entries of type",
     "reason": "Describes an immutable bound, scope, role or host-selected value."

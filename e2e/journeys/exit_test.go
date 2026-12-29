@@ -1,6 +1,7 @@
 package journeys
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/wippyai/bee/e2e/stub"
@@ -35,15 +36,24 @@ func TestAgentExit(t *testing.T) {
 	}
 	err := j.run.AwaitExit(deadline(t), running)
 	j.check(t, d, "the agent process has exited", d.Screen(), err)
-	ended := j.see(t, d, "the window is gone or says the agent ended", term.Where("no agent prompt", func(s term.Snapshot) bool {
-		w, ok := ui.Find(s, agyTitle)
-		return !ok || !ui.TopBar(s).MenuOpen && w.Body(s) != ""
-	}))
-	_ = ended
+	// The window the agent ran in is the list of sessions again.
+	j.see(t, d, "the window returns to the sessions, which says the session stopped",
+		ui.RowShows("Agents", "Antigravity CLI", "stopped · resumes on its next message"))
+	j.see(t, d, "the row says how the work ended", ui.WindowReads("Agents", "✗ interactive process exited without a proven Work result"))
 
-	j.run.Record.Phase("row")
-	j.openApp(t, d, "Agents", "1 session")
-	j.see(t, d, "the row says the session stopped", ui.RowShows("Agents", "Antigravity CLI", "stopped · resumes on its next message"))
+	// An agent that ends is no failure of a service or a start: Bee keeps no
+	// entry for it.
+	j.run.Record.Phase("failures")
+	listed := j.do(t, d, "Recent failures opens", choose(t, d, "Recent failures"), term.Where("the panel", func(s term.Snapshot) bool {
+		_, open := ui.RecentFailures(s)
+		return open
+	}))
+	var kept error
+	if failures, _ := ui.RecentFailures(listed); failures.Count != 0 {
+		kept = fmt.Errorf("Recent failures holds %d entries", failures.Count)
+	}
+	j.check(t, d, "Recent failures has no entry", listed, kept)
+	j.do(t, d, "Esc closes the panel", key(d, "esc"), ui.WindowShows("Agents", "SESSIONS"))
 
 	j.run.Record.Phase("again")
 	j.call(t, d, client, "session_send", map[string]any{"session": session, "input": "after the exit", "operation_key": "again"})

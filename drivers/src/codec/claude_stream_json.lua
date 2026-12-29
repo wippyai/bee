@@ -1,6 +1,5 @@
--- MIT. Claude Code stream-json (protocol revision stream-json-2) into thread
--- observations. The only terminal report is the result envelope; a stream
--- that ends without one is uncertain, whatever the process exit says.
+-- MIT. Claude stream-json (stream-json-2) into thread observations; only the
+-- result envelope ends a turn.
 local events_types = require("events_types")
 local json = require("json")
 local events = require("events")
@@ -11,8 +10,7 @@ local M = {}
 M.PROTOCOL_REVISION = "stream-json-2"
 M.MAX_ANSWER_BYTES = events.MAX_TEXT_BYTES
 type Observation = {[string]: unknown}
--- api_error: the error kind of the last assistant message Claude Code
--- synthesized from a failed API call, such as authentication_failed.
+-- api_error: kind of the last synthesized API-failure message.
 type State = {
     session_id: string?,
     started: boolean,
@@ -60,9 +58,7 @@ function M.decode_state(value: unknown): (State?, string?)
     end
     return {session_id = session_id, started = object.started, resumed = object.resumed, api_error = api_error, terminal = terminal, message_id = message_id, rate_limits = rate_limits, usage = usage}, nil
 end
--- retryable reports whether a failed turn may succeed when repeated: the
--- HTTP status of the failed API call decides when Claude Code reports one -
--- a rate limit or a server fault, never a refused credential or request.
+-- Retryable by the failed call's HTTP status: rate limit or server fault.
 local function retryable(reason: string, status: unknown): boolean
     local code = tonumber(status)
     if code then return code == 429 or code >= 500 end
@@ -169,7 +165,7 @@ local function content_blocks(state: State, index: integer, message: unknown, as
         end
     end
 end
--- One envelope in, observations out; the terminal report only from result.
+-- The terminal report comes from result only.
 function M.normalize(state: State, index: integer, envelope: {[string]: unknown}, paths: {[string]: unknown}?): Step
     local out: {Observation} = {}
     local kind: unknown = envelope.type
@@ -275,8 +271,7 @@ function M.normalize(state: State, index: integer, envelope: {[string]: unknown}
     end
     return {observations = out}
 end
--- The stream ended: without a result the turn is uncertain; the process
--- exit never turns that into success.
+-- A stream ending without result is uncertain.
 function M.finish(state: State, index: integer): Step
     if state.terminal then
         local none: {Observation} = {}

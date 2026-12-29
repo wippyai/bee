@@ -1,4 +1,4 @@
--- MIT. Test support: the publication runner reports its filesystem fixture counters.
+-- MIT.
 local homes = require("homes")
 return {snapshot = function(): {[string]: unknown}
     return {publications = homes.publications, creations = homes.creations, configuration = homes.configuration}

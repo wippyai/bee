@@ -1,15 +1,9 @@
--- MIT. A read-only measurement of a host-selected launch target: the
--- content digest of the file the path opens, its kind (an ELF image, a
--- script with its interpreter line, or other bytes), the measurement
--- revision and, when the OS pins the file version, its identity. The
--- digest covers that one file: a script's interpreter and a launcher's
--- targets are not measured, and the kind says so.
+-- MIT. Read-only measurement of a launch target: digest, kind (ELF, script with
+-- interpreter line, other), revision and pinned identity. It covers that one file.
 --
--- A file version is hashed once: the measurement is recorded with its
--- identity and reused while a fresh stat reports the same identity. A plan
--- carries the identity, and the runner compares it with a fresh stat
--- immediately before exec and refuses any difference; a plan without one
--- is verified by measuring the content again. The runtime executes by
+-- A version is hashed once and reused while a fresh stat matches. The runner
+-- compares a plan's identity with a stat before exec, else re-measures content.
+-- Execution is by path, so a swap between check and exec is possible.
 -- path, so a replacement between that check and exec is not excluded.
 local fs = require("fs")
 local hash = require("hash")
@@ -87,8 +81,7 @@ function M.measure(raw_path: unknown): (Measurement?, string?)
         file:close()
         return nil, "executable has an invalid reported size"
     end
-    -- The identity of the opened file version, when the OS pins it and
-    -- its last change is old enough that a later write changes it.
+    -- Identity of the opened version, when pinned and old enough that writes change it.
     local pinned = measurements.pinned(opened and measurements.settled(opened, started) or nil)
     local key = pinned and key_of(path) or nil
     if pinned and key then
@@ -116,13 +109,8 @@ function M.measure(raw_path: unknown): (Measurement?, string?)
     end
     return {revision = M.REVISION, path = path, kind = kind, interpreter = interpreter, size = streamed.size, digest = streamed.digest, identity = pinned}, nil
 end
--- capabilities: what this runtime proves about measurement, measured
--- rather than declared. Streaming is the hasher's presence; read-only
--- enforcement is proven by a creating open through the host volume at a
--- path inside the placement's own root, which an enforcing runtime refuses
--- and an older one, ignoring the declaration, performs; that file is then
--- removed through the writable root volume. An ignored declaration
--- reports false, never an affirmative capability.
+-- Measured, not declared: streaming by the hasher, read-only by a creating open
+-- inside the placement root that an enforcing runtime refuses.
 type Capabilities = {streaming: boolean, read_only_volume: boolean, detail: string}
 function M.capabilities(): Capabilities
     local report: Capabilities = {streaming = true, read_only_volume = false, detail = ""}
@@ -144,9 +132,7 @@ function M.capabilities(): Capabilities
     local probe_name = "measurement-probe-" .. tostring(hash.sha256(tostring(os.time()) .. tostring(math.random())) or "probe"):sub(1, 16)
     local file, open_error = host:open(root_path .. "/" .. probe_name, "wx")
     if not file then
-        -- Only the runtime's own read-only refusal proves enforcement; a
-        -- permission denial, a missing directory or any other failure
-        -- proves nothing and reports unknown.
+        -- Only the runtime's own read-only refusal proves enforcement.
         local why = tostring(open_error)
         if why:find("read-only", 1, true) then
             report.read_only_volume = true
@@ -163,9 +149,7 @@ function M.capabilities(): Capabilities
     report.detail = "a creating open through the host volume succeeded; the readonly declaration is not enforced by this runtime"
     return report
 end
--- verify: the planned measurement still describes what the path opens: the
--- planned identity against a fresh stat, or the content measured again
--- when the plan carries no identity.
+-- Checks the planned identity against a stat, or re-measures content.
 function M.verify(path: string, planned: types.ExecutableMeasurement): (Measurement?, string?)
     local identity = planned.identity
     if identity then

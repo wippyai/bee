@@ -1,6 +1,4 @@
--- MIT. The host-selected documentation filesystem. The module only resolves
--- its requirement link; the caller's policy determines whether that exact
--- registry entry and filesystem may be read.
+-- MIT. The host documentation filesystem; the caller's policy decides read access.
 local registry = require("registry")
 local M = {}
 M.CORPUS_REF = "bee.docs.env:corpus_ref"

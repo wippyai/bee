@@ -1,6 +1,5 @@
--- MIT. Pure decoder and reducer for records transported from bee.sync. Feed
--- adapters supply their own payload decoder; this layer verifies the common
--- owner, feed, cursor, revision and tombstone envelope before a UI folds it.
+-- MIT. Pure decoder and reducer of bee.sync records: verifies owner, feed,
+-- cursor, revision and tombstone envelope.
 local bounds = require("bounds")
 local limits = require("limits")
 local M = {}
@@ -168,9 +167,7 @@ function M.apply_page(state: State, page: Page, reduce_event: EventReducer?): (b
     local changed = false
     local prior = working.cursor
     for _, event in ipairs(page.events) do
-        -- Feed adapters may apply an authorized filter. The cursor still
-        -- advances over invisible records, so visible event sequence values
-        -- need only increase; they need not be consecutive.
+        -- Filtered records still advance the cursor, so sequences need only increase.
         if event.sequence <= prior or event.sequence > page.next_cursor then return nil, "sync event is outside the page cursor" end
         prior = event.sequence
         if reduce_event then
@@ -180,7 +177,7 @@ function M.apply_page(state: State, page: Page, reduce_event: EventReducer?): (b
         end
     end
     if page.next_cursor < working.cursor then return nil, "sync page moves cursor backwards" end
-    -- Invisible trailing events still advance the owner's scan cursor.
+    -- Invisible trailing events advance the scan cursor.
     if page.next_cursor < prior then return nil, "sync page cursor precedes events" end
     state.cursor, state.earliest_cursor, state.projections = page.next_cursor, page.earliest_cursor, working.projections
     state.snapshot_cursor, state.snapshot_after, state.scope_revision = working.snapshot_cursor, working.snapshot_after, working.scope_revision

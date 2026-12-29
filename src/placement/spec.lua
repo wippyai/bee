@@ -1,5 +1,4 @@
--- MIT. The spec of one attempt as its row keeps it: its digest and its
--- stored form.
+-- MIT. The attempt spec: digest and stored form.
 local hash = require("hash")
 local json = require("json")
 local bounds = require("bounds")
@@ -7,8 +6,7 @@ local canonical = require("canonical")
 local configuration = require("configuration")
 local types = require("types")
 local M = {}
--- The digest covers everything the spec fixes except which version of the
--- executable file was measured; its content digest is covered.
+-- Covers everything but the executable measurement's version; its content digest is in.
 function M.digest(spec: types.Spec): (string?, string?)
     local covered: {[string]: unknown} = {}
     for key, value in pairs(spec) do covered[key] = value end
@@ -27,8 +25,7 @@ function M.encode(spec: types.Spec): (string?, string?)
     if not encoded or encode_error then return nil, "spec is not encodable" end
     return encoded, nil
 end
--- The stored spec is placement's own record; it answers only for the row
--- that names the same attempt.
+-- Answers only for the row naming the same attempt.
 function M.decode(encoded: unknown, row: {[string]: unknown}): (types.Spec?, string?)
     if type(encoded) ~= "string" then return nil, "attempt spec is missing" end
     local stored = bounds.object(json.decode(encoded))
@@ -41,8 +38,7 @@ function M.decode(encoded: unknown, row: {[string]: unknown}): (types.Spec?, str
     stored.delivery = delivery
     return stored :: types.Spec, nil
 end
--- held lists every folder an attempt may reach - those its agent works in and
--- those of its saved profile, which its tools use - with the id of its grant.
+-- Every folder the attempt may reach, working and profile, with grant ids.
 type Held = {grant_id: string, place: types.Place, file: types.ProfileGrant?}
 function M.held(spec: types.Spec): {Held}
     local found: {Held} = {}

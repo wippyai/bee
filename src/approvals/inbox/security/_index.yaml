@@ -39,7 +39,7 @@ entries:
 - name: display_discovery_policy
   kind: security.policy
   meta:
-    comment: The inbox reads the registry to find, by meta type, the bee.approvals.display declarations operation owners publish to word their requests; it changes nothing
+    comment: The inbox reads the registry to find, by meta type, the bee.approvals.display declarations operation owners publish to word their requests, read-only
   policy:
     actions: [registry.find, registry.get]
     resources: '*'

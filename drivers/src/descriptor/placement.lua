@@ -1,12 +1,7 @@
--- MIT. The placement a host runs a launch in, as drivers read it: native or
--- container, the roots mounted into it, its network, and the capabilities it
--- allows a CLI's permission options to take. Option values map to these
--- capabilities in each descriptor, so a host names capabilities, not options.
--- A placement without allows leaves each option at its descriptor ceiling.
--- A host whose placement policy bounds individual options names them in
--- option_ceilings: driver id -> option -> capabilities; those ceilings take
--- precedence over allows. ref names the placement in refusals; credentials
--- lists the credential reach a permission review shows.
+-- MIT. A launch placement as drivers read it: native or container, roots, network
+-- and allowed capabilities, which descriptors map to options. option_ceilings
+-- (driver -> option -> capabilities) override allows; ref names it in refusals and
+-- credentials shows in permission review.
 local bounds = require("bounds")
 local M = {}
 type Mount = {resource: string, target: string, access: "read" | "write"}
@@ -32,7 +27,7 @@ local function mount(value: unknown): Mount?
     return {resource = resource, target = target, access = access}
 end
 
--- decode validates a placement a host supplies; nil stays nil.
+-- nil stays nil.
 function M.decode(value: unknown): (Placement?, string?)
     if value == nil then return nil, nil end
     local raw = bounds.object(value)

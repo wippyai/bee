@@ -7,9 +7,7 @@ type Object = {[string]: unknown}
 local function inside(parent: string, child: unknown): boolean
     return type(child) == "string" and (parent == "" or child == parent or child:sub(1, #parent + 1) == parent .. "/")
 end
--- Delegate answers for a destination the profile does not name: the bee that
--- hosts it, its workspace and the operation. It returns whether the person
--- allowed it and the reason to show when not.
+-- Answers for a destination outside the profile: allowed and, if not, the reason.
 type Delegate = (string, string, string) -> (boolean, string?)
 function M.check(profile: access.Bee?, tool: string, operation: string, workspace: string?, arguments: Object, application: {definition: string, trait: string}?, delegate: Delegate?): string?
     if not profile then return nil end
@@ -87,7 +85,6 @@ function M.check(profile: access.Bee?, tool: string, operation: string, workspac
     end
     return nil
 end
--- Check answers with one folder an attempt holds.
 type Check = (string) -> ({workspace_id: string, name: string, subpath: string, access: string}?, string?)
 function M.revalidate(grants: {surface.Grant}?, check: Check): string?
     for _, grant in ipairs(grants or {}) do

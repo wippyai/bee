@@ -1,43 +1,26 @@
--- MIT. Hook submissions as the gateway understands them, pure: a closed
--- event catalog, the occurrence identity each event carries, the
--- allowlisted non-content fields a record keeps, the sizes and digests of
--- the content fields it never keeps, and the classification of a Codex
--- MCP call's request metadata. Nothing here reads a store or answers a
--- harness.
+-- MIT. Hook submissions, pure: the closed event catalog, occurrence identity,
+-- recorded non-content fields, content sizes and digests, and Codex MCP metadata
+-- classification.
 local bounds = require("bounds")
 local canonical = require("canonical")
 local M = {}
--- The transport ceiling of one hook submission. Harnesses send tool content
--- whole: Claude Code's PostToolUse carries the complete tool_response, which
--- for a Read is the file content it returned (up to 256 KiB of text, larger
--- once JSON-escaped) and for an Edit or Write the file before and after the
--- change, and a Codex PostToolUse carries the command's aggregated output.
--- The ceiling admits those bodies with room to spare while keeping one
--- submission bounded in memory; the record keeps only sizes and digests of
--- the content, so what is stored stays small whatever arrives.
+-- Transport ceiling of one submission: harnesses send tool content whole, and the
+-- record keeps only its sizes and digests.
 M.MAX_PAYLOAD_BYTES = 4194304
 M.MAX_QUEUE = 64
 M.RETRY_AFTER_MS = 500
--- The gateway signals each submission it queues on its binding's channel,
--- so the binding's carrier claims it as it arrives; the event path is the
--- queued event id.
+-- Signalled on the binding's channel per submission; the path is the event id.
 M.QUEUED = "queued"
 function M.signal(binding_id: string): string return "bee.gateway.hooks/" .. binding_id end
 type Object = {[string]: unknown}
--- The closed catalog of events a binding may admit, as both harnesses name
--- them. Nothing outside it is accepted, whatever a harness sends.
+-- The closed admitted event catalog of both harnesses.
 M.EVENTS = {"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "PermissionRequest", "Stop", "StopFailure", "SessionEnd", "Status"}
--- An observed event reports the agent's standing state. The session owner takes
--- it at once; nothing queues it and no thread records it.
+-- Reports the agent's standing state; the session owner takes it without queueing.
 M.OBSERVED = {Status = true}
--- Fields kept verbatim: event kind, the harness's correlation claims and
--- explicitly selected non-content values. Content fields are never kept;
--- their byte length and a sha256 over their canonical JSON are, so a
--- replay can be told from a changed submission without holding content.
+-- Kept verbatim: kind, correlation claims and selected values. Content keeps only
+-- length and sha256, to tell a replay from a change.
 M.CLAIM_FIELDS = {"session_id", "turn_id", "prompt_id", "tool_use_id", "agent_id"}
--- Selected values are kept only as enumerated codes or validated bounded
--- identifiers; arbitrary text, which may carry output, paths or secrets
--- under an ordinary name, is never kept.
+-- Kept only as codes or validated identifiers, since free text may hold secrets.
 M.ENUMERATED = {
     source = {"startup", "resume", "clear", "compact", "fork"},
     reason = {"clear", "logout", "prompt_input_exit", "other", "resume", "bypass_permissions_disabled"},
@@ -49,8 +32,7 @@ M.BOOLEAN_FIELDS = {"stop_hook_active"}
 M.NUMBER_FIELDS = {"duration_ms"}
 M.IDENTIFIER_FIELDS = {"tool_name"}
 M.CONTENT_FIELDS = {"tool_input", "tool_response", "prompt", "last_assistant_message", "message", "error_details", "cwd", "transcript_path"}
--- Fields a harness could act on if they came back; they are dropped before
--- anything is recorded and never reach an answer.
+-- Fields a harness could act on; dropped before recording.
 M.CONTROL_FIELDS = {"decision", "continue", "stopReason", "hookSpecificOutput", "additionalContext", "systemMessage", "suppressOutput", "reason_override", "updated_input", "permission_decision"}
 type Submission = {event: string, occurrence: string, ambiguous: boolean, digest: string, fields: Object}
 local function member(list: {string}, wanted: string): boolean
@@ -64,16 +46,10 @@ function M.known(event: string): boolean
 end
 local sha = canonical.digest
 
--- The occurrence identity an event carries, from the captures: a tool call
--- by its tool_use_id, a prompt submission by prompt_id (Claude Code) or
--- turn_id (Codex) with its prompt's digest, since a message queued during a
--- running turn is submitted under that turn's id, a session's startup by
--- session_id, a session end by session_id. A stop carries no identifier of
--- its own occurrence (a prompt may stop more than once), and neither does a
--- start from compacting, clearing, resuming or forking, which a session
--- repeats as often as it is asked; both are always ambiguous. An event
--- that carries none of its identifiers is ambiguous: it is recorded per
--- delivery and never merged.
+-- Occurrence identity: tool_use_id, prompt_id (Claude) or turn_id plus prompt
+-- digest (Codex, as queued messages share a turn id), session_id for startup and
+-- end. Stops and repeatable starts (compact, clear, resume, fork) are ambiguous:
+-- recorded per delivery, never merged.
 function M.occurrence(event: string, payload: Object): (string, boolean)
     local session = bounds.id(payload.session_id) or ""
     if event == "PreToolUse" or event == "PostToolUse" or event == "PostToolUseFailure" or event == "PermissionRequest" then
@@ -98,13 +74,11 @@ function M.occurrence(event: string, payload: Object): (string, boolean)
     if session ~= "" then return "session:" .. session, false end
     return "session:", true
 end
--- The command-hook wire shape reports claims in camelCase. Decode it before
--- applying the same privacy and occurrence rules as the HTTP/MCP shape. These
--- values describe the sender's own activity; they establish no authority.
+-- Decodes camelCase wire claims before the same privacy and occurrence rules; they
+-- establish no authority.
 local function wire_fields(payload: Object): (Object?, string?)
     if payload.sessionId ~= nil then
-        -- Grok 1.0.24 emits matching aliases on its command wire. Keep one
-        -- value; contradictory correlation claims cannot select a session.
+        -- Grok 1.0.24 sends alias fields; contradictory claims select no session.
         if payload.conversationId ~= nil or payload.toolCall ~= nil then return nil, "mixed hook field schemas are not accepted" end
         local session = bounds.id(payload.sessionId)
         if not session then return nil, "sessionId must be an identifier" end
@@ -152,14 +126,12 @@ local function wire_fields(payload: Object): (Object?, string?)
         result.error_details = payload.error
         result.error = nil
     end
-    -- A step index is not a documented stable tool occurrence ID. Ignore it,
-    -- retaining the existing ambiguous-delivery semantics.
+    -- A step index is no stable occurrence id, so delivery stays ambiguous.
     return result, nil
 end
 function M.payload(payload: Object): (Object?, string?)
     return wire_fields(payload)
 end
--- normalize: what a record keeps of a payload, and nothing else.
 function M.normalize(event: string, payload: Object): (Submission?, string?)
     if not M.known(event) then return nil, "event " .. event .. " is not in the hook catalog" end
     local decoded, decode_error = wire_fields(payload)
@@ -212,10 +184,8 @@ local function carries(object: {[string]: unknown}, fields: {string}): boolean
     for _, field in ipairs(fields) do if object[field] ~= nil then return true end end
     return false
 end
--- classify: what an MCP hook request's metadata says about its origin, by
--- the fields each driver answering over this transport declares it sets.
--- Validation of a shape the executable sets, never an authenticated origin:
--- a hook-engine call carries hook fields and no model call fields.
+-- Classifies MCP request metadata by the fields each driver declares. It checks
+-- shape, not origin: hook calls carry hook fields and no model fields.
 function M.classify(meta: unknown, rules: {MetaRule}): (string, string)
     local object = bounds.object(meta)
     if not object then return "unclassified", "no request metadata" end
@@ -229,8 +199,7 @@ function M.classify(meta: unknown, rules: {MetaRule}): (string, string)
     if hook and model then return "mixed", "hook and model call fields together" end
     return "unclassified", "neither hook nor model call fields"
 end
--- The MCP input schema for the hook tool, generated from the same event
--- catalog, identity fields and bounds normalize enforces.
+-- Generated from the event catalog, identity fields and bounds normalize enforces.
 function M.schema(): {[string]: unknown}
     return {type = "object", additionalProperties = false, required = {"event"},
         properties = {

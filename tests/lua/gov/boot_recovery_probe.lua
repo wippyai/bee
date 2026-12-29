@@ -1,7 +1,5 @@
 -- SPDX-License-Identifier: MIT
--- A node restart for the delivery suites: registry overlays are process-local,
--- so a restarted node holds none of the named owners' entries until boot
--- recovery, run here under the recovery service's own policy, restores them.
+-- Overlays are process-local, so a restarted node runs boot recovery to restore them.
 local registry = require("registry")
 local reconcile = require("reconcile")
 

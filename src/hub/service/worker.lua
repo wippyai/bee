@@ -1,6 +1,5 @@
--- MIT. One short-lived publisher owns Bee Hub's local operation name and
--- returns the operation result as its exit value. Native registration
--- releases the name if this process dies.
+-- MIT. A short-lived publisher holding Bee Hub's operation name; its exit value
+-- is the result and its death releases the name.
 local process = require("process")
 local security = require("security")
 local publication = require("publication")

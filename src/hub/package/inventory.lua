@@ -1,4 +1,4 @@
--- MIT. Pure installed-module snapshot decoder shared by Hub planning and reads.
+-- MIT. Pure installed-module snapshot decoder of Hub planning and reads.
 local bounds = require("bounds")
 local limits = require("limits")
 local requirements = require("requirements")
@@ -225,8 +225,8 @@ function M.decode(raw: unknown, revision: unknown): (Result?, string?)
     return result, nil
 end
 
--- Explicit host selections and Hub-authored roots enter planning. Other
--- host declarations retain their resident closure and cannot be replaced.
+-- Host selections and Hub roots enter planning; other host declarations keep
+-- their closure.
 function M.dependency_members(state: Result, self_update: boolean?): {[string]: boolean}
     local host_members: {[string]: boolean} = {}
     for _, root in ipairs(state.roots) do
@@ -236,8 +236,7 @@ function M.dependency_members(state: Result, self_update: boolean?): {[string]: 
             host_members[root.component] = true
         end
     end
-    -- First retain the complete closure of host roots. A Hub root may share
-    -- any member of that closure, but cannot replace or remove it.
+    -- A Hub root may share host-root closure members but not replace or remove them.
     local changed = true
     while changed do
         changed = false
@@ -282,18 +281,15 @@ function M.dependency_members(state: Result, self_update: boolean?): {[string]: 
     return members
 end
 
--- Source inspection is deliberately narrower than a registry snapshot. A
--- component read grant reveals only Lua source owned by that exact installed
--- component; registry configuration, grants and other owners never enter the
--- result. Revision fences keep paged reads on one effective installation.
+-- A component read grant reveals only that component's Lua source; revision
+-- fences keep paged reads consistent.
 local function source_page(name: string, selected: string, revision: integer, id: string,
     source: string, offset: integer, limit: integer): {[string]: unknown}
     return {component = name, version = selected, revision = revision, entry_id = id,
         offset = offset, content = source:sub(offset + 1, offset + limit), bytes = #source,
         eof = offset + limit >= #source}
 end
--- A manifest lists the component's sources by id, one page at a time; a
--- later page names the revision its first page was read at.
+-- Sources by id, a page at a time, at the first page's revision.
 M.MAX_MANIFEST_PAGE = 256
 function M.sources(raw_state: unknown, raw_revision: unknown, raw_request: unknown): ({[string]: unknown}?, string?)
     local request = bounds.object(raw_request)

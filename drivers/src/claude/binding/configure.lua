@@ -1,4 +1,4 @@
--- MIT. Claude receives fresh MCP and hook settings as exact argv literals.
+-- MIT. Claude receives MCP and hook settings as exact argv literals.
 local configure_protocol = require("configure_protocol")
 local canonical = require("canonical")
 local universal = require("universal")
@@ -10,8 +10,8 @@ local function gateway_delivery(gateway: configure_protocol.GatewayInput?): (con
     local mcp, mcp_error = canonical.encode({mcpServers = {bee = {type = "http", url = url,
         headers = {Authorization = "Bearer ${" .. gateway.token_environment .. "}"}}}})
     if not mcp then return nil, mcp_error end
-    -- Settings carry only the hook handlers; a gateway without hooks passes
-    -- none, since Claude reads a settings literal it cannot parse as a path.
+    -- A gateway without hooks passes no settings, since Claude reads an unparseable
+    -- literal as a path.
     if #gateway.hooks == 0 then return {arguments = {"--strict-mcp-config", "--mcp-config", mcp}, files = {}}, nil end
     local hook_url = "http://" .. gateway.endpoint .. "/hook/" .. gateway.action_id
     local hook_token = gateway.hook_token_environment
@@ -21,8 +21,8 @@ local function gateway_delivery(gateway: configure_protocol.GatewayInput?): (con
     for _, event in ipairs(gateway.hooks) do
         local event_handler: {[string]: unknown}
         if event == "SessionStart" then
-            -- Claude runs only command and MCP tool hooks at session start; the
-            -- host hook command posts the event to the same gateway hook.
+            -- Claude runs only command and MCP hooks at session start, so the host hook
+            -- command posts to the same gateway hook.
             if not gateway.hook_command then return nil, "Claude session start hooks require the host-selected hook command" end
             event_handler = {type = "command", command = quote.line({gateway.hook_command, "hook-post", gateway.endpoint, gateway.action_id, hook_token, event}), timeout = hook_limits.COMMAND_SECONDS}
         else

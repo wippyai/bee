@@ -1,6 +1,4 @@
--- MIT. Grok configuration tests: projection of .grok/config.toml,
--- strict rejection of provider configuration and unbound command hooks,
--- and deterministic SHA-256 measurement.
+-- MIT.
 local test = require("test")
 local principals = require("principals")
 local bounds = require("bounds")
@@ -56,12 +54,10 @@ local function define_tests()
             test.eq(proj.composition.path[2], "bee")
             test.eq(#proj.digest, 64)
 
-            -- Deterministic digest
             local again, err2 = configuration.projection(gateway)
             if not again then error(tostring(err2)) end
             test.eq(again.digest, proj.digest)
 
-            -- Different action_id changes digest
             gateway.action_id = "act-proj-2"
             local changed, err3 = configuration.projection(gateway)
             if not changed then error(tostring(err3)) end
@@ -82,7 +78,6 @@ local function define_tests()
         end)
 
         test.it("configure method delivers projected files and rejects provider configuration", function()
-            -- Succeeded delivery with gateway
             local req = {
                 fixture = false,
                 gateway = {
@@ -111,7 +106,6 @@ local function define_tests()
             local arguments = principals.strings(delivery.arguments)
             test.eq(#arguments, 0)
 
-            -- Empty delivery when gateway is nil
             local empty_req = {fixture = false}
             local empty_reply = configure.handle(empty_req)
             test.is_true(empty_reply.ok)
@@ -119,7 +113,6 @@ local function define_tests()
             test.eq(#(principals.items(empty_del.files)), 0)
             test.eq(#(principals.items(empty_del.arguments)), 0)
 
-            -- Rejects provider configuration
             local provider_req = {
                 fixture = false,
                 provider_ref = "custom:provider",
@@ -129,7 +122,6 @@ local function define_tests()
             test.is_false(provider_reply.ok)
             test.eq(provider_reply.error, "grok accepts no provider configuration")
 
-            -- Hook delivery requires the host-selected executable.
             local hooks_req = {
                 fixture = false,
                 gateway = {

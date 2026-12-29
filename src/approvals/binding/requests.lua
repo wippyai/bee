@@ -1,4 +1,4 @@
--- MIT. Requests for the approvals authority.
+-- MIT. Approval requests.
 local sql = require("sql")
 local funcs = require("funcs")
 local uuid = require("uuid")
@@ -51,8 +51,7 @@ local function thread_reply(executor: funcs.Executor, target: string, request: O
     if not value then return nil, failure("INTERNAL", "thread authority returned a malformed success value") end
     return value, nil
 end
--- thread_access refuses a caller that is no active member of the thread whose
--- waiting request it asks for.
+-- Refuses a caller that is no active thread member.
 function M.thread_access(executor: funcs.Executor, thread_id: string): Result?
     local summary, denied = thread_reply(executor, part_model.THREAD_GET, {thread_id = thread_id})
     if not summary then return denied end
@@ -60,10 +59,8 @@ function M.thread_access(executor: funcs.Executor, thread_id: string): Result?
     if not membership or membership.active ~= true then return failure("DENIED", "thread membership is inactive") end
     return nil
 end
--- The thread binding is authorized when the request is made: the requester
--- is an active owner or participant of the thread, and an attempt proposal
--- names an attempt the thread prepared under the named action. The binding
--- is persisted so delivery never depends on later membership.
+-- Authorized at request time: the requester is an active owner or participant and
+-- an attempt proposal names a prepared attempt. The binding persists.
 local function prepare_request(executor: funcs.Executor, actor: string, object: Object, _db: sql.DB): (Object?, Result?)
     if object.thread_id == nil then return nil, nil end
     local thread_id = bounds.id(object.thread_id)
@@ -109,9 +106,8 @@ local function prepare_request(executor: funcs.Executor, actor: string, object: 
     end
     return binding, nil
 end
--- request: the authenticated operation owner asks for a decision on one
--- exact proposal under a host policy; the same key replays, a different
--- request under it conflicts.
+-- Asks for one exact proposal under a host policy; the same key replays, another
+-- request conflicts.
 local function op_request(tx: sql.Transaction, actor: string, object: Object, now: integer, binding: Object?): Result
     local unknown_field = bounds.fields(object, {"workspace_id", "idempotency_key", "request_kind", "policy", "proposal", "prompt", "response_schema", "thread_id", "ttl_ms", "contract_version", "subject", "origin", "scope", "evidence", "presentation"})
     if unknown_field then return failure("INVALID_ARGUMENT", unknown_field) end

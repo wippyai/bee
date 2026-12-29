@@ -1,4 +1,4 @@
--- MIT. Retained presentation enters the fixed host scope through a trusted function boundary.
+-- MIT.
 local test = require("test")
 local bounds = require("bounds")
 local funcs = require("funcs")

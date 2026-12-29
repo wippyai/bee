@@ -1,6 +1,4 @@
 -- SPDX-License-Identifier: MIT
--- The suite hygiene owner asks the sync service, by bee.test.sync.idle, to
--- settle and answer once none of its workers is woken or distributing.
 local process = require("process")
 local workers: {[string]: string} = {}
 local observer: {pid: string, topic: string}? = nil

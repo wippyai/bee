@@ -1,4 +1,4 @@
--- MIT. A hook input reader that tries a call no reader declares.
+-- MIT.
 local funcs = require("funcs")
 local function read(_request: unknown): {[string]: unknown}
     local _, call_error = funcs.call("bee.placement.native.binding:status", {attempt_id = "escaping-reader"})

@@ -1,6 +1,5 @@
--- MIT. The databases the packages of a request keep for themselves, and the
--- one wording of them every surface shows. The host provides each to its
--- package alone; it stays after the package is removed.
+-- MIT. Databases a request's packages keep, host-provided per package and kept
+-- after removal.
 local bounds = require("bounds")
 local M = {}
 M.MAX_ITEMS = 64
@@ -24,8 +23,6 @@ function M.items(raw: unknown): ({Item}?, string?)
     return items, nil
 end
 
--- lines words each database for a request about one package; a database of
--- another package the request brings in names it.
 function M.lines(items: {Item}, component: unknown, removing: boolean): {string}
     local lines: {string} = {}
     for _, item in ipairs(items) do
@@ -38,7 +35,6 @@ function M.lines(items: {Item}, component: unknown, removing: boolean): {string}
     return lines
 end
 
--- details is the same list with the database and its migrations by id.
 function M.details(items: {Item}, component: unknown, removing: boolean): {string}
     local lines: {string} = {}
     for index, line in ipairs(M.lines(items, component, removing)) do

@@ -1,4 +1,4 @@
--- MIT. Focused gateway carrier test cases.
+-- MIT.
 local support = require("support")
 local run_cases = support.run_cases
 local define_tests = require("gateway_carrier_flow_cases").define

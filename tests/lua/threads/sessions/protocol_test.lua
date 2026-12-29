@@ -12,7 +12,7 @@ local function work_await(tag: string): {[string]: unknown}
     local value: {[string]: unknown} = {subject_kind = "work", subject = "bw:n:w:w1", cursor = "c1", tag = tag}
     if tag == "ready" then value.result = succeeded()
     elseif tag == "pending" then value.reason = "timeout"
-    elseif tag == "blocked" then value.blocker = {kind = "budget", message = "over", subject = "bw:n:w:w1", actions = {}}
+    elseif tag == "blocked" then value.blocker = {kind = "capacity", message = "over", subject = "bw:n:w:w1", actions = {}}
     else value.evidence = {summary = "unknown", artifacts = {}} end
     return value
 end
@@ -66,15 +66,6 @@ local function define_tests()
             test.eq(assert(canonical.encode(assert(protocol.decode_result(result)).usage)), '{"models":{"empty":{}}}')
             result.usage = {models = {}}
             test.eq(assert(canonical.encode(assert(protocol.decode_result(result)).usage)), '{"models":{}}')
-        end)
-        test.it("accepts only the optional work budget fields", function()
-            local decoded = assert(protocol.decode_budget({provider_steps = 8, tokens = 12000, wall_time_ms = 90000}))
-            test.eq(decoded.provider_steps, 8)
-            test.eq(decoded.tokens, 12000)
-            test.eq(decoded.wall_time_ms, 90000)
-            test.is_nil(protocol.decode_budget({}))
-            test.is_nil(protocol.decode_budget({turn_budget = 8}))
-            test.is_nil(protocol.decode_budget({tokens = -1}))
         end)
         test.it("accepts exactly the four await branches for a work", function()
             for _, tag in ipairs({"ready", "pending", "blocked", "uncertain"}) do
@@ -142,20 +133,27 @@ local function define_tests()
             test.is_nil(protocol.decode_result({outcome = "unknown", artifacts = {}, error = {code = "X", message = "m", retry = "never"}}))
         end)
 
-        test.it("decodes a budget-exceeded result with placement evidence", function()
-            local result = assert(protocol.decode_result({outcome = "budget_exceeded", artifacts = {},
-                error = {code = "BUDGET_EXCEEDED", message = "wall_time_ms exceeded", retry = "never"},
-                evidence = {summary = "placement proved the CLI exited after the budget", artifacts = {"attempt bturn:n:w:t1", "exit observed by runner"}}}))
-            test.eq(result.outcome, "budget_exceeded")
-            test.eq(result.evidence.summary, "placement proved the CLI exited after the budget")
-            test.is_nil(protocol.decode_result({outcome = "budget_exceeded", artifacts = {},
-                error = {code = "BUDGET_EXCEEDED", message = "limit", retry = "never"}}))
+        test.it("refuses the result, blocker and snapshot shapes of session budgets", function()
+            local fault = {code = "BUDGET_EXCEEDED", message = "limit", retry = "never"}
+            test.is_nil(protocol.decode_result({outcome = "budget_exceeded", artifacts = {}, error = fault,
+                evidence = {summary = "over", artifacts = {}}}))
+            test.is_nil(protocol.decode_blocker({kind = "budget", message = "over", subject = "bw:n:w:w1", actions = {}}))
+            local snapshot: {[string]: unknown} = {session = "bs:n:w:s1", revision = 1, incarnation = 1, title = "plain",
+                lifecycle = "active", activity = "idle", execution = {state = "quiescent",
+                    evidence_at = "2026-09-30T12:00:00.000Z", stale = false}, queue_count = 0,
+                continuity = {mode = "provider_resume"}, actions = {}}
+            assert(protocol.decode_snapshot(snapshot))
+            snapshot.effective_limits = {}
+            test.is_nil(protocol.decode_snapshot(snapshot))
+            snapshot.effective_limits = nil
+            snapshot.last_result = {work = "bw:n:w:w1", outcome = "budget_exceeded", summary = "over", at = "2026-09-30T12:00:00.000Z"}
+            test.is_nil(protocol.decode_snapshot(snapshot))
         end)
 
         test.it("keeps quiet-period evidence on a stalled session snapshot", function()
             local snapshot = {session = "bs:n:w:s1", revision = 1, incarnation = 1, title = "quiet",
                 lifecycle = "active", activity = "stalled", execution = {state = "running",
-                    evidence_at = "2026-09-30T12:00:00.000Z", stale = false}, queue_count = 0, effective_limits = {},
+                    evidence_at = "2026-09-30T12:00:00.000Z", stale = false}, queue_count = 0,
                 continuity = {mode = "provider_resume"}, actions = {},
                 activity_evidence = {kind = "quiet", turn = "bturn:n:w:t1", last_progress_at_ms = 1000,
                     quiet_period_ms = 5000, quiet_for_ms = 6000}}
@@ -165,21 +163,10 @@ local function define_tests()
             test.eq(decoded.activity_evidence and decoded.activity_evidence.quiet_for_ms, 6000)
         end)
 
-        test.it("decodes a session snapshot after a budget-exceeded work result", function()
-            local snapshot = {session = "bs:n:w:s1", revision = 2, incarnation = 1, title = "bounded",
-                lifecycle = "active", activity = "idle", execution = {state = "quiescent",
-                    evidence_at = "2026-09-30T12:00:00.000Z", stale = false}, queue_count = 0, effective_limits = {},
-                continuity = {mode = "provider_resume"}, actions = {},
-                last_result = {work = "bw:n:w:w1", outcome = "budget_exceeded", summary = "tokens exceeded",
-                    at = "2026-09-30T12:00:00.000Z"}}
-            local decoded = assert(protocol.decode_snapshot(snapshot))
-            test.eq(decoded.last_result and decoded.last_result.outcome, "budget_exceeded")
-        end)
-
         test.it("retains the saved profile revision and rejects malformed profile references", function()
             local snapshot: {[string]: unknown} = {session = "bs:n:w:s1", revision = 1, incarnation = 1, title = "saved",
                 lifecycle = "closed", activity = "idle", execution = {state = "quiescent",
-                    evidence_at = "2026-09-30T12:00:00.000Z", stale = false}, queue_count = 0, effective_limits = {},
+                    evidence_at = "2026-09-30T12:00:00.000Z", stale = false}, queue_count = 0,
                 continuity = {mode = "provider_resume"}, actions = {}, saved_profile = {id = "careful", revision = 3}}
             local decoded, err = protocol.decode_snapshot(snapshot)
             if not decoded then error(tostring(err)) end

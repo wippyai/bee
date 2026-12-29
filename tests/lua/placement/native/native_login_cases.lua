@@ -1,4 +1,4 @@
--- MIT. Focused native configuration test cases.
+-- MIT.
 local test = require("test")
 local hash = require("hash")
 local store = require("store")
@@ -17,8 +17,6 @@ function M.define()
         test.is_nil(seed_error)
         test.is_false(resumed == true)
         local home = assert(homes.os_path(session_path .. "/home"))
-        -- A provider owns the opaque bytes once seeded. This stands in for
-        -- a harness refresh between retained launches.
         test.eq(native_fixture.shell("printf refreshed-login-bytes > " .. home .. "/.codex/auth.json"), "")
         local replayed, replay_error, replay = homes.retain_login(session_path, source, "stale-broker-bytes")
         test.not_nil(replayed)
@@ -62,7 +60,6 @@ function M.define()
         test.is_nil(seed_error)
         local home = assert(homes.os_path(session_path .. "/home"))
         test.eq(native_fixture.shell("test ! -e " .. home .. "/.codex/auth.json && printf absent"), "absent")
-        -- The immutable driver config can follow the intentionally empty login.
         test.not_nil(homes.write_protected(session_path, ".codex/config.toml", "approved", created, true))
         test.eq(native_fixture.shell("printf private-sign-in > " .. home .. "/.codex/auth.json"), "")
         local _, replay_error, replayed = homes.retain_login(session_path, source, "machine-login")
@@ -133,8 +130,6 @@ function M.define()
         test.is_nil(made_error)
         local _, partial_error = homes.retain_login(partial_session, source, "opaque-login-not-in-errors")
         test.eq(partial_error, "retained login is incomplete")
-        -- This inspects the live root; the assertion is not inferred from
-        -- the fs.directory manifest's requested mode.
         local root = assert(homes.os_path("/"))
         test.eq(native_fixture.shell("stat -c %a " .. root):match("%d+"), "700")
     end)

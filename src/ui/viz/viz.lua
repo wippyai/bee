@@ -1,62 +1,47 @@
--- MIT. The visualization kit: sparklines, line and area charts, bars, stacked
--- bars, histograms, heatmaps, status grids, gauges, progress, stat tiles,
--- inline table bars, timelines, small node-edge graphs and the bounded live
--- series behind them. Pure: every drawing function paints inside the
--- rectangle it is given through the application frame, reads colors from
--- semantic roles and keeps no state between frames.
+-- MIT. Pure visualization kit: charts, gauges, tiles, timelines and graphs drawn
+-- through the application frame, with bounded live series.
 local tty = require("tty")
 local appearance = require("appearance")
 local frame = require("frame")
 local M = {}
 
--- A missing sample. It draws as a gap and never as zero.
+-- A missing sample draws as a gap.
 M.GAP = 0 / 0
--- The most nodes and edges one graph lays out; the rest are not drawn.
+-- Larger graphs are truncated.
 M.GRAPH_NODES = 64
 M.GRAPH_EDGES = 256
 
 type Rect = frame.Rect
--- A bounded ring of samples, oldest first; total counts every push.
+-- Oldest first; total counts every push.
 type Series = {capacity: integer, items: {number}, first: integer, count: integer, total: integer}
--- A redraw clock: due answers true at most once per interval.
+-- due answers true once per interval.
 type Cadence = {interval: integer, next_at: integer}
--- One series of a line or area chart. role defaults to accent, text, muted by position.
+-- role defaults by position.
 type Line = {values: {number}, role: string?, label: string?}
--- Scale and axis labels of a chart. from and to label the ends of the time axis.
+-- from and to label the time axis.
 type Chart = {min: number?, max: number?, area: boolean?, unit: string?, from: string?, to: string?}
--- One bar or column. note replaces the printed value when present.
+-- note replaces the value.
 type Bar = {label: string, value: number, role: string?, note: string?}
--- Scale of a bar chart; values at or past warn or error take that status
--- role. percent proportions a stacked bar to its own row total (100%
--- stacked) instead of a scale shared across rows.
+-- warn and error thresholds; percent makes stacked bars 100%.
 type Scale = {max: number?, unit: string?, warn: number?, error: number?, percent: boolean?}
--- One stacked row: segment values in the order of the legend names.
+-- Values in legend order.
 type Stack = {label: string, segments: {number}}
--- A heatmap grid in rows of numbers with optional row and column labels.
 type Grid = {rows: {{number}}, row_labels: {string}?, column_labels: {string}?, max: number?, role: string?}
--- A labelled meter; label is drawn muted before the bar. eta appends a
--- muted estimate after progress's count, never shown by gauge.
+-- eta shows on progress only.
 type Meter = {label: string?, unit: string?, warn: number?, error: number?, eta: string?}
--- A headline number: muted label, value, optional muted note and optional trend.
 type Tile = {label: string, value: string, note: string?, role: string?, values: {number}?}
--- A span on a timeline lane, in the caller's time unit.
+-- Caller's time unit.
 type Span = {start: number, finish: number, role: string?}
 type Lane = {label: string, spans: {Span}}
 type Window = {from: number, to: number, now: number?, from_label: string?, to_label: string?}
--- A graph node and a directed edge between node ids.
 type Node = {id: string, label: string, role: string?, note: string?}
 type Edge = {from: string, to: string}
--- A legend key: glyph in role before the label.
 type Key = {label: string, role: string?, glyph: string?}
--- One scatter point in data units.
+-- Data units.
 type Point = {x: number, y: number, role: string?}
--- The scale of a scatter plot; each bound defaults to the tightest span
--- over its points.
+-- Bounds default to the data span.
 type Plane = {x_min: number?, x_max: number?, y_min: number?, y_max: number?, unit: string?}
--- One candle: the wick spans low..high; with open and close given the body
--- between them paints ok at or above open and error below it, unless role
--- overrides it. With no open and close the whole span is a plain range bar;
--- value marks one extra tick (a mean or a target) inside it.
+-- Wick low..high; body ok at or above open else error; value marks a tick.
 type Candle = {label: string?, low: number, high: number, open: number?, close: number?, value: number?, role: string?}
 
 local EIGHTHS_UP: {string} = {"▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"}
@@ -72,17 +57,15 @@ local function minimum(a: integer, b: integer): integer if a < b then return a e
 local function clamp(value: integer, low: integer, high: integer): integer return maximum(low, minimum(high, value)) end
 local function round(value: number): integer return math.floor(value + 0.5) end
 
--- True for a missing sample.
 function M.is_gap(value: number): boolean
     return value ~= value
 end
 
--- An empty series holding at most capacity samples.
 function M.series(capacity: integer): Series
     return {capacity = maximum(1, capacity), items = {}, first = 1, count = 0, total = 0}
 end
 
--- Appends one sample, dropping the oldest when the series is full.
+-- Drops the oldest when full.
 function M.push(series: Series, value: number)
     if series.count < series.capacity then
         series.items[(series.first + series.count - 1) % series.capacity + 1] = value
@@ -94,7 +77,6 @@ function M.push(series: Series, value: number)
     series.total = series.total + 1
 end
 
--- The samples oldest first, as a new list of at most capacity values.
 function M.values(series: Series): {number}
     local result: {number} = {}
     for index = 0, series.count - 1 do
@@ -103,19 +85,17 @@ function M.values(series: Series): {number}
     return result
 end
 
--- The newest sample, or nil when the series is empty.
 function M.latest(series: Series): number?
     if series.count == 0 then return nil end
     return series.items[(series.first + series.count - 2) % series.capacity + 1]
 end
 
--- A redraw clock with interval_ms between frames; the first call to due is true.
+-- The first due is true.
 function M.cadence(interval_ms: integer): Cadence
     return {interval = maximum(1, interval_ms), next_at = 0}
 end
 
--- True when a frame is due at now_ms, then schedules the next one on the
--- interval grid. Samples arriving between frames are pushed, not drawn.
+-- Schedules the next on the interval grid.
 function M.due(cadence: Cadence, now_ms: integer): boolean
     if now_ms < cadence.next_at then return false end
     if cadence.next_at == 0 or now_ms - cadence.next_at >= cadence.interval then
@@ -126,15 +106,12 @@ function M.due(cadence: Cadence, now_ms: integer): boolean
     return true
 end
 
--- The classic ten-frame braille spinner glyph for tick (any non-negative
--- integer, typically a frame or elapsed-tick counter); the caller redraws it
--- itself on its own cadence.
+-- Braille spinner frame; the caller paces it.
 function M.spinner(tick: integer): string
     return SPINNER[tick % #SPINNER + 1]
 end
 
--- The finite range of values, widened by min and max when given. Without
--- samples it is 0..1; a flat range grows by one above its value.
+-- 0..1 without samples; a flat range grows by one.
 function M.extent(values: {number}, min: number?, max: number?): (number, number)
     local low: number? = min
     local high: number? = max
@@ -158,8 +135,7 @@ local function trimmed(value: number, decimals: integer): string
     return text
 end
 
--- A compact number: 7, 7.5, 42, 1.2k, 12k, 3.4M, 1.1G, with an optional unit
--- after one space. A gap is "—".
+-- Compact with unit; a gap is "—".
 function M.number(value: number, unit: string?): string
     if M.is_gap(value) then return "—" end
     local magnitude = math.abs(value)
@@ -181,7 +157,7 @@ function M.number(value: number, unit: string?): string
     return text
 end
 
--- A byte count in binary units: 512 B, 12.4 KiB, 3.1 MiB, 1.5 GiB.
+-- Binary units.
 function M.bytes(value: number): string
     if M.is_gap(value) then return "—" end
     local units: {string} = {"KiB", "MiB", "GiB", "TiB"}
@@ -196,7 +172,7 @@ function M.bytes(value: number): string
     return string.format("%.1f %s", scaled + 0.0, unit)
 end
 
--- A whole count with thousands separators: 4,000. A gap is "—".
+-- Thousands separators; a gap is "—".
 function M.count(value: number): string
     if M.is_gap(value) then return "—" end
     local digits = string.format("%.0f", math.abs(value) + 0.0)
@@ -221,9 +197,7 @@ local function status_role(value: number, warn: number?, error_at: number?, fall
     return fallback
 end
 
--- The newest width samples as one row of ▁…█ scaled between min (default the
--- lower of 0 and the smallest sample) and max (default the largest sample),
--- right-aligned with leading spaces; a gap is "·".
+-- Newest width samples right-aligned; a gap is "·".
 function M.spark(values: {number}, width: integer, min: number?, max: number?): string
     if width <= 0 then return "" end
     local first = maximum(1, #values - width + 1)
@@ -238,13 +212,11 @@ function M.spark(values: {number}, width: integer, min: number?, max: number?): 
     return table.concat(parts)
 end
 
--- A sparkline at (x, y) over width cells in role (default accent).
 function M.sparkline(painter: frame.Painter, x: integer, y: integer, width: integer, values: {number}, role: string?, min: number?, max: number?)
     frame.clip(painter, x, y, M.spark(values, width, min, max), width, color(painter, role, "accent"))
 end
 
--- A proportional bar of width cells for value out of max in eighth blocks,
--- padded with spaces: the inline bar of a table cell.
+-- Eighth-block inline bar.
 function M.bar_cell(value: number, max: number, width: integer): string
     if width <= 0 then return "" end
     local eighths = 0
@@ -255,8 +227,7 @@ function M.bar_cell(value: number, max: number, width: integer): string
     return text .. string.rep(" ", width - full - (rest > 0 and 1 or 0))
 end
 
--- One legend row: each key as its glyph (default █) in its role and its label,
--- two cells apart. Returns the drawn width.
+-- Returns the drawn width.
 function M.legend(painter: frame.Painter, x: integer, y: integer, width: integer, keys: {Key}): integer
     local column = x
     local limit = x + width
@@ -272,19 +243,14 @@ function M.legend(painter: frame.Painter, x: integer, y: integer, width: integer
     return column - x
 end
 
--- Braille dot bits for (column 0..1, row 0..3 from the top).
 local DOTS: {{integer}} = {{0x01, 0x02, 0x04, 0x40}, {0x08, 0x10, 0x20, 0x80}}
 
--- The braille cell U+2800 + bits, encoded as its three UTF-8 bytes.
 local function braille(bits: integer): string
     return string.char(0xE2, 0xA0 + bits // 64, 0x80 + bits % 64)
 end
 
--- A line or area chart in rect: y-axis labels at the top and bottom rows of
--- the plot, an axis row, and the from/to labels below when given. Lines use
--- braille dots (two samples per cell); the second and third series are
--- dotted. With area the first series fills in eighth blocks, one sample per
--- cell. A rect under 4 rows draws the first series as a sparkline.
+-- Axis labels, braille lines, dotted extra series and area fill; short rects
+-- draw a sparkline.
 function M.line(painter: frame.Painter, rect: Rect, lines: {Line}, options: Chart?)
     if rect.width <= 0 or rect.height <= 0 or #lines == 0 then return end
     local chart: Chart = options or {}
@@ -374,12 +340,7 @@ function M.line(painter: frame.Painter, rect: Rect, lines: {Line}, options: Char
     end
 end
 
--- A scatter plot in rect: y-axis min and max at the top and bottom of the
--- plot as in line, an axis row, and the x-axis min and max below it. Each
--- point is one braille dot in its role (default accent); points that land in
--- the same cell as a later point keep the later point's color. Each point
--- records a "point" hit of its index over the one-cell dot it fell in, for a
--- caller-drawn hover or selection readout. A rect under 3 rows draws nothing.
+-- One braille dot per point with "point" hits.
 function M.scatter(painter: frame.Painter, rect: Rect, points: {Point}, options: Plane?)
     if rect.width <= 0 or rect.height < 3 or #points == 0 then return end
     local plane: Plane = options or {}
@@ -432,13 +393,7 @@ function M.scatter(painter: frame.Painter, rect: Rect, points: {Point}, options:
     end
 end
 
--- A candlestick, range or box chart in rect: a y-axis as in line, an axis
--- row and one column per candle. The wick is a muted-role "│" run from high
--- to low; the body between open and close (or the whole wick when they are
--- absent) is a solid block in role (default ok above open, error below it),
--- and value draws one "─" tick inside it. Each candle records a "candle" hit
--- of its index over its column, and its label (when given) is drawn below
--- the axis. A rect under 3 rows draws nothing.
+-- Wicks, bodies, value ticks, labels and "candle" hits.
 function M.candles(painter: frame.Painter, rect: Rect, candles: {Candle}, options: Chart?)
     if rect.width <= 0 or rect.height < 3 or #candles == 0 then return end
     local chart: Chart = options or {}
@@ -504,9 +459,7 @@ local function bar_value(item: Bar, unit: string?): string
     return item.note or M.number(item.value, unit)
 end
 
--- Horizontal bars, one item per row: the label, the bar in eighth blocks
--- scaled to max (default the largest value) and the value right-aligned at
--- the end. Items past the last row fold into a muted "+N more".
+-- Items past the last row fold into "+N more".
 function M.bars(painter: frame.Painter, rect: Rect, items: {Bar}, options: Scale?)
     if rect.width <= 0 or rect.height <= 0 then return end
     local scale: Scale = options or {}
@@ -547,9 +500,7 @@ local function column_bar(painter: frame.Painter, x: integer, bottom: integer, h
     end
 end
 
--- Vertical columns, one per item, growing from the row above the labels in
--- eighth blocks. Column width is the widest label up to 6 cells; items that do
--- not fit are not drawn.
+-- Columns up to 6 cells wide; overflow is dropped.
 function M.columns(painter: frame.Painter, rect: Rect, items: {Bar}, options: Scale?)
     if rect.width <= 0 or rect.height < 2 or #items == 0 then return end
     local scale: Scale = options or {}
@@ -571,11 +522,7 @@ function M.columns(painter: frame.Painter, rect: Rect, items: {Bar}, options: Sc
     end
 end
 
--- Stacked horizontal bars: a legend of names on the first row, then one row
--- per stack with its label, segments in the legend's glyphs and roles scaled
--- to max (default the largest total) and the total right-aligned. With
--- percent, each row instead fills its full width in the segments' own share
--- of that row's total (a 100% stacked bar), the total still shown as given.
+-- Legend, stacks and totals; percent fills rows as 100%.
 function M.stacked(painter: frame.Painter, rect: Rect, stacks: {Stack}, names: {string}, options: Scale?)
     if rect.width <= 0 or rect.height <= 0 then return end
     local scale: Scale = options or {}
@@ -620,8 +567,7 @@ function M.stacked(painter: frame.Painter, rect: Rect, stacks: {Stack}, names: {
     end
 end
 
--- Counts of values in count equal bins from min to max (default the sample
--- range); gaps are skipped and the maximum falls in the last bin.
+-- Equal bins; gaps skipped, the maximum in the last.
 function M.bins(values: {number}, count: integer, min: number?, max: number?): {integer}
     local low, high = M.extent(values, min, max)
     if min == nil then
@@ -643,8 +589,6 @@ function M.bins(values: {number}, count: integer, min: number?, max: number?): {
     return result
 end
 
--- A histogram of values in count bins: adjacent columns in eighth blocks and
--- the range labels under the first and last bins.
 function M.histogram(painter: frame.Painter, rect: Rect, values: {number}, count: integer, options: Chart?)
     if rect.width <= 0 or rect.height < 2 then return end
     local chart: Chart = options or {}
@@ -677,9 +621,7 @@ function M.histogram(painter: frame.Painter, rect: Rect, values: {number}, count
     end
 end
 
--- A heatmap: each value one cell (two when room) in the ramp ░▒▓█ of role
--- (default accent) scaled to max, zero as a muted "·", a gap blank; row labels
--- at the left and the first and last column labels under the grid.
+-- One or two cells per value in ░▒▓█; zero is "·".
 function M.heatmap(painter: frame.Painter, rect: Rect, grid: Grid)
     if rect.width <= 0 or rect.height <= 0 then return end
     local peak = grid.max or 0
@@ -726,10 +668,7 @@ function M.heatmap(painter: frame.Painter, rect: Rect, grid: Grid)
     end
 end
 
--- A status grid of many items, two per cell with the half block ▀ (top item
--- in the foreground, bottom in the background), in reading order. Each state
--- is a role name (ok, warn, error, muted). Returns the number of items drawn;
--- write the counts in words beside it.
+-- Two items per cell; returns the count drawn.
 function M.waffle(painter: frame.Painter, rect: Rect, states: {string}): integer
     if rect.width <= 0 or rect.height <= 0 then return 0 end
     local columns = rect.width
@@ -766,9 +705,7 @@ local function meter(painter: frame.Painter, x: integer, y: integer, width: inte
     frame.put(painter, column, y, text, limit - column)
 end
 
--- A capacity meter on row y: optional muted label, █ filled and ░ empty cells,
--- then the percentage. The fill takes warn or error at those thresholds
--- (fractions of max), accent otherwise.
+-- Label, filled and empty cells and percentage, colored at thresholds.
 function M.gauge(painter: frame.Painter, x: integer, y: integer, width: integer, value: number, max: number, options: Meter?)
     local meter_options: Meter = options or {}
     local fraction = (max > 0 and not M.is_gap(value)) and value / max or 0
@@ -777,11 +714,7 @@ function M.gauge(painter: frame.Painter, x: integer, y: integer, width: integer,
         status_role(fraction, meter_options.warn, meter_options.error, "accent"))
 end
 
--- A radial gauge filling rect with a braille ring clockwise from the top: the
--- arc up to fraction of max in role (warn or error at those fractions,
--- accent otherwise), the rest of the ring muted, and the percentage centered
--- when it fits. A rect under 4 dots across or tall (2x1 cells) falls back to
--- gauge on row y at rect's top.
+-- Braille ring with percentage; small rects use gauge.
 function M.ring(painter: frame.Painter, rect: Rect, value: number, max: number, options: Meter?)
     if rect.width <= 0 or rect.height <= 0 then return end
     local meter_options: Meter = options or {}
@@ -827,9 +760,7 @@ function M.ring(painter: frame.Painter, rect: Rect, value: number, max: number, 
     end
 end
 
--- Task progress on row y: the same bar with the exact "done/total" counts
--- after it, plus a muted "· ETA eta" when given; the fill is ok once done
--- reaches total.
+-- Counts and ETA; ok when complete.
 function M.progress(painter: frame.Painter, x: integer, y: integer, width: integer, done: number, total: number, options: Meter?)
     local meter_options: Meter = options or {}
     local fraction = total > 0 and done / total or 0
@@ -840,10 +771,7 @@ function M.progress(painter: frame.Painter, x: integer, y: integer, width: integ
     meter(painter, x, y, width, fraction, text, meter_options.label, (total > 0 and done >= total) and "ok" or "accent")
 end
 
--- Stat tiles in a grid of equal cells at least min_width (default 18) wide:
--- the muted uppercase label and the value with its muted note on the next
--- row, and a sparkline of values on the third row when the rect has it.
--- Returns the number of tiles drawn.
+-- Equal cells at least min_width wide with sparklines; returns the count.
 function M.tiles(painter: frame.Painter, rect: Rect, tiles: {Tile}, min_width: integer?): integer
     if rect.width <= 0 or rect.height < 2 or #tiles == 0 then return 0 end
     local columns = clamp((rect.width + 2) // ((min_width or 18) + 2), 1, #tiles)
@@ -867,9 +795,7 @@ function M.tiles(painter: frame.Painter, rect: Rect, tiles: {Tile}, min_width: i
     return drawn
 end
 
--- A timeline: one lane per row with its muted label, each span as █ cells in
--- its role (default accent) between from and to (at least one cell), an
--- optional muted "│" at now, and the from and to labels on the last row.
+-- One lane per row with spans, a "│" current-time marker and end labels.
 function M.timeline(painter: frame.Painter, rect: Rect, lanes: {Lane}, window: Window)
     if rect.width <= 0 or rect.height < 2 then return end
     local label_width = 0
@@ -908,17 +834,11 @@ function M.timeline(painter: frame.Painter, rect: Rect, lanes: {Lane}, window: W
 end
 
 local UP, DOWN, LEFT, RIGHT = 1, 2, 4, 8
--- Box-drawing joins indexed by their direction bits (UP 1, DOWN 2, LEFT 4, RIGHT 8).
+-- Indexed by UP 1, DOWN 2, LEFT 4, RIGHT 8.
 local JOINS: {string} = {"│", "│", "│", "─", "┘", "┐", "┤", "─", "└", "┌", "├", "─", "┴", "┬", "┼"}
 
--- A small directed graph laid out in layers from left to right: a node's
--- layer is one past its furthest predecessor, nodes keep their input order
--- within a layer and are spread over the rect's rows, and each edge runs from
--- the right of its source to an arrow "▸" before its target along box-drawing
--- lines in the border role that never cross a node's text. Each node is
--- "● label" with the dot in its role (default accent) and an optional muted
--- note on the row below when the rows allow. Nodes record hits of kind "node"
--- with their index and id. Returns the number of nodes drawn.
+-- Layered left to right by predecessors, edges around node text, "node" hits.
+-- Returns the count drawn.
 function M.graph(painter: frame.Painter, rect: Rect, nodes: {Node}, edges: {Edge}): integer
     if rect.width <= 0 or rect.height <= 0 then return 0 end
     local count = minimum(#nodes, M.GRAPH_NODES)

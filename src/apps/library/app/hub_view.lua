@@ -1,6 +1,4 @@
--- MIT. The Hub package screens of the Library: details, changes, confirmation,
--- result and the editors. This view renders model state only; hit rectangles
--- become application events and nothing here opens Hub or confirms an install.
+-- MIT. Library Hub package screens. Renders model state; hits become events.
 local tty = require("tty")
 local json = require("json")
 local form = require("form")
@@ -13,20 +11,17 @@ local own_data = require("own_data")
 local M = {}
 local RESET = "\27[0m"
 type Frame = {rows: {string}, hits: {frame.Hit}, controls: frame.Controls?, capacity: integer, offset: integer, operation_detail_offset: integer}
--- One line of a plan review: a heading with an optional summary, or an item;
 -- missing names the requirement an item configures.
 type ReviewLine = {text: string, heading: boolean, summary: string?, missing: string?}
--- The Library tabs drawn above a package screen and the one it belongs to.
 type Chrome = {tabs: {frame.Tab}, active: string, technical: boolean, review: {ReviewLine}?, ready: boolean?, fault: string?}
 local TITLES: {[string]: string} = {details = "PACKAGE", plan = "CHANGES", confirm = "CONFIRM", result = "RESULT"}
 
 local function maximum(a: integer, b: integer): integer if a > b then return a end; return b end
--- align pads value to width cells and keeps a longer value whole.
+-- Pads to width; longer values stay whole.
 local function align(value: string, width: integer): string
     return value .. string.rep(" ", maximum(0, width - tty.text.width(value)))
 end
--- target_name names the database a migration changes: a package's own one is
--- known to the person as that, by its id in the Data details.
+-- A package's own database is named by its id in Data details.
 local function target_name(plan: model.Plan, target: unknown): string
     for _, database in ipairs(plan.databases) do if database.id == target then return "its own database" end end
     return model.text(target, 256)
@@ -52,8 +47,7 @@ local function request_lines(request: {[string]: unknown}): {string}
     return lines
 end
 
--- One history row's result as lines: what happened to the package, then, for
--- the details view, the request, digest and migration work behind it.
+-- A history row: what happened, then in details the request, digest and migrations.
 function M.receipt_lines(operation: model.Operation, technical: boolean): {string}
     local lines: {string} = {
         align("Package", 10) .. operation.action .. "  " .. operation.component,
@@ -79,7 +73,6 @@ local function draw_base(width: integer, height: integer, preferences: appearanc
     local painter = frame.new(width, height, preferences)
     local footer_buttons: {frame.Button} = {}
     local theme = painter.theme
-    -- Splits each value into rows that fit the body width.
     local function wrap(values: {string}): {string}
         local wrapped: {string} = {}
         local available_width = maximum(2, width - 2)
@@ -95,7 +88,6 @@ local function draw_base(width: integer, height: integer, preferences: appearanc
         end
         return wrapped
     end
-    -- A control is active when it names the current phase, view or choice.
     local function action(kind: string, label: string, enabled: boolean): frame.Button
         local browsing = content ~= nil and content.open
         local active = (kind == "contents" and browsing) or kind == state.phase or (kind == "readme" and reading == true and not state.requirements_open and not browsing)
@@ -119,7 +111,6 @@ local function draw_base(width: integer, height: integer, preferences: appearanc
         local detail_status = detail and model.component_status(state, detail.component)
         local status_suffix = protected and "  ·  updates with Bee" or detail_status and ("  ·  " .. (detail_status == "built-in" and "Built-in" or "Installed")) or ""
         if detail then
-            -- The package's title stands out; its name and state follow dimmed.
             frame.fill(painter, 3)
             local drawn = frame.put(painter, 2, 3, detail.title, width - 2, theme.accent)
             frame.put(painter, 2 + drawn + 2, 3, detail.component .. status_suffix, width - drawn - 4, theme.muted)
@@ -201,9 +192,8 @@ local function draw_base(width: integer, height: integer, preferences: appearanc
                 local available = maximum(1, width - 4)
                 local content = detail.readme .. "\n"
                 local code = false
-                -- Prose reflows to the width: a paragraph's source lines join
-                -- until a blank line, a heading, a list item, a quote, a table
-                -- row or code starts the next block.
+                -- Prose reflows: paragraph lines join until a blank, heading, list, quote,
+                -- table or code block.
                 local pending = ""
                 local function flush()
                     if pending == "" then return end
@@ -378,8 +368,6 @@ local function draw_base(width: integer, height: integer, preferences: appearanc
     end
     frame.line(painter, 3, chrome.technical and ("Plan " .. plan.digest:sub(1, 12) .. "  registry revision " .. tostring(plan.base_revision)) or "Changes this package makes", theme.muted)
     frame.line(painter, 4, plan.ready and "Ready for confirmation" or ("Missing: " .. table.concat(plan.missing, ", ")), plan.ready and theme.accent or theme.text)
-    -- The review lists each part of the plan under its heading, a gap before
-    -- each heading but the first, items indented under it.
     local review: {ReviewLine} = {}
     local function heading(title: string, summary: string?)
         if #review > 0 then review[#review + 1] = {text = "", heading = false} end
@@ -505,16 +493,13 @@ local function draw_base(width: integer, height: integer, preferences: appearanc
 end
 
 type Editor = {field: string, buffer: string, name: string?}
--- overlay floats the editor above a drawn screen. The editor stays the active
--- mode after a resize, so a compact canvas keeps it visible and never exposes
--- the page's hit targets while keystrokes still edit the buffer.
+-- The editor stays the active mode across resizes, so compact frames show it and
+-- hide the page's hit targets.
 function M.overlay(base: Frame, width: integer, height: integer, preferences: appearance.Preferences, status: string, editor: Editor): Frame
     local theme = preferences.theme
     local title = editor.field == "query" and "Search packages" or (editor.field == "keyword" and "Filter by keyword"
         or (editor.field == "configuration" and "Edit " .. (editor.name or "field") or "Configure package"))
-    -- The editor remains the active mode after a resize. A compact frame must
-    -- therefore keep that mode visible and must never expose the underlying
-    -- page's hit targets while keystrokes still edit the buffer.
+    -- A compact frame shows the editor and hides the underlying hit targets.
     if width < 28 or height < 14 then
         local compact_painter = frame.new(width, height, preferences)
         local compact = compact_painter.canvas

@@ -6,7 +6,6 @@ local security = require("security")
 local bounds = require("bounds")
 local record = require("record")
 local WORKSPACE = string.rep("a", 32)
--- The session inbox items the thread owner keeps, in inbox order.
 local function inbox(thread: unknown, session: unknown): {{[string]: unknown}}
     local db = harness.open()
     local rows = harness.query(db, "SELECT record_id, message_id, sender_action_id, sender_node_id, sender_thread_id, state FROM bee_thread_inbox_items " ..

@@ -1,6 +1,5 @@
--- MIT. `bee NAME` opens the app a command names: an app lists the commands
--- it handles in its meta.application.commands, and a bee.app_command
--- registry entry names an installed app with the arguments it opens with.
+-- MIT. `bee NAME` opens the app a command names, from meta.application.commands or
+-- bee.app_command entries.
 local registry = require("registry")
 local arguments = require("arguments")
 type Handler = {name: string, arguments: {string}, fullscreen: boolean}
@@ -56,8 +55,7 @@ function M.decode_command(value: unknown): ApplicationCommand?
     return {name = name, definition_id = definition_id, arguments = prefix, fullscreen = fullscreen == true}
 end
 
--- resolve finds the one installed app command name opens, with tail after
--- its own arguments. installed maps the app definitions the node runs.
+-- Finds the one installed app and appends tail to its arguments.
 function M.resolve(name: string, tail: {string}, installed: {[string]: boolean}): (Launch?, string?)
     if not command_name(name) then return nil, "Invalid Bee command" end
     local selected: Launch? = nil

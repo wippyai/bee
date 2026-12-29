@@ -221,7 +221,7 @@ func TestHiveWatchFallsBackToPollingWhenWatcherCannotStart(t *testing.T) {
 		return nil, errors.New("couldn't initialize inotify: too many open files")
 	}
 
-	// Verify join-triggered restart works under polling fallback.
+	// Join restart under polling fallback.
 	interrupted := make(chan struct{}, 1)
 	watch := &hiveWatch{
 		dir:          dir,
@@ -242,7 +242,7 @@ func TestHiveWatchFallsBackToPollingWhenWatcherCannotStart(t *testing.T) {
 	}
 	require.True(t, watch.restartRequested())
 
-	// Verify rename notification without restart works under polling fallback.
+	// Rename notification under polling fallback.
 	renamed := make(chan string, 4)
 	renameWatch := &hiveWatch{
 		dir:          dir,

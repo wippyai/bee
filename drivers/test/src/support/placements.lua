@@ -1,5 +1,4 @@
--- MIT. The placements a host derives from a native host and from a Docker
--- coding container, with the permission capabilities both allow.
+-- MIT.
 local placement = require("placement")
 
 local ALLOWS: {string} = {"prompt", "edit", "automatic", "deny-unapproved", "read", "bypass", "write-admitted", "write-anywhere", "network", "request-approval", "no-approvals"}

@@ -1,6 +1,4 @@
--- MIT. The live documentation reader: its addresses come from the corpus
--- manifest's base, every answer is one bounded window, and the policy it runs
--- under reaches only the documentation site.
+-- MIT.
 local test = require("test")
 local web = require("web")
 local security = require("security")

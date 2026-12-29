@@ -1,8 +1,4 @@
--- MIT. The carrier end to end against the Claude protocol fixture: the
--- agreed lifecycle order in thread records, normalized output with
--- provenance, settlement from the terminal envelope only, placement states
--- as observations, and recovery from real crash points without duplicate
--- records or duplicate settlement.
+-- MIT.
 local shared_authority = require("shared_authority")
 local shared_executables = require("shared_executables")
 local shared_fixtures = require("shared_fixtures")
@@ -117,8 +113,7 @@ local function spawn_carrier(entry: string, request_value: {[string]: unknown}, 
     if not pid then error("spawn carrier: " .. tostring(err)) end
     return tostring(pid)
 end
--- Exits arrive on one events channel, so several carriers are awaited
--- together and every exit is kept.
+-- Exits share one events channel, so every exit is kept while awaiting several.
 local exited: {[string]: Outcome} = {}
 local function await_carriers(pids: {string}, label: string?): {[string]: Outcome}
     local events = assert(process.events())
@@ -173,8 +168,6 @@ local function observations(records: {{[string]: unknown}}, event_name: string?)
     end
     return out
 end
--- carried reports a log entry, written before this call, that quotes the
--- sentinels.
 local function carried(logs): boolean
     local marker = "carrier log barrier " .. tostring(time.now():unix_nano())
     logger:info(marker)
@@ -186,9 +179,6 @@ local function carried(logs): boolean
     end
     error("unreachable")
 end
--- settles_without_text asserts that a failed start settles with the recorded
--- reason, and that no part of the sentinels is in the settlement, the thread's
--- records, or what placement answers about the attempt.
 local function settles_without_text(thread_id: string, attempt_id: string, outcome: Outcome, reason: string)
     if not outcome.value then error("carrier failed: " .. tostring(outcome.error)) end
     local settlement = assert(bounds.object(outcome.value.settlement))
@@ -286,8 +276,6 @@ local function define_tests()
         end)
         test.it("settles an executor start error with the recorded reason", function()
             local thread_id, attempt_id = thread(), fresh("attempt")
-            -- The executable goes away once the child is asked for, so the
-            -- executor's start error names its path.
             local folder = fixture_bin() .. "/" .. sentinels.CREDENTIAL .. "-" .. attempt_id:gsub("[^%w%-]", "-")
             command({"mkdir", "-p", folder})
             command({"cp", fixture_bin() .. "/claude", folder .. "/claude"})
@@ -313,8 +301,6 @@ local function define_tests()
             test.contains(raw, "fork/exec")
             test.contains(raw, sentinels.CREDENTIAL)
             settles_without_text(thread_id, attempt_id, outcome, "the executor could not start the command")
-            -- The attempt's own spec names the executable; the error's text is
-            -- told apart by what only the failure says.
             test.eq(node_scan.holding("fork/exec"), nil)
         end)
         test.it("reports api errors as failed turns and cut streams as uncertain", function()
@@ -384,8 +370,7 @@ local function define_tests()
                 local data = assert(bounds.object(body.data))
                 if data.type == "text" then texts = texts + 1 end
                 if data.type == "turn.signal" and data.phase == "ended" then ended = ended + 1 end
-                -- The fixture reports the line it read as a stdout frame
-                -- ahead of its stream, so the evidence precedes the result.
+                -- The fixture frames the line it read ahead of its stream, so evidence precedes the result.
                 if data.type == "notice" and data.code == "informational" then
                     local content = assert(bounds.object(data.content))
                     if content.text == "read:ping" then reads = reads + 1 end
@@ -435,9 +420,6 @@ local function define_tests()
             test.eq(count(batch_list, "receipt"), 1)
         end)
         test.it("carries a frame larger than the checkpointable carry and resumes across it", function()
-            -- A provider echoes a whole tool result as one frame, which may be
-            -- larger than a checkpoint can carry. The carrier holds the
-            -- runner's acknowledgment until the frame completes.
             local thread_id = thread()
             local outcome = run_carrier("bee.harness.service:carrier", request(thread_id, fresh("attempt"), {BEE_FIXTURE_STREAM = stream("plain.jsonl"), BEE_FIXTURE_HUGE = "1"}), "open", nil)
             if not outcome.value then error("carrier failed: " .. tostring(outcome.error)) end
@@ -508,7 +490,6 @@ local function define_tests()
                 test.eq(table.concat(writes(records), ","), "w2:intended,w2:accepted")
             end
         end)
-        -- A faulted carrier tells the controller when it holds at a step.
         local function await_paused(paused: Channel<process.Message>, pid: string, wanted: string)
             local deadline = time.after("30s")
             while true do
@@ -518,8 +499,6 @@ local function define_tests()
                 if tostring(message:from()) == pid and message:payload():data() == wanted then return end
             end
         end
-        -- Placement's record that the runner installed a generation: the old
-        -- generation's input and acknowledgements are refused from then on.
         local function await_fenced(attempt_id: string, generation: integer)
             local wanted = "runner installed generation " .. tostring(generation)
             local fenced = await_changes.until_changed({"bee_attempts"}, function(): boolean
@@ -540,17 +519,12 @@ local function define_tests()
             await_paused(paused, old, "write_intended")
             local replacement_pid = spawn_carrier("bee.tests.harness:carrier_faulted", launch, "resume", nil, nil, "resuming")
             await_paused(paused, replacement_pid, "resuming")
-            -- The old carrier is not fenced yet: its write is accepted and
-            -- committed after the replacement read the checkpoint. It then
-            -- holds, so it commits nothing more until the replacement settles.
             process.send(old, "bee.carrier.continue", {go = true})
             await_paused(paused, old, "write_settled")
             process.send(replacement_pid, "bee.carrier.continue", {go = true})
             local replacement = await_carrier(replacement_pid, "replacement")
             process.unlisten(paused)
             if not replacement.value then error("replacement failed: " .. tostring(replacement.error)) end
-            -- Once the replacement has settled, the old carrier's next
-            -- commit is refused because the attempt has ended.
             process.send(old, "bee.carrier.input", {write_id = "late", data = "late\n"})
             process.send(old, "bee.carrier.continue", {go = true})
             local stale = await_carrier(old, "old carrier")
@@ -566,8 +540,6 @@ local function define_tests()
         test.it("fences a live carrier once a replacement claims the attempt", function()
             local thread_id = thread()
             local launch = request(thread_id, fresh("attempt"), {BEE_FIXTURE_STREAM = stream("plain.jsonl"), BEE_FIXTURE_PACE = "0.4"})
-            -- The old carrier holds mid-stream, after committing its first
-            -- output, until the replacement is fenced in.
             local paused = assert(process.listen("bee.carrier.paused", {message = true}))
             local old = spawn_carrier("bee.tests.harness:carrier_faulted", launch, "open", nil, nil, "committed")
             await_paused(paused, old, "committed")
@@ -892,11 +864,7 @@ local function define_drain_tests()
                     error("truncated streams " .. tostring(truncated) .. "; reason " .. tostring(settlement.reason) .. "; kinds " .. table.concat(kinds(thread_id), ","))
                 end
             else
-                -- EOF-gated exit: the runner never closes a stream on a
-                -- deadline, so no stream is truncated. The terminal envelope
-                -- settles the run when it arrives, and the other stream's
-                -- end mark may still be in flight then, which settles the
-                -- output as incomplete rather than complete.
+                -- No deadline closes a stream, so the other end mark may be in flight at settlement, settling output as incomplete.
                 if output ~= "incomplete" and output ~= "complete" then
                     error("output " .. output .. " with " .. tostring(truncated) .. " truncated streams; reason " .. tostring(settlement.reason) .. "; kinds " .. table.concat(kinds(thread_id), ","))
                 end

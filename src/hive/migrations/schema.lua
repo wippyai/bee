@@ -1,6 +1,5 @@
--- MIT. Schema of the Hive store: the receipts of mutations, which replay a
--- repeated request.
--- TABLES lists them in drop order.
+-- MIT. Hive store schema: mutation receipts that replay repeated requests. TABLES
+-- lists them in drop order.
 local M = {}
 local STATEMENTS: {string} = {
     [[CREATE TABLE bee_hive_receipts (

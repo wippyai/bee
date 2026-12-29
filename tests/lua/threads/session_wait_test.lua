@@ -1,5 +1,4 @@
--- MIT. A session describes why its turn is quiet: an approval it asked of the
--- person, or a bounded await or join it has in flight.
+-- MIT.
 local test = require("test")
 local funcs = require("funcs")
 local security = require("security")
@@ -54,8 +53,6 @@ local function returned(future: funcs.Future): Object
     return reply_of(result:data(), nil)
 end
 
--- recorded runs body and hands it the committed changes of the recorded waits,
--- subscribed before body starts any call.
 local function recorded(body: (next_change: (string) -> Object) -> ())
     local stream = assert(cdc.stream("bee:changes", {tables = {"bee_session_waits"}, ops = {"insert", "delete"}}))
     local changes = assert(stream:channel())
@@ -72,7 +69,6 @@ local function recorded(body: (next_change: (string) -> Object) -> ())
 end
 
 local DIRECTORY = "bee.threads.sessions.binding:peer_directory"
--- steps answers how many times the peer directory was scheduled.
 local function steps(): integer
     local found: {integer} = {}
     for _, raw in ipairs(assert(system.hosts.list())) do
@@ -86,7 +82,6 @@ local function steps(): integer
     return found[1]
 end
 
--- settled waits until the peer directory has told the changes made before.
 local function settled(): integer
     local before = steps()
     while true do
@@ -116,7 +111,6 @@ local function accept(owner: harness.Client, session: string, checkpoint: Object
     return tostring(reserved.turn)
 end
 
--- finish settles the queued work of its session with a result.
 local function finish(owner: harness.Client, work: string)
     local session = harness.value(owner:call("work_describe", {work = work})).session
     local reserved = harness.value(owner:call("turn_reserve", {session = session, operation_key = harness.key()}))
@@ -155,7 +149,6 @@ local function shows(owner: harness.Client, session: string, activity: string, w
     if activity ~= "stalled" then test.is_nil(current.activity_evidence) end
 end
 
--- ask files a request as requester, with the thread or origin fields named.
 local function ask(requester: string, fields: Object?): Object
     local request: Object = {workspace_id = WORKSPACE, idempotency_key = harness.key(), policy = "agent-access",
         request_kind = "permission", prompt = {text = "Allow the command?"},
@@ -169,8 +162,6 @@ local function withdraw(session: string, asked: Object)
         expected_revision = asked.revision, proposal_digest = asked.proposal_digest})))
 end
 
--- blocked is a session with a quiet accepted turn and another session's work
--- it can await.
 local function blocked(owner: harness.Client): (string, string, string)
     local session = new_session(owner, nil)
     local turn = accept(owner, session)
@@ -337,7 +328,6 @@ local function define_tests()
             test.eq(waits(session), 0)
         end)
 
-        -- A killed call runs no more code, so its record ends at its deadline.
         test.it("bounds the wait of a killed call by the call's timeout", function()
             local owner = journal()
             local session, _, work = blocked(owner)

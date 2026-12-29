@@ -44,7 +44,6 @@ local function status(call: Call, attempt_id: string): types.Attempt
     return attempt
 end
 
--- The suite timeout bounds a broken test; admission is not a child-start deadline.
 local function observe(watch: Watch, call: Call, attempt_id: string, require_success: boolean, startup: boolean, output_received: ((protocol.Output) -> ())?): types.Attempt
     local runner_exit: string? = nil
     while true do
@@ -54,7 +53,6 @@ local function observe(watch: Watch, call: Call, attempt_id: string, require_suc
             watch.runner = attempt.runner
             watch.monitored = monitored == true
             if not monitored then
-                -- Completion can commit between the status read and monitor installation.
                 attempt = status(call, attempt_id)
                 if attempt.execution_state ~= "start_failed" and attempt.execution_state ~= "exited" then
                     error("monitor runner: " .. tostring(monitor_error) .. "; execution state " .. attempt.execution_state)

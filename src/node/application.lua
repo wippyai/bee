@@ -1,7 +1,5 @@
--- MIT. What the node authorizes an app to be: the definition its process entry
--- declares, the admission that names the policies it may hold, the actor each
--- of its instances runs as and the scope that actor runs in. The owner starts
--- apps with these; the test runner runs an app's tests with the same ones.
+-- MIT. What the node authorizes an app to be: definition, admission, actor and
+-- scope, shared by instances and the test runner.
 local registry = require("registry")
 local security = require("security")
 local system = require("system")
@@ -13,9 +11,8 @@ local bounds = require("bounds")
 
 local M = {}
 
--- Every app runs inside one of these policy groups; its process entry and
--- its admission add what the app may do. An admission marked
--- scope_management selects the group that lets the app build call scopes.
+-- Apps run in these groups plus entry and admission grants; scope_management
+-- selects the group that builds call scopes.
 M.SCOPE = "bee.node.security:application"
 M.MANAGING_SCOPE = "bee.node.security:scope_managing_application"
 M.ADMISSION_TYPE = "bee.node.application_admission"
@@ -51,8 +48,6 @@ function M.host_entries(entry_type: string, entry_kind: string?): {Object}
     return host_entries(assert(registry.snapshot()), entry_type, entry_kind)
 end
 
--- definition is the app process entry id declares, from its meta.application
--- descriptor.
 function M.definition(id: string, preloaded: registry.Entry?): (Definition?, string?)
     local entry, err = preloaded, nil
     if not entry then entry, err = registry.get(id) end
@@ -96,10 +91,8 @@ function M.test_entries(definition_id: string): ({string}?, string?)
     return result, nil
 end
 
--- admission is the binding that admits definition_id in workspace_id: the
--- host's own admissions first, then the overlays governance admitted for the
--- workspace, then the packages it composes. The record is the governed
--- admission the binding came from; a host admission has none.
+-- Host admissions, then governed overlays, then composed packages; governed ones
+-- carry a record.
 function M.admission(definition_id: string, workspace_id: string): (materialize.AppBinding?, materialize.AdmissionRecord?, string?)
     local host, _, host_error = host_binding(definition_id)
     if host_error then return nil, nil, host_error end
@@ -118,8 +111,7 @@ function M.admission(definition_id: string, workspace_id: string): (materialize.
     return nil, nil, nil
 end
 
--- private_refusal is why the folders of an installed application may not be
--- used: one of them reaches Bee's private state.
+-- Why installed folders are refused: one reaches Bee's private state.
 function M.private_refusal(definition_id: string, workspace_id: string): string?
     local _, record, err = M.admission(definition_id, workspace_id)
     if err then return "admission: " .. err end
@@ -145,8 +137,7 @@ function M.origin(definition_id: string, workspace_id: string): (materialize.Adm
     return origin, nil
 end
 
--- definitions are the app definitions admitted in workspace_id, each once
--- and in name order, from the same sources admission reads.
+-- Admitted definitions in name order, from admission's sources.
 function M.definitions(workspace_id: string): ({string}?, string?)
     local seen: {[string]: boolean} = {}
     local result: {string} = {}
@@ -175,8 +166,7 @@ function M.definitions(workspace_id: string): ({string}?, string?)
     return result, nil
 end
 
--- actor is the actor an app instance runs as; owners such as Threads and the
--- approval owner authorize by the workspace and definition it carries.
+-- Owners authorize by its workspace and definition.
 function M.actor(workspace_id: string, instance_id: string, definition: Definition, generation: integer): (security.Actor?, string?)
     local value = principal.value(workspace_id, instance_id, definition.process, definition.revision, generation)
     if not value then return nil, "application principal is invalid" end
@@ -185,8 +175,7 @@ function M.actor(workspace_id: string, instance_id: string, definition: Definiti
     return actor, nil
 end
 
--- scope is the scope an app instance runs in: its boundary group and the
--- policies its admission names.
+-- The boundary group plus admission policies.
 function M.scope(definition: Definition, workspace_id: string): (security.Scope?, string?)
     local binding, _, admission_error = M.admission(definition.process, workspace_id)
     if admission_error then return nil, "admission: " .. admission_error end

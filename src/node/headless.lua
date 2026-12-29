@@ -1,7 +1,6 @@
 -- MIT. bee node: runs this folder's node without a display until cancelled.
--- Displays reach it over the machine's hive, with bee or bee client from the
--- same folder. A node in no hive takes no display; bee hive init restarts it
--- into the hive.
+-- Displays attach over the machine's hive; bee hive init restarts a standalone
+-- node into one.
 local io = require("io")
 local system = require("system")
 local process = require("process")

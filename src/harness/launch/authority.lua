@@ -1,20 +1,17 @@
--- MIT. What one start may do, as a set of plain statements a person can read.
--- A later start of the same session that may do more than the last approved
--- one needs the person again; doing less, or the same under changed
--- measurements, does not. Every choice a start is frozen from counts, unless
--- it is named here as giving no power. Pure.
+-- MIT. What a start may do, as plain statements. A later start that may do more
+-- than the last approved one needs the person again. Every frozen choice counts
+-- unless listed as powerless. Pure.
 local bounds = require("bounds")
 local canonical = require("canonical")
 local profiles = require("profiles")
 local harness_types = require("harness_types")
 local M = {}
--- Can holds each power, with its size where more of it is more power; cannot
--- holds what the start is kept from.
+-- can: each power with its size; cannot: restrictions.
 type Authority = {can: {[string]: integer | boolean}, cannot: {[string]: boolean}}
 type Basis = {driver: string, choice: harness_types.Choice, profile: profiles.Profile, credentials: {string}, conversation: string?}
 type Object = {[string]: unknown}
--- Names, measurements, wording and durations. A gateway surface arranges the
--- tools the policy names; the traits it offers are asked for one by one.
+-- Powerless: names, measurements, wording, durations, and the gateway surface's
+-- arrangement of policy tools.
 local SILENT: {[string]: boolean} = {}
 for _, name in ipairs({"ref", "digest", "name", "schema_revision", "definition_ref", "driver_binding_ref", "role", "context", "thread", "agent_ref", "spec_digest", "owner_component_revision",
     "model", "effort", "system_prompt_append", "instructions", "instruction_builder", "option_provenance", "agent_model_map", "fixture", "allowed_overrides", "placement_profiles",
@@ -57,7 +54,6 @@ local function add(held: Authority, name: string, value: unknown, parent: string
     elseif name == "workdir" then state(held, say, value)
     else for key, field in pairs(value) do add(held, tostring(key), field, say) end end
 end
--- of names every power of a start and its value.
 function M.of(basis: Basis): Authority
     local held: Authority = {can = {}, cannot = {}}
     local choice, profile = basis.choice, basis.profile
@@ -80,7 +76,6 @@ function M.of(basis: Basis): Authority
     if profile.worktree ~= "dedicated" then held.can["work in the folder itself"] = true end
     return held
 end
--- wider lists what the wanted start may do beyond the approved one.
 function M.wider(approved: unknown, wanted: Authority): {string}
     local last = bounds.object(approved) or {}
     local can, cannot = bounds.object(last.can) or {}, bounds.object(last.cannot) or {}

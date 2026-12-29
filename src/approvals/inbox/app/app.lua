@@ -1,8 +1,6 @@
--- MIT. The approvals inbox application: the local viewer's requests from
--- the approval owner, explicit decisions through the owner under the
--- viewed revision, conflicts shown as the owner committed them, unknown
--- answers recovered by reading. Local state is the selection, the detail
--- toggle and one in-flight request; closing the app decides nothing.
+-- MIT. The approvals inbox: local viewer requests, decisions under the viewed
+-- revision, committed conflicts and unknown answers recovered by reading.
+-- Closing decides nothing.
 local tty = require("tty")
 local client = require("client")
 local node_client = require("node_client")
@@ -36,8 +34,7 @@ local protocol = require("protocol")
 local system = require("system")
 local seam = require("seam")
 local WORKSPACES = "bee.approvals.inbox.app:workspaces"
--- CHANGED is the topic a remote approval owner sends to the inboxes that
--- watch one of its workspaces when an approval there changes.
+-- Sent by a remote owner to watching inboxes on change.
 local CHANGED = "bee.approvals.changed"
 type FeedSource = {id: string, node_id: string, workspace_id: string, local_owner: boolean, feed: string}
 local function unknown_answer(): model.Reply
@@ -79,7 +76,7 @@ local function main(value: unknown)
             local answer, call_error = protocol.call(source.node_id, operation, request, "5s")
             if not answer then answer = {ok = false, value = nil, error = call_error} end
             if not answer.ok then
-                -- Transport failure cannot say whether an owner mutation committed.
+                -- A transport failure leaves a commit unknown.
                 if target == "bee.approvals.binding:decide" or target == "bee.approvals.binding:withdraw" then
                     return nil, "owner outcome unknown"
                 end
@@ -149,21 +146,16 @@ local function main(value: unknown)
             updates:send(true)
         end)
     end
-    -- One dialog at a time: what it asks and what accepting it does.
+    -- One dialog at a time.
     local dialog: {request_id: string, kind: string, confirmation: model.Confirmation?, view: model.ApprovalView?}? = nil
     local committed_stream = assert(cdc.stream("bee:changes", {tables = {"bee_approval_requests", "bee_approval_grants"}}))
     local committed = assert(committed_stream:channel())
-    -- Every other node of the hive is a remote owner: the inbox reads each
-    -- workspace that node works in, and the owner tells it of each change of
-    -- a watched workspace. A watch lasts while that owner's service lives and
-    -- is renewed, with the node's workspaces read again, when the owner ends
-    -- or its node joins the hive again.
+    -- Other hive nodes are remote owners: their workspaces are read and watched while
+    -- the owner's service lives, renewed when it ends or rejoins.
     local remote_changes = assert(process.listen(CHANGED, {message = true}))
     local joins = assert(events.subscribe("cluster", "node.joined"))
     local joined = joins:channel()
-    -- A machine's name reaches every node through the cluster's gossip: the
-    -- window names the machines from the gossip when it opens, when a node
-    -- joins and when a name changes, apart from reading any node's workspaces.
+    -- Machine names arrive by cluster gossip, at open, join and rename.
     local renames = assert(events.subscribe("cluster", "node.updated"))
     local renamed = renames:channel()
     local function name_machines()
@@ -176,7 +168,7 @@ local function main(value: unknown)
     end
     local owners: {[string]: string} = {}
     local refresh_pending = false
-    -- The latest navigation still to follow; it waits for a sync in flight.
+    -- The latest navigation, awaiting a sync in flight.
     local navigation: {string}? = nil
     local function discover(node: string?)
         seam.hold("bee.approvals.inbox.app.discover", {node = node})
@@ -317,7 +309,6 @@ local function main(value: unknown)
             elseif target[1] == "--review" then open_selected() end
         end)
     end
-    -- An answer that never arrived is recovered from the owner's record.
     local function recover()
         local pending = state.pending
         if pending and pending.kind == "batch" then

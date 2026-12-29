@@ -1,4 +1,4 @@
--- MIT. Remote versions are cached durably but are never selected here.
+-- MIT.
 local test = require("test")
 local bounds = require("bounds")
 local replicas = require("replicas")

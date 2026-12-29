@@ -1,4 +1,4 @@
--- MIT. Admission readers standing in for governance's approved driver logins.
+-- MIT.
 local M = {}
 function M.approved(): ({{[string]: string}}?, string?)
     return {{provider = "gem", format = "bee.driver.gem.credentials:credential_format", path = ".gem/creds.json"}}, nil

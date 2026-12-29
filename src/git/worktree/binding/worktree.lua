@@ -40,7 +40,7 @@ function M.run_git(args: {string}, executor_override: string?): (string?, intege
         executor:release()
         return nil, nil, "start failed: " .. tostring(start_error)
     end
-    -- The child blocks on whichever pipe fills first, so both drain at once.
+    -- Both pipes drain at once.
     local errors = channel.new(1)
     local err_chunks: {string} = {}
     local err_bytes = 0

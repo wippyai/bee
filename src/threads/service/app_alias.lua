@@ -1,8 +1,6 @@
--- MIT. Broker-attested application alias: the stable app an instance was
--- opened for, the broker-managed live authorization for family inheritance,
--- and the family's active threads for revocation fencing.
--- Only the application broker holds the alias action; instances attest
--- nothing themselves, so an app cannot claim another's stable identity.
+-- MIT. Broker-attested application alias: the stable app of an instance, its
+-- live authorization and the family's threads for revocation. Only the broker
+-- holds the alias action.
 local sql = require("sql")
 local bounds = require("bounds")
 local access = require("access")
@@ -15,9 +13,8 @@ local function failure(code: string, message: string): Result
     return transaction.failure(code, message)
 end
 local storage = transaction.statement_failure
--- Both attested identities live under the application prefix in one
--- workspace; the stable suffix carries the admitted definition, never an
--- instance.
+-- Both identities live under the application prefix in one workspace; the stable
+-- suffix is the admitted definition.
 local function app_actor(value: unknown): string?
     local id = bounds.id(value)
     if id == nil then return nil end
@@ -112,10 +109,8 @@ function M.retire(db: sql.DB, actor: string, request: unknown): Result
         return transaction.success({stable = alias.stable, instance = alias.instance, retired = true}, false)
     end)
 end
--- A revoked grant removes access: every active member row of the stable
--- family is deactivated, whatever role it holds. Leaving cannot do this:
--- the owner row of a thread the app launched never leaves. The call
--- converges: a second fence finds no active row and fences nothing.
+-- A revoked grant deactivates every active row of the stable family, whatever
+-- role, including owner rows of app-launched threads. Repeating it is safe.
 function M.fence(db: sql.DB, actor: string, request: unknown): Result
     local object, invalid = decoded(request, {"stable"})
     if not object then return invalid or failure("INVALID_ARGUMENT", "invalid request") end

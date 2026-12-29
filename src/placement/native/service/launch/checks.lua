@@ -1,15 +1,13 @@
--- MIT. Launch request checks run before intent and at materialization: required host files, login notice and environment ownership.
+-- MIT. Launch request checks before intent and at materialization: required
+-- files, login notice and environment ownership.
 local env = require("env")
 local fs = require("fs")
 local resources = require("resources")
 local accounts = require("accounts")
 local types = require("types")
 local M = {}
--- A launch may declare a host file it needs before it starts, named by the
--- environment variable that locates its directory plus a safe relative path,
--- or by the host home and a default directory. Placement checks existence
--- only through the read-only host volume: it never reads contents and never
--- copies the file into a private home. A missing file refuses before intent.
+-- A required host file is checked for existence through the read-only host volume;
+-- a missing one refuses before intent.
 function M.required_file_missing(request: types.Spec): string?
     local required = request.launch.required_files
     if not required or #required == 0 then return nil end
@@ -41,9 +39,7 @@ function M.required_file_missing(request: types.Spec): string?
     end
     return nil
 end
--- The warning is advisory. An evidence file may be created by the provider's
--- sign-in flow after prepare, so this examines existence only at prepare time.
--- All declared paths are already decoded as safe relative paths.
+-- Advisory, checked at prepare only, since sign-in may create the file later.
 function M.login_notice(request: types.Spec, selected_home: string,
     is_file: (string) -> boolean?, projected_login_path: string?): types.LoginNotice?
     local login = request.launch.login
@@ -57,16 +53,14 @@ function M.login_notice(request: types.Spec, selected_home: string,
             directory = selected_home
             if file.default_directory then directory = directory .. "/" .. file.default_directory end
         end
-        -- A relative override depends on the eventual working directory and
-        -- cannot be diagnosed from this home without guessing.
+        -- A relative override depends on the working directory and is left undiagnosed.
         if directory:sub(1, 1) ~= "/" or directory:find("[%z\r\n]") then return nil end
         local path = directory .. "/" .. file.path
         if path == projected_login_path then return nil end
         local present = is_file(path)
         if present == nil or present == true then return nil end
     end
-    -- This advisory has no authority to execute a status command or inspect
-    -- environment credentials. Unobserved alternatives leave login unknown.
+    -- Advisory only: no status command or environment credential is read.
     for _, evidence in ipairs(login.any_of or {}) do
         if evidence.kind ~= "file_exists" then return nil end
     end
@@ -95,9 +89,8 @@ function M.prepare_login_notice(request: types.Spec, private_home: string,
         return nil
     end, projected_login_path)
 end
--- Native placement selects either its private home or the host's user home.
--- Arbitrary HOME values remain refused; an admitted gateway owns its tokens.
--- Check before intent and again when materializing a retained request.
+-- HOME comes from native placement and gateway tokens from the gateway, checked
+-- before intent and at materialization.
 function M.environment_conflict(request: types.Spec): string?
     local owners: {[string]: string} = {HOME = "native placement"}
     local provider_home = request.launch.provider_home

@@ -1,4 +1,4 @@
--- Small application lifecycle adapter. No grants, registry access or UI framework.
+-- Application lifecycle adapter.
 local process = require("process")
 local uuid = require("uuid")
 local arguments = require("arguments")
@@ -43,7 +43,7 @@ function M.launch(value: unknown): Launch?
         definition_revision = revision, registry_revision = registry_revision, execution_id = execution_id, launch_token = token, resume_schema = schema, resume_state = state, arguments = args,
         appearance = appearance.chosen(value)}
 end
--- A logical view reference carries no PID, mount, token or permission.
+-- A logical view reference holds ids only.
 type ViewReference = {workspace_id: string, instance_id: string, view_id: string}
 function M.reference(launch: Launch): ViewReference
     return {workspace_id = launch.workspace_id, instance_id = launch.instance_id, view_id = launch.view_id}
@@ -53,7 +53,7 @@ function M.ready(launch: Launch, options: ReadyOptions?)
     assert(process.send(launch.broker_pid, "bee.app.ready", {version = 1, instance_id = launch.instance_id,
         view_id = launch.view_id, launch_token = launch.launch_token, negotiate_close = options and options.negotiate_close == true or false}))
 end
--- True means queued; it is not a persistence or presentation acknowledgement.
+-- True means queued.
 function M.title(launch: Launch, title: string): (boolean, string?)
     if #title > 80 or title:find("%c") then return false, "Invalid application title" end
     local sent, err = process.send(launch.broker_pid, "bee.app.title", {version = 1,
@@ -126,7 +126,7 @@ function M.checkpoint(launch: Launch, state: string): (string?, string?)
     return request_id, nil
 end
 
--- Queue navigation through this application's authenticated broker execution.
+-- Queues navigation through the authenticated broker execution.
 function M.navigate(launch: Launch, definition_id: string, target: {string}?): (string?, string?)
     local definition = bounds.id(definition_id)
     local args = arguments.decode(target)

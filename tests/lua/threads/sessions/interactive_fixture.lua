@@ -1,4 +1,4 @@
--- MIT. Shared fixtures for interactive session and terminal delivery tests.
+-- MIT.
 local harness = require("harness")
 local funcs = require("funcs")
 local security = require("security")
@@ -11,13 +11,10 @@ local hash = require("hash")
 local M = {}
 M.WORKSPACE = string.rep("a", 32)
 
--- owner_text is the text Sessions types into the agent for a queued message:
--- the sender line naming its turn, then the message.
 function M.owner_text(turn: unknown, input: string, sender: string): string
     return "[Bee message #" .. assert(hash.sha256(tostring(turn))):sub(1, 12) .. " from " .. sender .. "]\n" .. input
 end
 
--- reserved_turn is the turn the session's terminal is typed or started with.
 function M.reserved_turn(journal: harness.Client, session: unknown): unknown
     local described = harness.value(journal:call("session_describe", {session = session}))
     return (assert(bounds.object(described.active_turn))).turn
@@ -41,8 +38,6 @@ local function with_swapped_facades(swaps: {[string]: string}, body: () -> ())
     if not ok then error(tostring(failure)) end
 end
 
--- with_window_probes runs body with the window resume, type and activity
--- facades replaced by probes that report to this test, then restores them.
 function M.with_window_probes(body: (resumed: process.Listener, typed: process.Listener, activity: process.Listener) -> ())
     with_swapped_facades({present_restore = "resume_probe", present_type = "type_probe", present_activity = "activity_probe"}, function()
         local resumed = assert(process.listen("bee.test.resumed", {message = true}))
@@ -58,8 +53,6 @@ function M.with_window_probes(body: (resumed: process.Listener, typed: process.L
     end)
 end
 
--- with_resume_probe runs body with present_restore replaced by the named test
--- probe, then restores it.
 function M.with_resume_probe(probe_name: string, body: (resumed: process.Listener) -> ())
     with_swapped_facades({present_restore = probe_name}, function()
         local resumed = assert(process.listen("bee.test.resumed", {message = true}))
@@ -71,8 +64,6 @@ function M.with_resume_probe(probe_name: string, body: (resumed: process.Listene
     end)
 end
 
--- with_type_probe runs body with present_type replaced by the named test probe,
--- then restores it.
 function M.with_type_probe(probe_name: string, body: (typed: process.Listener) -> ())
     with_swapped_facades({present_type = probe_name}, function()
         local typed = assert(process.listen("bee.test.typed", {message = true}))
@@ -84,7 +75,6 @@ function M.with_type_probe(probe_name: string, body: (typed: process.Listener) -
     end)
 end
 
--- received waits for one probe report.
 function M.received(listener: process.Listener): {[string]: unknown}?
     local event = channel.select({listener:case_receive()})
     if not event.ok then return nil end

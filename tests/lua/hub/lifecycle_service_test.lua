@@ -1,6 +1,4 @@
--- MIT. A component's services follow its installation through the runtime
--- supervisor: they start when it is installed, restart when it is updated and
--- stop before it is removed.
+-- MIT.
 local test = require("test")
 local registry = require("registry")
 local system = require("system")
@@ -11,7 +9,6 @@ local materialize = require("materialize")
 type Object = {[string]: unknown}
 local OWNER = "bee.gov.apps:lifecycle.services"
 local NS = "app.lifecycle"
--- The composed registry shows an overlay's entries as the host's own.
 local COMPONENT = ""
 local WORKER, QUIET, WATCHER = NS .. ":worker.service", NS .. ":quiet.service", NS .. ":watcher.service"
 
@@ -38,8 +35,6 @@ local function service(id: string, process: string, declared: Object, host: stri
     return {id = id, kind = "process.service", meta = {comment = "Lifecycle fixture"}, data = {process = process, host = host or "bee:workers", lifecycle = declared}}
 end
 
--- component is one version of the fixture: a service that starts by itself, one
--- that does not, and a service that requires the first.
 local function component(version: string): {Object}
     return {process_entry("worker", version), process_entry("watch", "steady"),
         service(WORKER, "worker", {auto_start = true}),
@@ -51,7 +46,6 @@ local function current(): {lifecycle.Entry}
     return assert(lifecycle.entries(assert(assert(registry.snapshot()):state())))
 end
 
--- after is the registry once the fixture's entries are exactly these.
 local function after(entries: {Object}): {lifecycle.Entry}
     local result: {lifecycle.Entry} = {}
     for _, entry in ipairs(current()) do

@@ -1,8 +1,8 @@
 -- SPDX-License-Identifier: MIT
--- Per-slot reconciliation, boot recovery, event-driven wake worker, and
--- headless CLI revert. Serializes across processes via durable slot leases,
--- proves exact reviewed generation and digest before every effect, fails closed
--- on missing review or clear errors, and never clears a newer generation.
+-- Per-slot reconciliation, boot recovery, wake worker and headless revert.
+-- Durable slot leases serialize processes; each effect proves the reviewed
+-- generation and digest, fails closed on review or clear errors and keeps newer
+-- generations.
 local logger = require("logger")
 local system = require("system")
 local events = require("events")
@@ -34,7 +34,7 @@ type ReconcileOptions = {
     check_folder: ((string, string) -> boolean)?,
     lease: store.SlotLease?,
     expected_generation: integer?,
-    -- restore applies the installed version again although a later choice was refused
+    -- Reapplies the installed version after a refused later choice.
     restore: boolean?,
     now_ms: store.ClockSource?,
     ttl_ms: integer?,
@@ -61,8 +61,7 @@ local function preserve_previous(patch: store.Patch, row: store.InstallRow, want
     end
 end
 
--- needs_work: the slot's row asks for something its live state does not hold.
--- A choice that waits for the person asks for nothing.
+-- The row asks for something live state lacks; a pending choice asks nothing.
 local function needs_work(row: store.InstallRow): boolean
     if row.wanted_digest == nil then
         return row.applied_digest ~= nil or (row.problem ~= nil and row.problem.code ~= "DENIED")
@@ -98,12 +97,12 @@ function M.reconcile(slot: admission.Slot, opts: ReconcileOptions?): (Outcome?, 
         local settled, settle_err = store.settle_migrations(slot)
         if not settled then return nil, settle_err end
 
-        -- A refused change leaves the installed version, or none, in place.
+        -- A refused change leaves the installed version or none.
         if row and row.problem and row.problem.code == "DENIED" and row.wanted_digest == row.applied_digest and not cfg.restore then
             return {install = row, phase = "left out"}, nil
         end
 
-        -- Absent or removed slot: prove fence before clearing, fail closed on clear error.
+        -- Absent or removed slot: prove the fence before clearing; a clear error fails closed.
         if not row or not row.wanted_digest then
             local owner = admission.resolve_owner(slot, row and row.review, row and row.applied_review)
             if not owner then return nil, admission.refusal("INVALID", slot.name, "slot overlay owner is invalid") end
@@ -164,7 +163,7 @@ function M.reconcile(slot: admission.Slot, opts: ReconcileOptions?): (Outcome?, 
             return {install = updated, phase = "left out"}, nil
         end
 
-        -- Fail closed if persisted review is missing, malformed, or mismatched with slot/artifact.
+        -- A missing, malformed or mismatched persisted review fails closed.
         local owner = admission.resolve_owner(slot, row.review, row.applied_review)
         if row.review_malformed or row.review == nil then
             return fail_slot(owner, admission.refusal(row.review_malformed and "INVALID" or "REVIEW_MISSING", slot.name,
@@ -201,7 +200,7 @@ function M.reconcile(slot: admission.Slot, opts: ReconcileOptions?): (Outcome?, 
 
         if pending_approval and not row.approved then return {install = row, phase = "waiting for you"}, nil end
 
-        -- Re-admit against live host ceilings and folders and prove exact review digest equality (G2 & G6).
+        -- Apply only when live host ceilings and folders admit the review digest the person approved.
         local live_review, adm_err = admission.admission(art, profile, {
             workspace_folder = ws_folder, check_folder = cfg.check_folder or folder_exists,
         })
@@ -246,7 +245,7 @@ function M.reconcile(slot: admission.Slot, opts: ReconcileOptions?): (Outcome?, 
             if not ok then return fout, ferr end
         end
 
-        -- Generation-fenced and lease-fenced commit; never clear overlay on conflict.
+        -- Commit is generation and lease fenced; a conflict keeps the overlay.
         if cfg.before_effect then cfg.before_effect("commit", lease) end
         local patch: store.Patch = {
             applied_digest = wanted, set_applied = true, applied_review = live_review, set_applied_review = true,
@@ -264,7 +263,7 @@ function M.reconcile(slot: admission.Slot, opts: ReconcileOptions?): (Outcome?, 
     return out :: Outcome?, err
 end
 
--- Shared serialized back/revert implementation (used by install.choose and headless CLI).
+-- Shared back/revert for install.choose and headless CLI.
 function M.back(slot: admission.Slot, expected_generation: integer, opts: ReconcileOptions?): (Outcome?, Refusal?)
     local cfg = opts or {}
     local lock_opts: store.SlotOptions = {lease = cfg.lease, now_ms = cfg.now_ms, ttl_ms = cfg.ttl_ms}
@@ -294,7 +293,7 @@ function M.back(slot: admission.Slot, expected_generation: integer, opts: Reconc
         if prev_rev.owner ~= owner then
             return nil, admission.refusal("INVALID", slot.name, "stored previous review owner is invalid")
         end
-        -- G4: refuse plainly when newer version ran migrations absent from the older artifact.
+        -- Going back is refused when a newer version ran migrations the older artifact lacks.
         local dbs, dberr = store.get_databases(slot)
         if dberr then return nil, dberr end
         if #dbs > 0 then
@@ -311,8 +310,7 @@ function M.back(slot: admission.Slot, expected_generation: integer, opts: Reconc
                     "remove the application or install a newer version that includes those migrations")
             end
         end
-        -- The approval of the installed version covers going back to less. What
-        -- the older version adds needs the person again.
+        -- The installed approval covers going back to less; additions need the person.
         local installed = current.applied_review and admission.decode_review(current.applied_review) or nil
         if not installed or admission.widens(installed, prev_rev) then
             return approval.propose({slot = slot, expected_generation = expected_generation, artifact = current.previous_digest, review = prev_rev},
@@ -340,7 +338,7 @@ function M.back(slot: admission.Slot, expected_generation: integer, opts: Reconc
     return out :: Outcome?, err
 end
 
--- Boot recovery: clears abandoned slot leases, restores app DBs, converges wanted and pending-clear slots.
+-- Clears abandoned leases, restores app databases and converges slots.
 function M.recover_all(): (boolean, string?, {string}?)
     local refused: {string} = {}
     local _, lerr_clear = store.clear_stale_leases()
@@ -349,7 +347,7 @@ function M.recover_all(): (boolean, string?, {string}?)
     if dberr then return false, dberr.message, refused end
     local by_owner: {[string]: {admission.Database}} = {}
     for _, row in ipairs(all_dbs) do
-        -- A library's database is an installed entry, there since the node started.
+        -- A library database is an installed entry present since start.
         local owner = row.workspace ~= admission.LIBRARY_WORKSPACE and admission.overlay_owner(row.workspace, row.slot) or nil
         if owner then
             by_owner[owner] = by_owner[owner] or {}
@@ -383,7 +381,7 @@ function M.recover_all(): (boolean, string?, {string}?)
     return true, nil, refused
 end
 
--- Check followed slots for strictly newer versions from same origin and file normal approval requests (G3).
+-- A followed slot offers a strictly newer version from the same origin through a normal approval request.
 local function pick_newer_available(row: store.InstallRow, rev: admission.Review): share.Available?
     local best: share.Available? = nil
     for _, item in ipairs(share.available(row.slot.workspace)) do

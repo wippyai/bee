@@ -1,5 +1,4 @@
--- MIT. An app the person approved for managed agents reaches Sessions through
--- the public client library, and opens only the definitions approved for it.
+-- MIT.
 local test = require("test")
 local test_fixtures = require("test_fixtures")
 local funcs = require("funcs")
@@ -25,8 +24,6 @@ local function home(): string
     return assert(client.state(value)).home
 end
 
--- The policy activation generates for an approved agents.launch request,
--- installed the way activation installs it.
 local function install_grant()
     if registry.get(POLICY) then return end
     local vocabulary = assert(capability_model.decode(assert(registry.get("bee.capability:catalog"))))

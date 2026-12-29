@@ -1,6 +1,5 @@
--- MIT. The rows an Agent profile form shows, in one ordered list. A row
--- names what it edits, what it shows and how its value reaches the draft; the
--- form draws, edits and saves every row the same way.
+-- MIT. The rows of the Agent profile form, one ordered list the form draws,
+-- edits and saves uniformly.
 local forms = require("forms")
 local editor = require("editor")
 local protocol = require("protocol")
@@ -16,14 +15,12 @@ local DOCKER = {{name = "memory_bytes", label = "Docker memory (bytes)"},
     {name = "cpu_millicpus", label = "Docker CPU (millicpus)"}, {name = "pids", label = "Docker process limit"}}
 type Object = {[string]: unknown}
 type Driver = {definition_ref: string, title: string}
--- text and prompt hold what the person typed into a row and into the system
--- prompt and has not saved; structured holds the declared options as they are
--- being built, and offered which of them the form has shown.
+-- text and prompt hold unsaved input; structured the declared options being
+-- built; offered those the form has shown.
 type State = {form: forms.Form, text: {[string]: text_forms.TextField}, prompt: text_forms.TextArea?, offered: {[string]: boolean}, structured: Object, errors: {[string]: string},
     context: {{key: string, value: string}}, thread_titles: {[string]: string}, drivers: {Driver}, driver_choice: Driver?, advanced: boolean}
--- value is what a text row starts from and shown what it shows instead of an
--- empty value. write takes the typed value into the draft on save, edit as it
--- is typed, enter when Enter ends it. press changes a choice.
+-- value seeds a text row; shown replaces an empty one. write takes input on
+-- save, edit while typing, enter on Enter; press changes a choice.
 type Row = {id: string, kind: "text" | "choice" | "open" | "info", label: string, value: string, shown: string?, note: string?, limit: integer,
     basic: boolean, secret: boolean, lines: boolean, write: ((value: string) -> string?)?, edit: ((value: string) -> string?)?,
     enter: ((value: string) -> string?)?, press: ((direction: integer) -> string?)?}
@@ -42,14 +39,12 @@ local function session_level(operations: {string}): string
     return level
 end
 local function ticked(on: boolean): string return on and "[x] " or "[ ] " end
--- toggled is refs with one reference switched on or off.
 local function toggled(refs: {string}, ref: string): {string}
     local kept = editor.without(refs, ref)
     if #kept == #refs then kept[#kept + 1] = ref end
     return kept
 end
--- limit_docker sets one Docker limit; an empty value inherits the default
--- and every other saved Docker request stays.
+-- An empty value inherits the default; other saved Docker requests stay.
 local function limit_docker(draft: editor.Draft, name: string, label: string, text: string): string?
     local placement = draft.placement
     if not placement or placement.kind ~= "docker" then return nil end
@@ -63,8 +58,7 @@ local function limit_docker(draft: editor.Draft, name: string, label: string, te
     return nil
 end
 
--- adopt shows a form read again after its draft's runtime changed; what the
--- person already built or typed stays.
+-- Reads the form again after a runtime change, keeping what the person built.
 function M.adopt(state: State, form: forms.Form)
     state.form = form
     for name, allowed in pairs(form.draft._allowed.options) do
@@ -82,7 +76,7 @@ function M.new(form: forms.Form, drivers: {Driver}?): State
     for _, key in ipairs(keys) do state.context[#state.context + 1] = {key = key, value = canonical.encode((form.draft.context or {})[key]) or ""} end
     return state
 end
--- rebuilt forgets the text typed into rows that a structural change replaced.
+-- Forgets text typed into rows a structural change replaced.
 local function rebuilt(state: State)
     for id in pairs(state.text) do if id:sub(1, 11) == "structured." then state.text[id] = nil end end
     state.errors = {}
@@ -104,7 +98,6 @@ function M.rows(state: State): {Row}
     local function open(id: string, label: string): Row
         return add({id = id, kind = "open", label = label, value = "", limit = 0, basic = false, secret = false, lines = false})
     end
-    -- field is the text row of one plain field of the profile.
     local function field(id: string): Row
         local declared = protocol.field(id)
         local row = text(id, declared.title, tostring((draft :: Object)[id] or ""), declared.limit or 512, function(value: string): string? return refusal(editor.set(draft, id, value)) end)
@@ -121,7 +114,6 @@ function M.rows(state: State): {Row}
         end
         info("Original: " .. (canonical.encode(diagnostic.source) or "Unavailable"), basic)
     end
-    -- A stored value no schema reads offers nothing to edit.
     if form.unreadable then diagnosis(true); return rows end
 
     field("name")
@@ -321,15 +313,13 @@ function M.rows(state: State): {Row}
     return basic
 end
 
--- typed is the text a person typed into a row, nil for a row nobody edited.
 function M.typed(state: State, row: Row): string?
     if row.lines then return state.prompt and state.prompt.value or nil end
     local field = state.text[row.id]
     return field and field.value or nil
 end
 
--- commit takes everything typed into the draft; it returns what refused.
--- options is false when the draft's options are about to be replaced.
+-- Returns the refusal; options is false when they are about to be replaced.
 function M.commit(state: State, options: boolean): string?
     for _, err in pairs(state.errors) do if options then return err end end
     local advanced = state.advanced

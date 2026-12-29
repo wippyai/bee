@@ -1,5 +1,5 @@
--- MIT. The session inbox: a Sessions work request commits a request record
--- on the session's own thread, and its settlement commits the correlated reply.
+-- MIT. The session inbox: a Sessions work request is a request record on the
+-- session's thread and its settlement is the correlated reply.
 local sql = require("sql")
 local json = require("json")
 local bounds = require("bounds")

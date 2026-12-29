@@ -1,7 +1,4 @@
--- MIT. The person and the agent around a delivered application, for the
--- delivery end-to-end suites: the agent authors, freezes and requests delivery;
--- the person answers in Needs you and works in the Library; the suites run the
--- activation worker's pass themselves while its service stays stopped.
+-- MIT.
 local funcs = require("funcs")
 local approval_effect = require("approval_effect")
 local security = require("security")
@@ -17,7 +14,6 @@ local principal = require("principal")
 local M = {}
 type Object = {[string]: unknown}
 
--- Each suite uses a separate folder beneath the fixture home.
 function M.isolated(label: string, base: string?): (string, string)
     local path = (base or assert(env.get("bee.env:machine_home"))) .. "/" .. label .. "-" .. assert(uuid.v7())
     local added, err = client.call(assert(system.node.id()), "workspace_add", {path = path, label = label})
@@ -25,9 +21,7 @@ function M.isolated(label: string, base: string?): (string, string)
     return tostring(added.workspace), path
 end
 
--- The node presents Needs you for an installation waiting for the person and
--- opens the application once it is installed, on desktops of the workspace;
--- a suite closes what it caused so later suites find the desktops as they were.
+-- Each suite closes what it opened on the workspace desktops.
 function M.running(): {[string]: boolean}
     local listed, err = client.call(assert(system.node.id()), "list", {})
     if not listed then error("list: " .. tostring(err)) end
@@ -48,7 +42,6 @@ function M.close_presented(before: {[string]: boolean})
     end
 end
 
--- author is the agent that writes and delivers, scoped as the gateway's tools.
 function M.author(workspace: string, name: string): funcs.Executor
     local actor = assert(security.new_actor("bee.tests." .. name .. "_author", {workspace_id = workspace, name = name}))
     local scope = security.new_scope({assert(security.policy("bee.security.gateway:gateway_tool_overlay_policy")),
@@ -69,8 +62,6 @@ function M.value(answer: Object): Object
     return assert(bounds.object(answer.value))
 end
 
--- freeze writes the pack into the agent's overlay and freezes it; the digest
--- names the frozen snapshot.
 function M.freeze(writer: funcs.Executor, overlay: string, entries: {Object}, version: string): unknown
     local listed = M.value(M.reply(writer:call("bee.gov:overlay_call", {operation = "list"})))
     local revision = 0
@@ -90,24 +81,20 @@ function M.freeze(writer: funcs.Executor, overlay: string, entries: {Object}, ve
     return frozen.digest
 end
 
--- deliver freezes the pack and requests delivery of the frozen snapshot.
 function M.deliver(writer: funcs.Executor, overlay: string, workspace: string, entries: {Object}, version: string): Object
     return M.request(writer, overlay, workspace, version, M.freeze(writer, overlay, entries, version))
 end
 
--- request asks for delivery of a frozen snapshot again.
 function M.request(writer: funcs.Executor, overlay: string, workspace: string, version: string, digest: unknown): Object
     return M.reply(writer:call("bee.gov:delivery_call", {operation = "request", workspace_id = workspace,
         source_overlay_id = overlay, version = version, snapshot_digest = digest}))
 end
 
--- person uses the Inbox principal for the fixture workspace.
 function M.person(workspace: string): funcs.Executor
     local identity = assert(principal.value(workspace, "delivery-inbox", "bee.approvals.inbox.app:app", "1", 1))
     return funcs.new():with_actor(assert(security.new_actor(identity.id, identity.metadata)))
 end
 
--- answer reads what Needs you shows for the installation and decides it as the person.
 function M.answer(workspace: string, approval_id: unknown, decision: string, response: unknown?): Object
     local person = M.person(workspace)
     return approval_effect.decide(person, approval_id, decision, response)
@@ -117,7 +104,6 @@ function M.approve(workspace: string, approval_id: unknown): Object
     return M.answer(workspace, approval_id, "approved")
 end
 
--- drain runs one pass of the activation worker.
 function M.drain(): unknown
     local worker = funcs.new():with_actor(assert(security.new_actor("bee.gov.activation")))
     local drained, drain_error = worker:call("bee.tests.gov:activation_drain_probe", {})
@@ -125,8 +111,6 @@ function M.drain(): unknown
     return drained
 end
 
--- installed runs the worker's pass and reads the delivery status until the
--- activation settles applied.
 function M.installed(writer: funcs.Executor, overlay: string, workspace: string, version: string, _intent_id: unknown): Object
     local changes = assert(cdc.stream("bee:changes", {tables = {"gov_install"}, ops = {"insert", "update"}}))
     local drained = M.drain()
@@ -146,14 +130,11 @@ function M.installed(writer: funcs.Executor, overlay: string, workspace: string,
     end
 end
 
--- settle installs a version through Needs you when it asks the person.
 function M.settle(writer: funcs.Executor, overlay: string, workspace: string, delivered: Object, version: string): Object
     if delivered.approval_id ~= nil then M.approve(workspace, delivered.approval_id) end
     return M.installed(writer, overlay, workspace, version, delivered.intent_id)
 end
 
--- restart drops the named owners' process-local overlays and runs boot
--- recovery as a restarted node does; it answers the overlays recovery refused.
 function M.restart(owners: {string}): {unknown}
     local node = funcs.new():with_actor(assert(security.new_actor("bee.gov.activation")))
     local refused, restart_error = node:call("bee.tests.gov:boot_recovery_probe", {owners = owners})
@@ -161,8 +142,6 @@ function M.restart(owners: {string}): {unknown}
     return assert(bounds.array(refused, 256))
 end
 
--- share acts as the person sharing an installed application from the Library,
--- with the Library's own delivery policies.
 function M.share(workspace: string, overlay: string, version: string): Object
     local identity = assert(principal.value(workspace, "delivery-library", "bee.apps.library.app:app", "1", 1))
     local scope = security.new_scope({assert(security.policy("bee.apps.library:destination_client")),
@@ -171,7 +150,6 @@ function M.share(workspace: string, overlay: string, version: string): Object
         :call("bee.gov:delivery_call", {operation = "publish", workspace_id = workspace, source_overlay_id = overlay, version = version}))
 end
 
--- library acts as the person in the Library.
 function M.library(workspace: string, request: Object): Object
     local identity = assert(principal.value(workspace, "delivery-library", "bee.apps.library.app:app", "1", 1))
     local scope = security.new_scope({assert(security.policy("bee.apps.library:destination_client")),

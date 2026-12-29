@@ -1,20 +1,17 @@
--- One bounded Start panel. Its layout is used unchanged by drawing and input.
+-- One bounded Start panel; drawing and input share its layout.
 local popup = require("popup")
 local model = require("model")
--- A menu an app is placed in, declared in the registry (bee.menu).
+-- A bee.menu registry placement.
 type Placement = {id: string, title: string, location: "start" | "desktop", order: integer}
--- drags says the app takes left drags inside its window instead of the
--- display selecting text there.
+-- The app takes left drags.
 type Descriptor = {definition_id: string, title: string, menus: {Placement}, drags: boolean?}
--- A desktop a window can move to.
 type Destination = {id: string, title: string}
 type Item = popup.Item
 type State = popup.State
 type Panel = popup.Panel
 type Response = popup.Response
 local M = {}
--- placed lists the menus declared for location, ordered, each with the apps
--- placed in it as items in catalog order.
+-- Menus at location with their apps in catalog order.
 local function placed(catalog: {Descriptor}?, location: string): {{menu: Placement, items: {Item}}}
     local groups: {{menu: Placement, items: {Item}}} = {}
     local by_id: {[string]: {menu: Placement, items: {Item}}} = {}
@@ -38,7 +35,7 @@ local function placed(catalog: {Descriptor}?, location: string): {{menu: Placeme
     return groups
 end
 
--- failures offers Recent failures, which only the node's own shell shows.
+-- failures offers Recent failures on the node's own shell.
 function M.items(catalog: {Descriptor}?, failures: boolean?): {Item}
     local items: {Item} = {}
     local seen: {[string]: boolean} = {}
@@ -62,7 +59,6 @@ local function descend(items: {Item}, path: {integer}?): {Item}
     end
     return items
 end
--- destinations are the desktops a window on current can move to.
 function M.destinations(desktops: {{id: string, title: string}}, current: string): {Destination}
     local found: {Destination} = {}
     for _, item in ipairs(desktops) do
@@ -119,13 +115,11 @@ function M.entries(state: State, scene: model.Scene, catalog: {Descriptor}?, des
     end
     return items
 end
--- The Start panel opens under the bar at the left edge; the window and
--- desktop menus open where the pointer was. The panel never covers the bar.
+-- Start opens under the bar at left, other menus at the pointer, below the bar.
 function M.panel(width: integer, height: integer, items: {Item}, state: State?): Panel
     return popup.panel(width, height, items, state or {selected = 1, offset = 0}, 35, height >= 4 and 2 or 1)
 end
--- respond adds the shell's own keys to the shared popup's input: Ctrl+Q
--- quits, Ctrl+W closes the window and the window menu's shortcuts act.
+-- Adds Ctrl+Q, Ctrl+W and window-menu shortcuts.
 function M.respond(state: State, panel: Panel, items: {Item}, event: unknown): Response
     if type(event) == "table" and event.type == "key" and event.action ~= "release" then
         local action = ""

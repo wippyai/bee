@@ -1,7 +1,4 @@
--- MIT. The runtime names the sender of a message a function sends by the
--- function's registry ID and its pool generation (ID#lua.N), so a receiver
--- tells a function's messages from any process's; no process runs on a host
--- of that name.
+-- MIT. A function's messages carry its registry ID and pool generation (ID#lua.N).
 local test = require("test")
 local process = require("process")
 local channel = require("channel")

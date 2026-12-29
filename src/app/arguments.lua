@@ -1,4 +1,4 @@
--- MIT. Bounded launch values; applications decode their own argument semantics.
+-- MIT. Bounded launch values; applications decode their own arguments.
 local M = {}
 function M.decode(value: unknown): {string}?
     if value == nil then return {} end
@@ -18,7 +18,7 @@ function M.decode(value: unknown): {string}?
     end
     return result
 end
--- Length framing keeps request identity unambiguous, including empty values.
+-- Length framing keeps identity unambiguous with empty values.
 function M.fingerprint(values: {string}): string
     local result = ""
     for _, value in ipairs(values) do result = result .. tostring(#value) .. ":" .. value end

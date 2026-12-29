@@ -1,5 +1,5 @@
--- MIT. Exact application-to-broker thread facade messages. Identity and
--- authority come from the authenticated execution and its durable binding.
+-- MIT. Application-to-broker thread messages; identity comes from the
+-- authenticated execution.
 local bounds = require("bounds")
 local record_bounds = require("record_bounds")
 local record = require("record")

@@ -1,8 +1,5 @@
--- MIT. The node workspace catalog: requests, authority and replies, and the
--- private backend that answers them from the node's workspaces and the roots
--- the node admits. A root is an fs.directory a bee.node.roots registry entry
--- admits for read or write; a workspace is listed under the root its folder
--- lies in, by the subpath inside it.
+-- MIT. The node workspace catalog backend: workspaces listed under the
+-- fs.directory roots bee.node.roots admits.
 local bounds = require("bounds")
 local registry = require("registry")
 local fs = require("fs")
@@ -79,7 +76,7 @@ function M.decode(operation: string, raw: unknown): (Request?, string?)
     return nil, "unknown catalog operation " .. operation
 end
 
--- authority is the action and resource a request needs the caller to hold.
+-- Required action and resource.
 function M.authority(request: Request): (string, string)
     if request.operation == "read" then return M.READ, request.workspace_id end
     if request.operation == "folders" then return M.BROWSE, request.folders.root_ref end
@@ -93,7 +90,6 @@ local function directory_of(root_ref: string): string?
     return workspaces.normalize(data.directory)
 end
 
--- roots_of reads the roots the given bee.node.roots entries admit, by root_ref.
 function M.roots_of(entries: {registry.Entry}): ({[string]: Root}?, string?)
     local found: {[string]: Root} = {}
     for _, entry in ipairs(entries) do
@@ -113,14 +109,12 @@ function M.roots_of(entries: {registry.Entry}): ({[string]: Root}?, string?)
     return found, nil
 end
 
--- admitted lists the roots every bee.node.roots entry admits, by root_ref.
 local function admitted(): ({[string]: Root}?, string?)
     local entries, find_error = registry.find({[".kind"] = "registry.entry", ["meta.type"] = M.ROOTS_TYPE})
     if not entries then return nil, "node roots: " .. tostring(find_error) end
     return M.roots_of(entries)
 end
 
--- inside is the subpath of path under directory, or nil outside it.
 local function inside(directory: string, path: string): string?
     if path == directory then return "" end
     local prefix = directory:sub(-1) == "/" and directory or directory .. "/"
@@ -128,7 +122,7 @@ local function inside(directory: string, path: string): string?
     return path:sub(#prefix + 1)
 end
 
--- locate places a folder under the admitted root holding it most closely.
+-- The closest admitted root holding the folder.
 local function locate(roots: {[string]: Root}, path: string): (string?, string?)
     local chosen: Root? = nil
     local subpath: string? = nil
@@ -167,7 +161,7 @@ local function list_roots(): Object
     return M.succeed({roots = listed})
 end
 
--- offered keeps the first names, in order, that are no private folder of Bee's.
+-- Keeps the first names outside Bee's private folders.
 local function offered(directory: string, names: {string}, wanted: integer): ({string}?, string?)
     local found: {string} = {}
     local at = 1
@@ -188,9 +182,7 @@ local function offered(directory: string, names: {string}, wanted: integer): ({s
     return found, nil
 end
 
--- One page of the folders inside a folder of an admitted root, in name order,
--- each with the workspace that holds it. Hidden folders (a leading ".") and
--- Bee's private folders are left out.
+-- One page of folders with their workspaces; hidden and private ones excluded.
 local function folders(request: Folders): Object
     local roots, roots_error = admitted()
     if not roots then return M.fail("UNAVAILABLE", roots_error or "node roots are unavailable") end
@@ -235,8 +227,7 @@ local function folders(request: Folders): Object
         workspace_id = held[request.path], folders = listed, next_after = next_after})
 end
 
--- handle is the backend the facade calls after authorizing the caller; it
--- decodes the request again, since it trusts no caller's shape.
+-- The authorized facade's backend; it decodes again.
 function M.handle(raw: unknown): Object
     local call = bounds.object(raw)
     if not call or type(call.operation) ~= "string" then return M.fail("INVALID", "invalid catalog call") end

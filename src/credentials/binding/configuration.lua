@@ -1,5 +1,4 @@
--- MIT. What the host says of a credential source, and provider configuration
--- setup.
+-- MIT. Host statements on credential sources and provider configuration setup.
 local sql = require("sql")
 local hash = require("hash")
 local uuid = require("uuid")
@@ -71,9 +70,7 @@ local function read_source_file(volume: fs.FS, path: string, content_format: str
     end
     return content, "PRESENT", nil
 end
--- measure reads what the host says today of one source for a provider, and
--- digests all of it. A named source keeps that digest: it is used only while
--- the host still says the same.
+-- Digests the host's statement of a source; a named source is used while it matches.
 local function measure(admitted: sources.SourceSet, ref: string, workspace_id: string, provider: string, form: credential_protocol.Form,
     optional: boolean, audience: string?): (Measured?, credential_protocol.Reply?)
     if not sources.admits(admitted, ref, workspace_id, provider, form, audience) then

@@ -1,7 +1,6 @@
--- MIT. The host's list of owners whose rows a decision writes. The operation a
--- request names selects its owner here and nowhere else. An owner's handler
--- runs inside the decision's transaction over its own scoped rows: it performs
--- no other effect, and its refusal leaves the request undecided.
+-- MIT. The host's owners whose rows a decision writes, selected by the request's
+-- operation. A handler writes only its own rows in the decision transaction, and
+-- a refusal leaves the request undecided.
 local sql = require("sql")
 local ended = require("ended")
 local grants = require("grants")
@@ -19,11 +18,8 @@ local docker_environment = require("docker_environment")
 local elevation = require("elevation")
 local profile_grants = require("profile_grants")
 local M = {}
--- resolve reads what the owner needs of the world before the decision's
--- transaction begins; commit runs inside it and only writes rows. worker is
--- the owner's demand worker, woken after the decision commits to
--- perform what the rows ask for; an owner without one is done with the
--- decision itself.
+-- resolve reads before the transaction; commit writes rows inside it. The demand
+-- worker then performs them; without one the decision is complete.
 type Resolved = {refused: string?}
 type Handler = {worker: string?, resolve: (({[string]: unknown}) -> Resolved)?, commit: (sql.Transaction, ended.Ended, Resolved?) -> string?}
 local HANDLERS: {[string]: Handler} = {
@@ -64,8 +60,7 @@ local HANDLERS: {[string]: Handler} = {
 function M.find(operation: unknown): Handler?
     return type(operation) == "string" and HANDLERS[operation] or nil
 end
--- origin_closed reports whether the agent connection a request comes from has
--- ended; a request it left in flight is refused.
+-- Whether the requesting connection ended; its in-flight requests are refused.
 function M.origin_closed(tx: sql.Transaction, instance: string): (boolean, string?)
     return gateway_store.closed(tx, instance)
 end

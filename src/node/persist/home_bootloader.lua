@@ -1,6 +1,5 @@
--- MIT. Before the node's services start, the folder's own workspace takes the
--- folder's current path, so a moved folder recovers its applications and
--- keeps its sessions and profiles.
+-- MIT. Before node services start, the folder's workspace takes its current path,
+-- so a moved folder keeps its apps, sessions and profiles.
 local system = require("system")
 local workspaces = require("workspaces")
 

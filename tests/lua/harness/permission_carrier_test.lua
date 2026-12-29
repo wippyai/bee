@@ -1,9 +1,4 @@
--- MIT. The carrier's permission exchange against the fixture harness: the
--- request becomes a checkpointed intent, the approval is asked under its
--- idempotency key, the decision is consumed under the current authority
--- and answered through one deterministic write, and every crash boundary
--- recovers without a second approval, a second response or an invented
--- resend. Fixture only: the shipped profiles stay none.
+-- MIT.
 local adapter_types = require("adapter_types")
 local shared_authority = require("shared_authority")
 local shared_fixtures = require("shared_fixtures")
@@ -124,12 +119,6 @@ local function fixture_adapter(): adapter_types.Adapter
     if not decoded then error(tostring(err)) end
     return decoded
 end
--- The host side of enabling the exchange: bind the executable, measure the
--- binding and profile, record acceptance for this fixture digest, and name
--- the adapter, the acceptance record and the approver policy in the policy.
--- The executable measurement placement takes, or the zero digest where
--- this runtime cannot measure the file; a fixture policy proceeds without
--- a measurement, a production one does not.
 type Measured = {revision: string, kind: string, digest: string}
 local function measure_executable(path: string): Measured
     local raw, err = funcs.new():with_actor(actor):with_scope(scope(carrier_scope)):call("bee.placement.native.binding:measure_executable", {path = path})
@@ -166,9 +155,6 @@ local function prepare_host(): string
     data.executables = {claude = executable}
     data.permission_exchange = {adapter_ref = ADAPTER, acceptance_ref = ACCEPTANCE, fixture_digest = fixture_digest, approver_policy = APPROVER_POLICY, ttl_ms = 60000}
     apply(policy)
-    -- Production-shaped policies: one naming the real adapter the profile
-    -- pins, with an acceptance record this suite fills, and one naming the
-    -- fixture adapter no profile pins.
     local real_entry = registry.get(REAL_ADAPTER)
     if not real_entry then error("real adapter entry") end
     local real_adapter, real_error = adapter.decode(REAL_ADAPTER, (assert(bounds.object(real_entry.data))).adapter)
@@ -246,9 +232,7 @@ local function spawn_carrier(entry: string, request_value: Object, mode: string,
     if not pid then error("spawn carrier: " .. tostring(err)) end
     return tostring(pid)
 end
--- Waits for the carrier's report that it holds at the named step, instead
--- of a fixed sleep guessing how long the carrier takes to reach it under a
--- busy host. The caller listens for bee.carrier.paused before spawning.
+-- Waits for the carrier's held report; listen for bee.carrier.paused before spawning.
 local exited: {[string]: Outcome} = {}
 local function await_paused(paused: Channel<process.Message>, pid: string, wanted: string)
     local events = assert(process.events())
@@ -292,8 +276,6 @@ end
 local function await_carrier(pid: string, label: string?): Outcome
     return assert(await_carriers({pid}, label)[pid])
 end
--- The approver's side: catch up on the workspace inbox until the request
--- is pending, then decide it for the recorded proposal digest.
 local progress: Channel<process.Message>? = nil
 local function await_request(workspace: string, pid: string): Object
     await_paused(assert(progress), pid, "approval_created")
@@ -475,8 +457,6 @@ local function define_tests()
             assert(ok, tostring(failure))
         end)
         test.it("asks, waits, consumes and answers an allowed request through one deterministic write, woken by a hint", function()
-            -- The commit of the approval transition on the thread wakes this
-            -- exchange; nothing else reads the owner before the approval expires.
             local wakes = assert(process.listen("bee.test.carrier.wake", {message = true}))
             local thread_id, workspace, attempt_id = thread(), fresh("ws"), fresh("attempt")
             local pid = spawn_carrier("bee.harness.service:carrier", request(thread_id, attempt_id, workspace, stream, nil), "open", nil)
@@ -486,14 +466,12 @@ local function define_tests()
             decide(view, "approved")
             local finished, outcome = pcall(function(): Outcome return await_carrier(pid) end)
             if not finished then error(tostring(outcome)) end
-            -- Messages to one process arrive in order: the marker follows every wake the carrier reported.
             assert(process.send(tostring(process.pid()), "bee.test.carrier.wake", "marker"))
             local reasons: {string} = {}
             while true do
                 local message = assert((wakes:receive()))
                 local reason = tostring(message:payload():data())
                 if reason == "marker" then break end
-                -- The topic also delivers the wakes earlier cases' carriers sent this process.
                 if tostring(message:from()) == tostring(pid) then reasons[#reasons + 1] = reason end
             end
             process.unlisten(wakes)
@@ -515,10 +493,6 @@ local function define_tests()
             test.eq(stderr_mentions(records, "malformed"), 0)
             local consumed = approve_call("bee.approvals.binding:read", {approval_id = view.approval_id})
             test.eq(approvals_in(workspace), 1)
-            -- The session ended the declared way: stdin closed at the
-            -- owner's request and recorded, or the cooperative stop where
-            -- the runtime cannot close stdin; either is on record apart
-            -- from input acceptance and exit.
             local evidence: {string} = {}
             for _, item in ipairs(principals.objects(call("bee.placement.native.binding:evidence", {attempt_id = attempt_id, limit = 64}).evidence)) do evidence[#evidence + 1] = tostring(item.kind) end
             local input_phases: {string} = {}
@@ -656,8 +630,6 @@ local function define_tests()
             end
             test.is_true(closed)
         end)
-        -- A copy of the fixture executable bound in the policy, so its
-        -- measurement can change under a decided exchange.
         local function bind_copy(): (string, string)
             local original = fixture_paths()
             local copy = ".wippy/measured-claude-" .. fresh("copy")
@@ -735,8 +707,6 @@ local function define_tests()
             test.eq(table.concat(writes(records), ","), "intended,uncertain")
             test.eq(tool_results(records), 0)
             local late_thread, late_workspace = thread(), fresh("ws")
-            -- Observe the abandoned child's actual exit before approving;
-            -- the fixture declares a one-second permission protocol bound.
             local late_launch = request(late_thread, fresh("attempt"), late_workspace, stream, "1")
             local paused = spawn_carrier("bee.tests.harness:carrier_faulted", late_launch, "open", "permission_requested")
             local late_view = await_request(late_workspace, paused)
@@ -776,8 +746,6 @@ local function define_tests()
     end)
 end
 local cases = test.run_cases(define_tests)
--- prepare_host changes shared host entries; later suites in the same
--- runtime see the originals.
 return {run = function(options)
     local before = assert(registry.snapshot())
     local ok, result = pcall(cases, options)

@@ -1,5 +1,4 @@
 -- SPDX-License-Identifier: MIT
--- A window whose start raises, and what its caller is left with.
 local window = require("window")
 local raising = require("raising")
 local store = require("store")

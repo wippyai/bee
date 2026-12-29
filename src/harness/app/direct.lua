@@ -1,6 +1,5 @@
 -- SPDX-License-Identifier: MIT
--- How a window starts its agent: the one start entry records it and answers
--- with ids.
+-- How a window starts its agent: the start entry records it and answers ids.
 local part_request = require("part_request")
 local resolution = require("resolution")
 local funcs = require("funcs")

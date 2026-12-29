@@ -1,6 +1,4 @@
 -- SPDX-License-Identifier: MIT
--- A message for a window whose agent has ended no turn is typed once the
--- driver's session start proves the agent is at its prompt.
 local test = require("test")
 local harness = require("harness")
 local funcs = require("funcs")
@@ -17,7 +15,6 @@ local received = fixture.received
 local owner_call = fixture.owner_call
 local with_type_probe = fixture.with_type_probe
 
--- waits_for is the wait the sessions contract reports for a session.
 local function waits_for(session: unknown): unknown
     local actor = assert(security.new_actor("sessions-owner", {workspace_id = WORKSPACE}))
     local scope = security.new_scope({assert(security.policy("bee.threads.security:sessions_owner")),
@@ -30,7 +27,6 @@ local function waits_for(session: unknown): unknown
     return (assert(bounds.object(value.waits)))[tostring(session)]
 end
 
--- agy_window is a session whose Agy window attempt reports its status.
 local function agy_window(journal: harness.Client, attempt: string): (unknown, (state: string, pending: boolean?) -> ())
     local opened = harness.value(journal:call("session_create", {operation_key = harness.key(), route = {delivery = "hook", provider = "agy"}}))
     harness.value(journal:call("session_attach", {session = opened.session, attempt_id = attempt, operation_key = harness.key()}))
@@ -42,8 +38,6 @@ end
 
 local function define_tests()
     test.describe("Delivery to an idle window", function()
-        -- typed_until_now lists the texts typed so far: the barrier arrives
-        -- after every earlier report of the probe.
         local function typed_until_now(typed: process.Listener, session: unknown): {string}
             local _, barrier_error = funcs.call("bee.tests.threads.sessions:type_probe", {session = session, text = "barrier"})
             assert(not barrier_error, tostring(barrier_error))
@@ -109,8 +103,6 @@ local function define_tests()
                 return opened.session
             end
             with_window_probes(function(_resumed: process.Listener, typed: process.Listener, _: process.Listener)
-                -- A compaction may run inside a turn, Codex starts its session
-                -- with its first prompt and Agy reports no source.
                 for _, case in ipairs({{provider = "claude", payload = {source = "compact"}}, {provider = "codex", payload = {source = "resume"}},
                     {provider = "agy", payload = {}}}) do
                     local session = window(case.provider, "unproven-" .. case.provider)
@@ -253,8 +245,6 @@ local function define_tests()
                     if after.session_ref == session then count = count + 1 end
                 end
             end
-            -- The stream may still deliver the attachment of the window: the
-            -- count of reports starts after a barrier.
             writes()
             status("authenticating")
             status("authenticating")

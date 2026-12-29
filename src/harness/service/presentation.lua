@@ -1,4 +1,4 @@
--- MIT. Retained presentation uses the admitted window executor and hooks.
+-- MIT. Retained presentation through the admitted window executor and hooks.
 local ctx = require("ctx")
 local process = require("process")
 local channel = require("channel")
@@ -26,14 +26,12 @@ local CALLER = "bee.session.viewer/"
 local TOPIC = "bee.session.window.request"
 local REPLY = "bee.session.window.reply"
 local REVIEW = "bee.session.window.review"
--- What the window executor says of its agent's start, and what asks it to
--- start again while it shows that the agent did not.
+-- The executor's start report and retry request.
 local START = "bee.session.window.start"
 local RETRY = "bee.session.window.retry"
 local env = require("env")
 local logger = require("logger")
--- idle_period is the host's idle period for an unused agent, a duration such
--- as "24h"; an empty value keeps agents running until their session closes.
+-- Host idle period like "24h"; empty keeps agents until their session closes.
 local function idle_period(): string?
     local configured = env.get("bee.harness.service:session_idle_stop")
     if type(configured) ~= "string" or configured == "" then return nil end
@@ -47,9 +45,8 @@ local function idle_period(): string?
 end
 type Object = {[string]: unknown}
 local function fail(message: string): Object return {ok = false, error = {code = "UNAVAILABLE", message = message}} end
--- A window runs as its own application principal, named by the request that
--- first admitted it, so its session, thread membership and operation keys
--- belong to the window: any viewer in the workspace can reopen it.
+-- A window is its own app principal, named by the first admitting request, so its
+-- session and keys belong to the window.
 type Window = {actor: security.Actor, workspace: string, trait_ceiling: {string}?}
 local function window(workspace: string, request_id: string, trait_ceiling: {string}?): Window?
     local value = principal.value(workspace, request_id, "bee.harness.app:app", "1", 1)
@@ -74,15 +71,13 @@ function M.open(value: unknown): Object
     if not plan then return refused or fail("window plan unavailable") end
     local workdir = spec.workdir ~= nil and profiles.workdir(spec.workdir) or nil
     if spec.workdir ~= nil and not workdir then return fail("workdir must be {root_ref, path} with a path inside the root") end
-    -- Whoever opens the session answers for its folder; the agent may
-    -- start long after, when nobody watches.
+    -- The opener answers for the folder; the agent may start unwatched later.
     local place, place_refused = setup.work_place(plan, workspace, workdir)
     local untrusted = place_refused or setup.consent(plan, workspace, place, true)
     if untrusted then return untrusted end
     if plan.definition.thread_policy.kind == "caller" then return resolution.fail("INVALID", "definition expects the caller's thread") end
     local requester_session = actor:id():match("^bs:") and actor:id() or nil
-    -- The request names what the caller asked for, which a retry of its key
-    -- must repeat; the agent it starts is resolved when it is first needed.
+    -- The request keeps what the caller asked; the agent resolves when needed.
     local request: part_request.Request = {request_id = digest, definition_ref = plan.definition_ref, workspace_id = workspace, brief = "", mode = "window",
         workdir = workdir, saved_profile_id = plan.saved_profile_id, saved_profile_revision = plan.saved_profile_revision,
         overrides = plan.spawn_overrides, requester_session = requester_session, session_key = operation_key}
@@ -95,13 +90,9 @@ function M.open(value: unknown): Object
         if not owner_window then return fail("window principal could not be created") end
         reply = rpc(nil, {op = "open", request = request, operation_key = operation_key}, {request = request, opening = admission.opening(plan)}, name, operation_key, owner_window)
     end
-    -- The session runs whether or not anyone watches it; the person opens its
-    -- terminal from Agents.
     return reply
 end
--- resume starts an owner for a window session whose terminal is gone. Sessions
--- reports the admitted continuation; the window app restores from it as from
--- its own checkpoint, so admission resumes the same native conversation.
+-- Reopens a session without a terminal from Sessions' admitted continuation.
 function M.restore(value: unknown): Object
     local body = bounds.object(value)
     local session = body and bounds.id(body.session)
@@ -124,9 +115,7 @@ function M.restore(value: unknown): Object
     if not workspace then return fail("window restore identity is missing") end
     local operation_key = bounds.text(facts and facts.operation_key, 128)
     if not operation_key or operation_key == "" then return fail("the window restore facts omit the session key") end
-    -- The window reopens as the principal that owns its session and admits the
-    -- continuation under the key that created it, so admission attaches the
-    -- same session.
+    -- Reopens as the owning principal under the creating key, so it attaches the same session.
     local owner = bounds.id(facts and facts.owner_id)
     local instance = owner and owner:match("^[^:]+:[^:]+:(.+)$") or nil
     if not instance or principal.actor_id(workspace, instance) ~= owner then
@@ -137,9 +126,7 @@ function M.restore(value: unknown): Object
     return rpc(nil, {op = "resume"}, {resume = saved, session = session, workspace_id = workspace}, OWNER .. session, operation_key, owner_window)
 end
 
--- type delivers a message into a session's terminal. A terminal that is gone
--- or not started yet starts instead; its agent takes the waiting message as
--- its launch prompt.
+-- A missing terminal starts and takes the message as its launch prompt.
 function M.type(value: unknown): Object
     local body = bounds.object(value)
     local session = body and bounds.id(body.session)
@@ -154,9 +141,7 @@ function M.type(value: unknown): Object
     return rpc(tostring(owner), {op = "type", text = text})
 end
 
--- activity tells a session's window whether its agent is working, from the
--- turn it accepted, or idle, after its turn ended with nothing waiting. A
--- window that is not running has nothing to keep or stop.
+-- Reports working from an accepted turn, or idle.
 function M.activity(value: unknown): Object
     local body = bounds.object(value)
     local session = body and bounds.id(body.session)
@@ -171,7 +156,7 @@ end
 
 M.attach = viewer.attach
 
--- start spawns the window executor on a fresh viewport and returns both.
+-- Spawns the window executor on a fresh viewport.
 local function start(workspace_id: string, request_id: string, resume_state: string, operation_key: string, request: part_request.Request?): (tty.Viewport, string)
     local view = assert(tty.viewport({width = 80, height = 24}))
     local grant = assert(view:grant())
@@ -199,17 +184,14 @@ local function run(value: unknown, name: unknown, initial_token: string, operati
     local session_ref: string? = nil
     local view: tty.Viewport? = nil
     local pid: string? = nil
-    -- launch starts the window executor once; an opened session's agent
-    -- starts when it is first needed: a message for it, or a viewer.
+    -- The agent starts when first needed: a message or a viewer.
     local launch: (() -> ())? = nil
     local function ensure_started()
         if view or not launch then return end
         launch()
     end
-    -- The last start of the agent failed. retrying: a new start was asked of
-    -- the executor, which has not taken it up.
+    -- retrying: a new start was asked and not yet taken up.
     local start_failed, retrying = false, false
-    -- resume starts the agent a message needs and says whether it did.
     local function resume(): boolean
         if start_failed then
             start_failed = false
@@ -268,9 +250,7 @@ local function run(value: unknown, name: unknown, initial_token: string, operati
     local mount: string? = nil
     local recipient: string? = nil
     local ending_error: string? = nil
-    -- The requests waiting for the person on this session's behalf: ones its
-    -- thread is bound to, its window asked for while it starts, or made for
-    -- the session. The attached viewer shows the latest until it settles.
+    -- Pending requests for this session; the viewer shows the latest.
     local reviews: {viewer.Review} = {}
     local function show_review()
         if recipient then process.send(recipient, REVIEW, {review = viewer.shown(reviews) or false}) end
@@ -282,9 +262,7 @@ local function run(value: unknown, name: unknown, initial_token: string, operati
             show_review()
         end
     end
-    -- An agent nobody uses stops after the host's idle period: idle since its
-    -- last turn ended with nothing waiting, and no viewer attached. A message,
-    -- a start or a viewer keeps it running; the next message resumes it.
+    -- An agent idle past the host's period with no viewer stops; a message resumes it.
     local stopped = false
     local idle = false
     local idle_after = idle_period()
@@ -304,9 +282,7 @@ local function run(value: unknown, name: unknown, initial_token: string, operati
         if not event.ok then break end
         if stopping and event.channel == stopping:channel() then
             idle_timer = nil
-            -- Sessions decides at this moment: no turn, nothing waiting and
-            -- no work the agent still runs of its own; otherwise it keeps
-            -- running for another idle period.
+            -- Sessions decides atomically, else another idle period runs.
             local raw, check_error = funcs.call("bee.threads.sessions.binding:idle_check", {session = session_ref})
             local checked = bounds.object(raw)
             local verdict = checked and checked.ok == true and bounds.object(checked.value) or nil
@@ -340,8 +316,7 @@ local function run(value: unknown, name: unknown, initial_token: string, operati
                 local shown = view and view:snapshot()
                 local settled, settle_error = window_end.settle(event.value.result, shown and shown.rows or {})
                 if not settled then ending_error = "Managed window end: " .. tostring(settle_error) end
-                -- A terminal that only showed a failed start ends without
-                -- ending the session's owner: the next message starts another.
+                -- A terminal showing only a failed start ends while the session stays.
                 if stopped or ending_error or not (start_failed or retrying) then break end
                 if view then view:close() end
                 if recipient then process.unmonitor(recipient) end
@@ -384,8 +359,7 @@ local function run(value: unknown, name: unknown, initial_token: string, operati
                 disarm()
                 reply = {ok = true, value = {started = resume()}}
             elseif body.op == "attach" and recipient and recipient ~= sender then
-                -- A session has one viewer; another window asking for it
-                -- brings the viewing window forward.
+                -- One viewer per session; another request focuses it.
                 local announced, announce_error = eventbus.send("bee.attention", "session.viewed", session_ref or "", {viewer = recipient})
                 if not announced then logger:warn("Viewing window not announced", {session = session_ref, cause = tostring(announce_error)}) end
                 reply = fail("the session is open in another window")
@@ -403,13 +377,11 @@ local function run(value: unknown, name: unknown, initial_token: string, operati
                 idle = false
                 disarm()
                 if not view or start_failed then
-                    -- A terminal that has not started takes the waiting
-                    -- message as its agent's launch prompt.
+                    -- An unstarted terminal takes the waiting message as launch prompt.
                     resume()
                     reply = {ok = true, value = {typed = false}}
                 else
-                    -- The message reaches the agent the way a person's typing
-                    -- does: pasted into its prompt, then submitted.
+                    -- Delivered as typing: paste, then submit.
                     local pasted, paste_error = view:send({type = "paste", text = tostring(body.text)})
                     local entered, enter_error = nil, nil
                     if pasted then entered, enter_error = view:send({type = "key", key = "enter", key_type = "enter", action = "press"}) end

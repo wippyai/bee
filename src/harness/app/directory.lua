@@ -10,7 +10,6 @@ type IO = {
 }
 type Snapshot = sessions_protocol.SessionSnapshot
 type Names = {[string]: agents.Workspace}
--- by_bee orders sessions by the bee they run on, the latest first.
 local function by_bee(rows: {Snapshot}): {Snapshot}
     local sorted: {Snapshot} = {}
     for index, row in ipairs(rows) do sorted[index] = row end
@@ -20,11 +19,8 @@ local function by_bee(rows: {Snapshot}): {Snapshot}
     end)
     return sorted
 end
--- load reads the sessions of this bee and of every peer bee, and the
--- workspaces this bee's sessions live in. on_rows receives the rows read so
--- far once this bee's are read and again as each peer bee's arrive, while
--- others are still being read. When kept is given, the peer bees are not
--- read: their rows are the kept ones.
+-- on_rows receives this bee's rows, then each peer bee's as they arrive. With
+-- kept, peer rows are the kept ones.
 function M.load(io: IO, workspace_id: string, workspace_filter: string?, closed_requested: boolean,
     on_rows: (({Snapshot}, Names) -> ())?, kept: {Snapshot}?): ({Snapshot}, Names, string?)
     local rows: {Snapshot} = {}

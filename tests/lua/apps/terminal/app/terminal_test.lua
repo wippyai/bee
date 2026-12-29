@@ -1,5 +1,4 @@
--- MIT. Terminal opens a shell in its desktop's workspace folder, takes the
--- keys a display sends and exits with its shell when the node closes it.
+-- MIT.
 local test = require("test")
 local process = require("process")
 local channel = require("channel")

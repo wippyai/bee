@@ -1,13 +1,11 @@
 -- SPDX-License-Identifier: MIT
--- The credential format a driver declares: where a login file and an API key
--- reach its CLI, and the files a login file needs beside it. Decoding grants
--- no resource access.
+-- A driver's credential format: where login files and API keys reach the CLI.
 local bounds = require("bounds")
 local M = {}
 M.REVISION = "bee.credential-format@2"
 type Initializer = {path: string, content: string, source_path: string?, on_missing_login: boolean?}
 type File = {path: string, content_format: string, initialize: {Initializer}}
--- environments: the variables an API key or token reaches the CLI through.
+-- Variables carrying a key or token.
 type Format = {schema_revision: string, environments: {string}, file: File?}
 M.MAX_INITIALIZATION_BYTES = 65536
 

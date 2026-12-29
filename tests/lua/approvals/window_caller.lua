@@ -1,5 +1,4 @@
--- MIT. One owner operation on the window suite's store, under the caller's own
--- scope instead of the suite's.
+-- MIT.
 local schema = require("schema")
 local service = require("service")
 type Call = {actor: string, operation: string, request: unknown, at: integer}

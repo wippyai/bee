@@ -1,10 +1,8 @@
--- MIT. The glyph set is single-cell text symbols: no emoji presentation, no
--- variation selectors, and one cell wide in the terminal width tables.
+-- MIT.
 local test = require("test")
 local tty = require("tty")
 local glyphs = require("glyphs")
 
--- points decodes a UTF-8 string into its code points.
 local function points(value: string): {integer}
     local found: {integer} = {}
     local index = 1

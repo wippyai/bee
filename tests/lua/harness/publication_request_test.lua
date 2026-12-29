@@ -1,8 +1,4 @@
--- MIT. Agent publication requests end to end through the approval owner:
--- an attempt files one approval for sealed pack bytes, the person decides
--- it, and only an approved request is uploaded by the owner worker without
--- any status poll. The Hub facade is a recorded fixture; the approvals
--- owner, thread binding and gateway authority are the real ones.
+-- MIT.
 local shared_authority = require("shared_authority")
 local test = require("test")
 local bounds = require("bounds")
@@ -22,7 +18,7 @@ local PACK = string.rep("a", 64)
 local base_port = publish.port
 local hub_override = require("hub_override")
 type Object = {[string]: unknown}
-type Binding = {binding_id: string, subject: string, action_id: string, attempt_id: string, thread_id: string, workspace_id: string?}
+type Binding = {binding_id: string, subject: string, action_id: string, attempt_id: string, thread_id: string, workspace_id: string}
 local counter = 0
 local function fresh(prefix: string): string
     counter = counter + 1
@@ -82,7 +78,6 @@ local function select_policy(name: string): string
     apply(entry)
     return previous
 end
--- One admitted attempt with its gateway binding, as the carrier admits it.
 local function attempt(workspace: string): Binding
     local thread = call(AGENT, workspace, "bee.threads.binding:create",
         {thread_id = fresh("thread"), idempotency_key = fresh("key"), title = "Publication"}).thread_id
@@ -113,7 +108,6 @@ local function measured(): Object
     staged.plan_digest = plan_digest
     return staged
 end
--- The Hub facade fixture: one sealed pack and a recorded upload.
 type Hub = {calls: {Object}, applies: {Object}, apply_reply: Object}
 local function hub(apply_reply: Object?): Hub
     return {calls = {}, applies = {}, apply_reply = apply_reply or {ok = true, replayed = false,

@@ -1,4 +1,4 @@
--- MIT. Bounded executable byte streaming and hashing.
+-- MIT. Bounded executable streaming and hashing.
 local hash = require("hash")
 local M = {}
 M.CHUNK_BYTES = 262144

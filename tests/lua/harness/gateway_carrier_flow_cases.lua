@@ -1,4 +1,4 @@
--- MIT. Focused gateway carrier test cases.
+-- MIT.
 local test = require("test")
 local bounds = require("bounds")
 local principals = require("principals")
@@ -178,9 +178,6 @@ local function define_tests()
             local before = binding_of(attempt_id, 1)
             test.eq(before.valid, true)
             test.eq(before.credential_generation, 0)
-            -- The retry claims the same carrier epoch and admits the same
-            -- identity, so the binding replays rather than multiplies; its
-            -- first credential generation is minted at the retry's delivery.
             local retried = run_carrier(launch, "open", nil)
             if not retried.value then error("retried carrier failed: " .. tostring(retried.error)) end
             test.eq((assert(bounds.object(retried.value.settlement))).outcome, "succeeded")
@@ -197,8 +194,6 @@ local function define_tests()
         test.it("revokes a projected token when the child never starts", function()
             local thread_id = thread()
             local attempt_id = fresh("attempt")
-            -- The working folder goes away before the start, so the runner
-            -- refuses after the token was materialized into the environment.
             local project = assert(fs.get("bee.tests.harness:project_fixture"))
             local folder = "vanishing-" .. attempt_id:gsub("[^%w%-]", "-")
             assert(project:mkdir("/" .. folder))
@@ -213,8 +208,6 @@ local function define_tests()
             local settled = assert(bounds.object(assert(outcome.value).settlement))
             test.eq(settled.outcome, "failed")
             test.is_true(assert(bounds.text(settled.reason, 4096)):find(folder, 1, true) ~= nil)
-            -- The runner held the materialization key and the token when it
-            -- refused; neither reaches the carrier's error nor the records.
             no_secret_in(tostring(settled.reason), "carrier failure")
             for _, item in ipairs(records_of(thread_id)) do no_secret_in(json.encode(item), "thread record") end
             local names, details = evidence_kinds(attempt_id)
@@ -246,7 +239,6 @@ local function define_tests()
             expect_detail(details, "earlier listener epoch", true)
             expect_evidence(names, details, "gateway.materialized", false)
             expect_evidence(names, details, "child.exited", false)
-            -- The failed startup revokes the binding; nothing was ever minted.
             local binding = binding_of(attempt_id, 1)
             test.eq(binding.valid, false)
             test.eq(binding.reason, "binding is revoked")
@@ -262,8 +254,6 @@ local function define_tests()
             test.eq(live.valid, true)
             assert(process.terminate(pid), "terminate carrier")
             await_exit(pid, "terminated carrier")
-            -- Once the runner has observed the loss, the child keeps its token
-            -- within the takeover grace.
             await_evidence(attempt_id, "carrier.lost")
             local kept = binding_of(attempt_id, 1)
             test.eq(kept.valid, true)
@@ -271,8 +261,6 @@ local function define_tests()
             local lost = binding_of(attempt_id, 1)
             test.eq(lost.valid, false)
             test.eq(lost.reason, "binding is revoked")
-            -- The child holds until the enforcement path stops it, so it
-            -- presents its token again only after the retirement.
             call("bee.placement.native.binding:reconcile", {attempt_id = attempt_id})
             local resumed = run_carrier(launch, "resume", nil)
             if not resumed.value then error("resumed carrier failed: " .. tostring(resumed.error)) end
@@ -315,8 +303,6 @@ local function define_tests()
             local attempt_id = fresh("attempt")
             local launch = request(thread_id, attempt_id, {})
             local pid = spawn_carrier(launch, "open", nil, "attempt_started")
-            -- The child ends on its own while the carrier holds, so the runner
-            -- has observed its exit before the carrier is terminated.
             await_presented(attempt_id, 1, 3)
             await_evidence(attempt_id, "child.exited")
             assert(process.terminate(pid), "terminate carrier")
@@ -340,8 +326,6 @@ local function define_tests()
             process.unlisten(paused)
             await_presented(attempt_id, 1, 3)
             local replacement = spawn_carrier(launch, "resume", nil, nil)
-            -- The runner monitors generation 2 rather than
-            -- the old carrier, whose exit then revokes nothing.
             await_evidence(attempt_id, "attach.fenced", "runner installed generation 2")
             assert(process.terminate(old), "terminate old carrier")
             await_exit(old, "old carrier")
@@ -358,15 +342,11 @@ local function define_tests()
             expect_detail(details, "runner installed generation 2", true)
             expect_evidence(names, details, "carrier.lost", false)
             expect_detail(details, "no takeover", false)
-            -- Settlement under the replacement retires the inherited binding.
             local settled = binding_of(attempt_id, 2)
             test.eq(settled.valid, false)
             test.eq(settled.reason, "binding is revoked")
             no_token_in(details)
         end)
-        -- Inside the takeover grace the binding is alive only for a takeover;
-        -- an explicit revocation, a listener reopen and the binding's own
-        -- expiry each take effect at once.
         local function lose_carrier_then(policy_ref: string?, act: (string) -> ()): Object
             local thread_id = thread()
             local attempt_id = fresh("attempt")
@@ -377,15 +357,11 @@ local function define_tests()
             await_exit(pid, "terminated carrier")
             await_evidence(attempt_id, "carrier.lost")
             act(attempt_id)
-            -- Force the real enforcement path instead of racing the periodic
-            -- sweeper. The fixture must still report an actual HTTP denial.
             local status = call("bee.placement.native.binding:status", {attempt_id = attempt_id})
             local runner = (assert(bounds.object(status.attempt))).runner
             assert(type(runner) == "string", "live runner before revocation enforcement")
             assert(process.monitor(runner))
-            -- The token changed while the original carrier was lost. Attach
-            -- its consumer before enforcing the stop: output retention is a
-            -- declared bound, and an absent consumer cannot acknowledge it.
+            -- Attach the consumer before enforcing the stop, since output retention is bounded.
             local paused = assert(process.listen("bee.carrier.paused", {message = true}))
             local replacement = spawn_carrier(launch, "resume", nil, "reattached")
             await_paused(paused, replacement, "reattached", false)
@@ -430,9 +406,7 @@ local function define_tests()
             test.eq((assert(bounds.object(outcome.value.settlement))).outcome, "succeeded")
             local reported = hook_report(thread_id)
             test.eq(json.encode(reported.statuses), (json.encode({202, 202, 202, 202, 202})))
-            -- The carrier can commit the first occurrence before the child
-            -- replays it: queued replay is 202, committed replay is 200.
-            -- The records and final queue below still prove exactly one commit.
+            -- Queued replay answers 202 and committed replay 200.
             test.is_true(reported.replay == 202 or reported.replay == 200)
             test.eq(reported.bodies_empty, true)
             local committed = hook_records(thread_id)
@@ -457,26 +431,23 @@ local function define_tests()
             local attempt_id = fresh("attempt")
             local wakes = assert(process.listen("bee.test.carrier.wake", {message = true}))
             local paused = assert(process.listen("bee.carrier.paused", {message = true}))
-            -- The carrier is held once it subscribed to its binding's hook signal and before it drains,
-            -- so each hook the child submits meanwhile is one signal on the subscription.
             local pid = spawn_carrier(request(thread_id, attempt_id, {BEE_FIXTURE_HOOKS = "1", BEE_FIXTURE_RESULT_DELAY = "2"}), "open", nil, "hooks_subscribed")
             await_paused(paused, pid, "hooks_subscribed", false)
             support.await_queued_hooks(attempt_id, 1, 5)
             continue_carrier(pid)
             local outcome = await_exit(pid, "hook carrier")
             if not outcome.value then error("carrier failed: " .. tostring(outcome.error)) end
-            -- Messages to one process arrive in order: the marker follows every wake the carrier reported.
+            -- Messages from one process arrive in order, so the marker follows every wake.
             assert(process.send(tostring(process.pid()), "bee.test.carrier.wake", "marker"))
             local counts: {[string]: integer} = {}
             while true do
                 local message = assert((wakes:receive()))
                 local reason = tostring(message:payload():data())
                 if reason == "marker" then break end
-                -- The topic also delivers the wakes earlier cases' carriers sent this process.
+                -- The topic also delivers earlier cases' wakes.
                 if tostring(message:from()) == pid then counts[reason] = (counts[reason] or 0) + 1 end
             end
             process.unlisten(wakes); process.unlisten(paused)
-            -- A drain claims every queued hook, so a signal may find its hook already drained; no signal wakes the carrier twice.
             test.eq((counts.hook or 0) <= 5, true)
             test.eq(counts.deadline, nil)
             local committed: {[string]: integer} = {}
@@ -523,10 +494,6 @@ local function define_tests()
             end
         end)
         test.it("answers overload while the carrier is not draining and commits every accepted submission once it drains", function()
-            -- The carrier is held right after the attempt starts, so nothing
-            -- drains while the child floods; the queue fills to its bound, the
-            -- child receives 429 past it, and once the carrier continues every
-            -- accepted row ends committed.
             local thread_id = thread()
             local attempt_id = fresh("attempt")
             local pid = spawn_carrier(request(thread_id, attempt_id, {BEE_FIXTURE_HOOKS = "1", BEE_FIXTURE_HOOKS_FLOOD = "80"}), "open", nil, "attempt_started")
@@ -551,16 +518,11 @@ local function define_tests()
                 if item.status == "queued" then error("a queued row survived: " .. tostring(item.occurrence)) end
             end
         end)
-        -- Two live carriers on one queue: the replacement takes the rows over
-        -- at its claim, and the fenced original can neither commit nor
-        -- acknowledge them afterwards.
         local function two_carriers(pause_at: string)
             local thread_id = thread()
             local attempt_id = fresh("attempt")
             local launch = request(thread_id, attempt_id, {BEE_FIXTURE_HOOKS = "1", BEE_FIXTURE_GATEWAY_HOLD = "3"})
             local paused = assert(process.listen("bee.carrier.paused", {message = true}))
-            -- An original held after its commit holds again once its
-            -- acknowledgment call returns.
             local pauses = pause_at
             if pause_at == "hooks_committed" then pauses = "hooks_committed,hooks_acknowledged" end
             local old = spawn_carrier(launch, "open", nil, pauses)
@@ -569,16 +531,10 @@ local function define_tests()
             local outcome = await_exit(replacement, "replacement carrier")
             if not outcome.value then error("replacement carrier failed: " .. tostring(outcome.error)) end
             continue_carrier(old)
-            -- An original held after its commit acknowledges nothing the
-            -- replacement claimed; it then holds after that call or ends on its
-            -- next refused commit, and is stopped once either is observed. One
-            -- held before its commit is refused at the commit and ends on its
-            -- own.
             local fenced: Outcome
             if pause_at == "hooks_committed" then
                 await_paused(paused, old, "hooks_acknowledged", true)
-                -- Cleanup may race the fenced carrier's own exit. The monitored
-                -- EXIT below is the proof it stopped, not terminate's return.
+                -- The monitored EXIT proves the carrier stopped; terminate's return does not.
                 process.terminate(old)
             end
             process.unlisten(paused)
@@ -605,20 +561,13 @@ local function define_tests()
         test.it("lets a replacement take over rows the original claimed but never committed, and the original cannot acknowledge them", function()
             local fenced = two_carriers("hooks_claimed")
             local text = tostring(fenced.error)
-            -- The thread refuses the original's commit: fenced by the newer
-            -- epoch, or the attempt already ended under the replacement.
             if not (text:find("fenced", 1, true) or text:find("CONFLICT", 1, true) or text:find("epoch", 1, true) or text:find("DENIED", 1, true) or text:find("attempt has ended", 1, true)) then error("the original ended for another reason: " .. text) end
         end)
         test.it("lets a replacement replay rows the original committed but never acknowledged, leaving one observation", function()
             two_carriers("hooks_committed")
         end)
         test.it("lets a scripted agent author from the guide alone and repair a stray overlay on its remedy", function()
-            -- The scripted child holds the plain request only: it learns the
-            -- artifact from the overlay tool's guide operation over the real
-            -- MCP surface. Round 1 authors only index.html and app.js and is
-            -- refused with a named remedy; round 2 authors the guide's own
-            -- example in the same overlay and the destination preflight is
-            -- ready.
+            -- The child learns the artifact from the overlay guide; round 1 is refused with a remedy and round 2 is ready.
             install_policy("bee.tests.harness:gateway_author_policy")
             local source = "hello"
             local environment = {BEE_FIXTURE_GATEWAY_AUTHOR = "repair", BEE_FIXTURE_AUTHOR_WORKSPACE = source,
@@ -626,8 +575,6 @@ local function define_tests()
                 BEE_FIXTURE_AUTHOR_VERSION = "1.0.0", BEE_FIXTURE_STREAM = stream("plain.jsonl")}
             local thread_id = thread(AUTHOR_WORKSPACE)
             local attempt_id = fresh("author")
-            -- The gateway takes the delivery destination from the binding, so
-            -- the authoring session is bound to the destination workspace.
             local authoring = request(thread_id, attempt_id, environment, nil, "bee.tests.harness:gateway_author_policy")
             authoring.workspace_id = AUTHOR_WORKSPACE
             local outcome = run_carrier(authoring, "open", nil, SCRIPTED_AUTHOR_TIMEOUT_MS)
@@ -637,14 +584,11 @@ local function define_tests()
             test.eq(seen.author_has_guide, true)
             test.is_true(type(seen.guide_document) == "string" and (seen.guide_document):find("entries.json", 1, true) ~= nil)
             test.eq(seen.guide_example_present, true)
-            -- The stray round really held only the two files.
             local files = principals.objects(seen.author_files)
             test.eq(#files, 2)
-            -- Round 1 was refused with a named code and a remedy.
             test.eq(seen.refusal_ok, false)
             test.eq(seen.refusal_code, "MISSING_ARTIFACT")
             test.is_true(type(seen.refusal_remedy) == "string" and (seen.refusal_remedy):find("entries.json", 1, true) ~= nil)
-            -- Round 2 repaired exactly what the remedy named and delivery was ready.
             test.not_nil(seen.repaired_snapshot_digest)
             test.eq(seen.delivery_ready, true, assert(json.encode(seen.delivery_diagnostic_reply)))
             local steps = principals.strings(seen.delivery_human_steps)
@@ -657,7 +601,7 @@ local function define_tests()
             await_presented(attempt_id, 1, 3)
             call("bee.gateway.binding:drain", {deadline_ms = 8000})
             local refused = raw_call("bee.gateway.binding:admit", {subject = "carrier-fixture", action_id = fresh("action"),
-                attempt_id = fresh("drained"), thread_id = thread_id, owner_incarnation = 1, carrier_epoch = 1, ttl_ms = 600000, tools = {"thread_read"}})
+                attempt_id = fresh("drained"), thread_id = thread_id, owner_incarnation = 1, carrier_epoch = 1, workspace_id = string.rep("c", 32), ttl_ms = 600000, tools = {"thread_read"}})
             test.eq(refused.ok, false)
             test.eq((assert(bounds.object(refused.error))).code, "UNAVAILABLE")
             continue_carrier(pid)

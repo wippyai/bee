@@ -1,6 +1,5 @@
--- MIT. The approvals inbox review lines: a request's proposal payload as
--- bounded key and value lines, the permission lines of an install
--- approval, and the install card the person reads.
+-- MIT. Inbox review lines: proposal payload lines, install permissions and the
+-- install card.
 local json = require("json")
 local bounds = require("bounds")
 local titles = require("titles")
@@ -12,15 +11,13 @@ local M = {}
 M.MAX_PAYLOAD_LINES = 24
 type Object = wire.Object
 type ApprovalView = wire.ApprovalView
--- payload_lines: a proposal payload as bounded key and value lines, in
--- key order; never interpreted.
+-- Payload as bounded key/value lines in key order, uninterpreted.
 function M.payload_lines(value: unknown): {string}
     local view = wire.decode_view(value)
     if not view then return {} end
     local lines: {string} = {}
     local payload = view.proposal.payload
     local keys: {string} = {}
-    -- permission_lines names each part of these lists.
     for key in pairs(payload) do if key ~= "broad" and key ~= "databases" then keys[#keys + 1] = tostring(key) end end
     table.sort(keys)
     for _, key in ipairs(keys) do
@@ -65,8 +62,7 @@ local function review_migrations(raw: unknown): ({Object}?, string?)
     return result, nil
 end
 
--- The lists an install proposal shows the person, decoded once for the
--- summary and the card; a malformed list is an error the renderers show.
+-- The install lists, decoded once; a malformed list renders an error.
 local function review(payload: Object): (Review?, string?)
     local broad, broad_error = broad_authority.items(payload.broad)
     if not broad then return nil, broad_error end
@@ -84,16 +80,14 @@ local function review(payload: Object): (Review?, string?)
 end
 
 local BROAD = "Broad authority you approve"
--- fact marks a statement of a list; one that names a part of it stays indented
--- under it.
+-- A statement about part of a list stays indented.
 local function fact(text: string): string
     local indent = text:match("^ *")
     return indent .. (indent == "" and glyphs.capability .. " " or "  ") .. wire.text(text:sub(#indent + 1), broad_authority.MAX_BYTES)
 end
--- Where the lines of a request show: on its list row, which has room for the
--- facts alone, on its opened card, or in its details, which name every part.
+-- Where lines show: list row (facts only), card or details (every part).
 type Place = "row" | "card" | "details"
--- broad_lines puts the broad authority of a request above its other lines.
+-- Broad authority comes first.
 local function broad_lines(broad: {broad_authority.Item}, rest: {string}, place: Place): {string}
     if #broad == 0 then return rest end
     local lines: {string} = {}
@@ -105,7 +99,6 @@ local function broad_lines(broad: {broad_authority.Item}, rest: {string}, place:
     return lines
 end
 
--- permission_lines lists what a request asks for, for the place it shows.
 function M.permission_lines(value: unknown, place: Place): {string}
     local view = wire.decode_view(value)
     if not view then return {} end
@@ -124,8 +117,7 @@ function M.permission_lines(value: unknown, place: Place): {string}
     end
     append(shown.changes, "Change: ")
     append(shown.capabilities, "Allows: ")
-    -- A migration changes the application's database for good; the person
-    -- sees each one the installation runs before approving it.
+    -- Each migration permanently changes the database, so each is shown.
     for _, row in ipairs(shown.migrations) do
         if #lines >= M.MAX_PAYLOAD_LINES then break end
         lines[#lines + 1] = "Migration: " .. wire.text(row.id, 160) .. " on " .. wire.text(row.target_db, 160)
@@ -133,22 +125,19 @@ function M.permission_lines(value: unknown, place: Place): {string}
     end
     local owned = place == "details" and own_data.details or own_data.lines
     for _, text in ipairs(owned(shown.databases, payload.component, payload.action == "uninstall")) do lines[#lines + 1] = fact(text) end
-    -- Broad authority leads, whole, whatever the bound on the other lines.
+    -- Broad authority is shown whole, ahead of bounded lines.
     return broad_lines(shown.broad, lines, place)
 end
--- One section of the install card: its heading and its statements.
 type CardSection = {heading: string, lines: {string}}
--- The install question as the person reads it: what is installed, who made it
--- and where it came from, then each fact once, then its scope.
+-- The install question: what, maker and source, facts once, scope.
 type Card = {glyph: string, title: string, maker: string?, sections: {CardSection}, scope: string}
 
--- The word after the last colon of a registry id: a migration's short name.
+-- A migration's short name.
 local function short(id: string): string
     return id:match("([^:]+)$") or id
 end
 
--- place says where the version came from: this bee, or the machine of the
--- node that shared it.
+-- This bee or the sharing node's machine.
 local function place(owner: string, payload: {[string]: unknown}, machines: {[string]: string}): string
     local source = type(payload.source_node) == "string" and payload.source_node or nil
     if not source or source == owner then return "this bee" end
@@ -295,21 +284,20 @@ local function profile_card(view: ApprovalView): Card
     }
 end
 
--- allowance_text words a hive session allowance request from its payload, the
--- peer named by its machine; nil for any other request.
+-- Words a hive session allowance by the peer's machine; nil for others.
 function M.allowance_text(value: unknown, machines: {[string]: string}): string?
     local view = wire.decode_view(value)
     if not view or view.policy ~= "hive-session-agents" then return nil end
     return M.access_text(view.proposal, view.request_kind == "question", machines)
 end
--- folder_text words a folder one agent holds.
+-- A folder an agent holds.
 function M.folder_text(grant: {domain: string, scope: {[string]: unknown}, metadata: {[string]: unknown}}): string?
     local folder = grant.domain == "attempt" and bounds.object(grant.scope.parameters) or nil
     if not folder or type(folder.directory) ~= "string" then return nil end
     local path = folder.directory .. (type(folder.subpath) == "string" and folder.subpath ~= "" and "/" .. folder.subpath or "")
     return wire.text(titles.clean(tostring(grant.metadata.title)), 80) .. (folder.access == "write" and " works in " or " reads ") .. wire.text(path, 200)
 end
--- access_text words the access a session allowance asks for or grants.
+-- Access a session allowance asks or grants.
 function M.access_text(raw: unknown, asking: boolean, machines: {[string]: string}): string?
     local proposal = bounds.object(raw)
     local payload = proposal and bounds.object(proposal.payload)
@@ -327,10 +315,8 @@ function M.access_text(raw: unknown, asking: boolean, machines: {[string]: strin
     return "Allow this agent to " .. (level or "use sessions") .. " on " .. machine
 end
 
--- card reads an install question into the lines it shows, or nil for any
--- other request. Each statement appears once; "Now also" appears only for an
--- upgrade, where it is what the new version adds to the grant already held.
--- machines names the machine of each node of the hive.
+-- Card lines of an install question, or nil. The second-grant heading marks what an upgrade
+-- adds to the held grant.
 function M.card(value: unknown, machines: {[string]: string}): Card?
     local view = wire.decode_view(value)
     if not view then return nil end
@@ -368,8 +354,7 @@ function M.card(value: unknown, machines: {[string]: string}): Card?
         for _, id in ipairs(shown.replaces) do replaced[#replaced + 1] = glyphs.capability .. " " .. wire.text(id, wire.LINE_LIMIT) end
         local more = bounds.count(payload.replaces_more)
         if more and more > 0 then replaced[#replaced + 1] = glyphs.capability .. " and " .. tostring(more) .. " more" end
-        -- Shell entries run in the process that may read the raw causes of
-        -- failures; an entry the card cannot name may be one.
+        -- An unnamed entry may be a shell entry reading raw failure causes.
         local shell = more ~= nil and more > 0
         for _, id in ipairs(shown.replaces) do
             if id:sub(1, 10) == "bee.shell:" or id:sub(1, 10) == "bee.shell." then shell = true end

@@ -1,6 +1,5 @@
 -- SPDX-License-Identifier: MIT
--- Pure gateway address values, shared by Gateway admission and listener checks.
--- Parsing an address grants no permission to bind or reach it.
+-- Pure gateway address values shared by admission and listener checks.
 local M = {}
 function M.valid(value: unknown, allow_zero: boolean): boolean
     if type(value) ~= "string" then return false end

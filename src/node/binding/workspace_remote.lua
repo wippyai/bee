@@ -1,9 +1,6 @@
--- MIT. Remote workspace authorization and target-side execution. The target
--- node is the sole authority: every remote call carries an origin attested on
--- its source node, is checked by the target's Hive supervisor against one
--- central human-reviewed approval window under hive-workspace-agents, and
--- executes locally on the target node owner as a canonical remote actor derived
--- from the authenticated requester, originating node, workspace and binding.
+-- MIT. Remote workspace operations: the target authorizes under the Hive
+-- supervisor with an attested origin and one human-reviewed approval window
+-- (hive-workspace-agents), then runs as a canonical remote actor.
 local security = require("security")
 local hash = require("hash")
 local funcs = require("funcs")
@@ -62,9 +59,7 @@ local function remote_ref(operation: string): string
     return "bee.node.binding:workspace_remote_" .. operation
 end
 
--- remote_actor derives the canonical opener identity on the target node from
--- the Hive-authenticated peer node, originating workspace, subject, exact
--- approved binding and target workspace.
+-- The opener identity from peer, source workspace, subject, binding and target.
 function M.remote_actor(peer: string, source_workspace: string, subject: string, binding_id: string, target_workspace: string): string
     return M.SUBJECT_PREFIX .. peer .. ":" .. assert(hash.sha256(source_workspace .. "\n" .. subject .. "\n" .. binding_id .. "\n" .. target_workspace))
 end
@@ -201,8 +196,8 @@ local function target_workspace_of(raw_workspace: unknown): (string?, string?)
     return nil, "target home workspace is unavailable"
 end
 
--- origin runs on the originating node inside bee.hive.binding:call to stamp
--- the authenticated gateway requester identity; never accepts caller fields.
+-- Runs on the origin node in bee.hive.binding:call to stamp the authenticated
+-- requester.
 function M.origin(raw: unknown): Object
     local asked = bounds.object(raw)
     if not asked or bounds.fields(asked, {}) then return failure("workspace origin takes no fields") end
@@ -240,10 +235,8 @@ function M.origin(raw: unknown): Object
     }}
 end
 
--- authorize runs on the target node under bee.hive.supervisor to verify a live
--- central approval_window grant bound to peer, origin workspace, subject,
--- binding, target node, target workspace and operation scope, raising one
--- human-reviewed Needs you permission request when absent.
+-- Verifies a live approval_window grant for peer, origin, subject, binding and
+-- target scope, else raises one Needs you request.
 function M.authorize(raw: unknown): Object
     local asked = bounds.object(raw)
     local caller = bounds.object(ctx.get("bee.hive.caller"))
@@ -314,8 +307,6 @@ function M.authorize(raw: unknown): Object
         .. (ask_error and (": " .. ask_error) or "; Needs you holds the request"))
 end
 
--- run executes one target-authorized remote workspace operation locally on the
--- target node owner as the authenticated remote actor.
 function M.run(operation: string, raw: unknown): workspace_core.Reply
     local actor = security.actor()
     local agent = actor and actor:id() or ""

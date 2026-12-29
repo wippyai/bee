@@ -1,4 +1,4 @@
--- MIT. Directory for the gateway authority.
+-- MIT. Gateway directory.
 local security = require("security")
 local contract = require("contract")
 local bounds = require("bounds")

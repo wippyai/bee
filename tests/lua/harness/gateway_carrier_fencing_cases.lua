@@ -1,4 +1,4 @@
--- MIT. Focused gateway carrier test cases.
+-- MIT.
 local test = require("test")
 local bounds = require("bounds")
 local process = require("process")

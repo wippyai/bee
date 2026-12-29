@@ -1,5 +1,5 @@
--- MIT. Decoders for approval projection records: a request as the owner
--- store recorded it, and a transition with the revision it expected.
+-- MIT. Decoders of approval projections: requests and transitions with expected
+-- revision.
 local types = require("types")
 local bounds = require("bounds")
 local values = require("values")

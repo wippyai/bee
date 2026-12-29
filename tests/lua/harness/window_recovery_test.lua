@@ -1,5 +1,4 @@
--- MIT. Agent application checkpoint data is bounded identity, and checkpoint
--- acknowledgements are accepted only from the authenticated broker request.
+-- MIT.
 local test = require("test")
 local bounds = require("bounds")
 local recovery = require("recovery")

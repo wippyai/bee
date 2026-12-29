@@ -353,8 +353,7 @@ func TestValidateEndpointRefusesBridgesWithoutAConfiguredGateway(t *testing.T) {
 	}
 }
 
-// A status line renders the command's stdout, so a status report writes none
-// whatever the gateway answers.
+// A status report writes nothing to stdout.
 func TestRunToWritesNothingForAStatusReport(t *testing.T) {
 	var event string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

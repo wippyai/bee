@@ -13,8 +13,7 @@ import (
 	"github.com/wippyai/bee/e2e/ui"
 )
 
-// reportSize makes every shell of the run print the terminal size it starts
-// with, which is what a terminal window's first paint is laid out for.
+// reportSize makes every shell of the run print its starting terminal size.
 func (j *journey) reportSize(t *testing.T) {
 	t.Helper()
 	for _, name := range []string{".bashrc", ".profile"} {
@@ -25,8 +24,8 @@ func (j *journey) reportSize(t *testing.T) {
 	}
 }
 
-// layout reports why the content a window shows is laid out for a size other
-// than the window's own. A window without content yet has no layout.
+// layout checks that the content of the app's window, once drawn, fits the
+// window's size.
 func layout(app ui.App, s term.Snapshot) error {
 	w, ok := ui.Find(s, app.Name)
 	if !ok {
@@ -44,16 +43,14 @@ func layout(app ui.App, s term.Snapshot) error {
 	}
 	lines := strings.Split(body, "\n")
 	last := lines[len(lines)-1]
-	// The shared footer is the window's last row and its help hint ends two
-	// columns short of the right border.
+	// The footer's help hint ends two columns inside the right border.
 	if !strings.HasSuffix(last, "? help") || utf8.RuneCountInString(last) < w.Rect.W-4 {
 		return fmt.Errorf("content is laid out for another size than %dx%d: the last row is %q", w.Rect.W-2, w.Rect.H-2, last)
 	}
 	return nil
 }
 
-// firstPaint opens app from Start and checks every frame from the click that
-// opens it until it is loaded.
+// firstPaint checks every frame from the Start click until app is loaded.
 func (j *journey) firstPaint(t *testing.T, d *bee.Display, app ui.App, size term.Size) {
 	t.Helper()
 	action := "open " + app.Name + " " + size.String()

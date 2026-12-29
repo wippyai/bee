@@ -1,19 +1,13 @@
--- MIT. The message being written to an agent session: typed characters and
--- pasted text, edited at a cursor. A paste of more than CHIP_LINES lines or
--- CHIP_BYTES bytes stands in the draft as one chip that shows only its label,
--- edits as one unit and sends its full text in place. An opened chip shows
--- its text read-only until it is closed.
+-- MIT. The message being written: typed and pasted text edited at a cursor. A
+-- paste over CHIP_LINES or CHIP_BYTES is one read-only chip that sends its full text.
 local tty = require("tty")
 local M = {}
 M.CHIP_LINES = 3
 M.CHIP_BYTES = 800
 type Paste = {number: integer, text: string, lines: integer}
--- A unit is one character, or one chip; the cursor stands after its first
--- cursor units.
+-- A unit is a character or a chip; the cursor stands after cursor units.
 type Unit = {text: string, paste: Paste?}
--- limit is the most bytes the whole message holds; chips is whether a large
--- paste becomes a chip; shown is the chip whose text is open, scrolled to
--- offset lines.
+-- limit bounds message bytes; chips enables paste chips; shown is the open chip.
 type Draft = {units: {Unit}, cursor: integer, bytes: integer, limit: integer, chips: boolean, pastes: integer, shown: Paste?, offset: integer}
 
 local function line_count(value: string): integer
@@ -27,13 +21,11 @@ local function size(bytes: integer): string
     return string.format("%.1f KB", bytes / 1024)
 end
 
--- describe names a chip: its number, lines and size.
 function M.describe(paste: Paste): string
     return "Pasted text #" .. tostring(paste.number) .. " · " .. tostring(paste.lines) .. (paste.lines == 1 and " line" or " lines")
         .. " · " .. size(#paste.text)
 end
 
--- label is what a chip shows in place of its text.
 function M.label(paste: Paste): string
     return "[" .. M.describe(paste) .. "]"
 end
@@ -44,13 +36,12 @@ local function characters(value: string): {Unit}
     return units
 end
 
--- new is a draft of at most limit bytes holding value as typed text.
 function M.new(limit: integer, chips: boolean, value: string?): Draft
     local units = characters(value or "")
     return {units = units, cursor = #units, bytes = #(value or ""), limit = limit, chips = chips, pastes = 0, offset = 0}
 end
 
--- text is the message the draft sends: each chip's full text in its place.
+-- The sent text, with chips expanded.
 function M.text(draft: Draft): string
     local out: {string} = {}
     for index, unit in ipairs(draft.units) do out[index] = unit.text end
@@ -59,12 +50,11 @@ end
 
 function M.empty(draft: Draft): boolean return #draft.units == 0 end
 
--- clear empties the draft and numbers its next chip from one.
+-- Also restarts chip numbering.
 function M.clear(draft: Draft)
     draft.units, draft.cursor, draft.bytes, draft.pastes, draft.shown, draft.offset = {}, 0, 0, 0, nil, 0
 end
 
--- selected is the chip right after the cursor.
 function M.selected(draft: Draft): Paste?
     local unit = draft.units[draft.cursor + 1]
     return unit and unit.paste
@@ -93,11 +83,9 @@ local function paste(draft: Draft, raw: string): (boolean, string?)
     return inserted, refused
 end
 
--- edit applies one input event: printable keys and pastes insert at the
--- cursor, Backspace and Delete remove the character or whole chip before or
--- after it, Left, Right, Home and End move it, and Ctrl+U clears the draft.
--- It returns whether the draft changed and, for an insertion past the limit,
--- which leaves the draft as it was, why it was refused.
+-- Keys and pastes insert at the cursor, Backspace/Delete remove a unit,
+-- arrows/Home/End move, Ctrl+U clears. Returns whether it changed and why an
+-- insertion past the limit was refused.
 function M.edit(draft: Draft, event: {[string]: unknown}): (boolean, string?)
     if event.type == "paste" then return paste(draft, tostring(event.text)) end
     if event.type ~= "key" or event.action ~= "press" then return false, nil end
@@ -128,7 +116,6 @@ function M.edit(draft: Draft, event: {[string]: unknown}): (boolean, string?)
     return insert(draft, characters(typed), #typed, "Typing")
 end
 
--- shown is the units from first to last as a row shows them.
 local function shown(draft: Draft, first: integer, last: integer): string
     local out: {string} = {}
     for index = first, last do
@@ -138,8 +125,7 @@ local function shown(draft: Draft, first: integer, last: integer): string
     return table.concat(out)
 end
 
--- line is the draft as one row of at most room cells: chips by their labels
--- and the cursor as a bar, scrolled to keep the cursor in view.
+-- One row of at most room cells, scrolled to keep the cursor visible.
 function M.line(draft: Draft, room: integer): string
     local before, after = shown(draft, 1, draft.cursor), shown(draft, draft.cursor + 1, #draft.units)
     local space = math.floor(math.max(1, room - 1))
@@ -153,7 +139,7 @@ function M.line(draft: Draft, room: integer): string
     return before .. "▏" .. after
 end
 
--- open shows the selected chip's text; it is false when no chip is selected.
+-- False when no chip is selected.
 function M.open(draft: Draft): boolean
     local selected = M.selected(draft)
     if not selected then return false end
@@ -161,10 +147,7 @@ function M.open(draft: Draft): boolean
     return true
 end
 
--- preview_input applies one event while a chip's text is shown: Up, Down and
--- the page keys scroll it, Esc or Enter closes it, and no key or paste edits
--- the draft. It returns false for any other event and when no chip's text is
--- shown.
+-- Scrolls or closes an open chip; the draft stays as it is. False for other events.
 function M.preview_input(draft: Draft, event: {[string]: unknown}): boolean
     local open = draft.shown
     if not open then return false end

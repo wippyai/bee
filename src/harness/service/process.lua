@@ -1,6 +1,5 @@
--- MIT. The production carrier process: real IO, no hooks. Its argument names
--- the attempt; the process reads what it runs, opens or resumes it, pumps
--- output into thread records, settles, closes, and returns the settlement.
+-- MIT. The carrier process: runs or resumes the named attempt, commits output,
+-- settles, closes and returns the settlement.
 local process = require("process")
 local channel = require("channel")
 local time = require("time")
@@ -18,15 +17,13 @@ type Mode = "open" | "resume"
 local REOPEN_FIRST_MS = 1000
 local REOPEN_LAST_MS = 30000
 local TOPIC_INPUT = "bee.carrier.input"
--- run drives one attempt; the test harness passes hooks, production none.
--- controller is the only process whose input requests are honoured.
+-- The test harness passes hooks; input requests come from controller only.
 local function drive(attempt_id: string, mode: Mode, controller: string?, after: ((string) -> ())?): {[string]: unknown}
     local io = transport.io(function(step: string)
         seam.call("bee.harness.service.carrier.step", {step = step, controller = controller})
         if after then after(step) end
     end)
-    -- Subscriptions come first: the runner announces itself and may emit
-    -- output the moment placement starts it.
+    -- Subscribe first: the runner may emit as soon as placement starts it.
     local function listen(topic: string): channel.Channel<process.Message>
         return assert(process.listen(topic, {message = true}))
     end
@@ -36,8 +33,7 @@ local function drive(attempt_id: string, mode: Mode, controller: string?, after:
     local runner_topics = {states, outputs, exits, acks, attached, statuses}
     local topics = {states, outputs, exits, acks, attached, statuses, inputs, permission_hooks, extension_hooks}
     local events = assert(process.events())
-    -- A step that fails ends this carrier; the next one starts from the
-    -- stored checkpoint.
+    -- A failed step ends this carrier; the next starts from the checkpoint.
     local function check(what: string, ok: boolean, err: string?)
         if not ok then error(what .. ": " .. tostring(err)) end
     end
@@ -51,9 +47,8 @@ local function drive(attempt_id: string, mode: Mode, controller: string?, after:
     if mode == "resume" then check("reconcile writes", machine.reconcile_writes(io, session)) end
     local function advance(poll: boolean) check("permission", machine.advance_permissions(io, session, poll)) end
     advance(false)
-    -- The owner is read again at the earliest instant a requested permission
-    -- expires, and while no hint subscription is open, at a doubling delay
-    -- until one is.
+    -- The owner is read when a requested permission expires and, without a hint
+    -- subscription, at doubling delays.
     local reopen_ms = REOPEN_FIRST_MS
     local function exchange_due(): integer?
         local at: integer? = nil
@@ -67,13 +62,10 @@ local function drive(attempt_id: string, mode: Mode, controller: string?, after:
         end
         return at
     end
-    -- Wakeup hints: a commit on the thread, announced by the Threads
-    -- service, pages the approval-transition subscription. The carrier hears
-    -- commits before it first pages, so a transition committed after any
-    -- page wakes it.
+    -- Thread commits page the approval-transition subscription; it subscribes before
+    -- the first page.
     local hints = spec.exchange and assert(eventbus.subscribe(commits.system(spec.thread_id), commits.KIND)) or nil
-    -- One coalesced refresh: page the hints, read the owner when a hint or
-    -- the tick asks for it, then acknowledge the page.
+    -- One refresh: page hints, read the owner on a hint or tick, acknowledge.
     local function refresh(poll: boolean)
         local hinted, hints_error = part_hints.take_hints(io, session)
         check("hints", hints_error == nil, hints_error)
@@ -86,9 +78,7 @@ local function drive(attempt_id: string, mode: Mode, controller: string?, after:
         check("hints", hints_error == nil, hints_error)
         refresh(true)
     end
-    -- Hook intake: the gateway signals each hook it queues for this binding,
-    -- and the queue is drained at start and on every signal; nothing it
-    -- holds decides anything.
+    -- The gateway signals each queued hook; the queue drains at start and on each signal.
     local hook_signals = part_gateway.takes_hooks(session) and assert(eventbus.subscribe(gateway_hooks.signal(assert(session.checkpoint.gateway_binding)), gateway_hooks.QUEUED)) or nil
     local hook_queue = hook_signals and hook_signals:channel() or nil
     if hook_signals and io.after then io.after("hooks_subscribed") end
@@ -97,8 +87,7 @@ local function drive(attempt_id: string, mode: Mode, controller: string?, after:
         check("hooks", hooks_error == nil, hooks_error)
     end
     drain_hooks()
-    -- Held permission hooks: the carrier answers each pending hook once, when
-    -- its exchange writes the response or the attempt ends.
+    -- Each held hook is answered once, on response or attempt end.
     type Held = {to: string, topic: string, event_id: string}
     local held: {Held} = {}
     local function answer_held()
@@ -120,10 +109,8 @@ local function drive(attempt_id: string, mode: Mode, controller: string?, after:
         queued = {}
         for _, item in ipairs(pending) do check("write", machine.write(io, session, item.write_id, item.data)) end
     end
-    -- The declared session end runs once the outcome is decided and before
-    -- the settlement records end the attempt: close stdin where the launch
-    -- declared it, the cooperative stop as the fallback, the runner's kill
-    -- after its grace. Any other live child is stopped after settlement.
+    -- Decided outcome, then session end: close stdin if declared, else cooperative stop
+    -- and runner kill after grace; other live children stop after settlement.
     local ended = false
     local close_grace: Channel<time.Time>? = nil
     local function end_session(record: boolean)
@@ -166,7 +153,6 @@ local function drive(attempt_id: string, mode: Mode, controller: string?, after:
         local data = placement_protocol.decode_write_status(value)
         if data then check("write status", machine.on_write_status(io, session, sender, data)) end
     end
-    -- reply_topic is where a hook's caller waits for its answer.
     local function reply_topic(value: unknown, kind: string): string?
         local data = bounds.object(value)
         local topic = data and bounds.text(data.reply_topic, 128)
@@ -209,7 +195,7 @@ local function drive(attempt_id: string, mode: Mode, controller: string?, after:
             cases[#cases + 1] = hints:channel():case_receive()
         end
         if hook_queue then cases[#cases + 1] = hook_queue:case_receive() end
-        -- A supervised EXIT seals delivery; consume its queued messages before settlement.
+        -- A supervised EXIT seals delivery; drain its queued messages first.
         local selected
         if session.runner_ended or session.settled or (session.exit and not session.runner) then
             local remaining = {default = true}
@@ -217,8 +203,7 @@ local function drive(attempt_id: string, mode: Mode, controller: string?, after:
             selected = channel.select(remaining)
             if selected.default then
                 if session.placement_state == "starting" then
-                    -- The startup owner publishes the refusal after it observes
-                    -- runner EXIT. Await that state event before classifying it.
+                    -- Await the startup owner's refusal event before classifying a runner EXIT.
                     selected = channel.select(cases)
                 else drain_elapsed = true end
             end
@@ -244,7 +229,7 @@ local function drive(attempt_id: string, mode: Mode, controller: string?, after:
             refresh(true)
             reopen_ms = session.checkpoint.hint_subscription and REOPEN_FIRST_MS or math.min(reopen_ms * 2, REOPEN_LAST_MS)
         elseif hints and woken == "hint" then
-            -- Commits announced meanwhile are covered by this one page.
+            -- This page covers commits announced meanwhile.
             local queued_commit = channel.select({hints:channel():case_receive(), default = true})
             while queued_commit.ok and not queued_commit.default do queued_commit = channel.select({hints:channel():case_receive(), default = true}) end
             refresh(false)
@@ -272,7 +257,7 @@ local function drive(attempt_id: string, mode: Mode, controller: string?, after:
             end
         end
         if spec.launch.session_end == "stdin_close" and not session.exit and session.runner and not ended and machine.ready_to_settle(session, drain_elapsed) then
-            -- Every exchange is closed on record before input closes.
+            -- Exchanges close on record before input closes.
             local closed_all, close_error = machine.close_exchanges(io, session, drain_elapsed)
             check("close exchanges", close_error == nil, close_error)
             if closed_all then end_session(true) end

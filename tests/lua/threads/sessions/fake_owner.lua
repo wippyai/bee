@@ -1,5 +1,4 @@
--- MIT. A stateless bee.sessions owner: replies follow the request, and a ref's
--- last segment selects the observation the owner reports for it.
+-- MIT.
 local principals = require("principals")
 local bounds = require("bounds")
 local sessions = require("sessions")
@@ -31,7 +30,7 @@ end
 local function snapshot(session: string): {[string]: unknown}
     return {session = session, revision = 1, incarnation = incarnation(session), title = "session", lifecycle = "active",
         activity = "idle", execution = {state = "quiescent", evidence_at = STAMP, stale = false},
-        queue_count = 0, effective_limits = {turn = {wall_time_ms = 900000, provider_steps = 32, tool_calls = 64}}, continuity = {mode = "fresh"}, actions = {}}
+        queue_count = 0, continuity = {mode = "fresh"}, actions = {}}
 end
 
 local function succeeded(): {[string]: unknown}
@@ -213,7 +212,7 @@ type WorkScript = {
 function M.fixture_snapshot(ref: string, title: string, activity: string, queued: integer, lifecycle: string?, evidence: protocol.ActivityEvidence?): protocol.SessionSnapshot
     return assert(protocol.decode_snapshot({session = ref, title = title, revision = 1, incarnation = 1,
         lifecycle = lifecycle or "active", activity = activity, activity_evidence = evidence, queue_count = queued,
-        execution = {state = "quiescent", evidence_at = STAMP, stale = false}, effective_limits = {},
+        execution = {state = "quiescent", evidence_at = STAMP, stale = false},
         continuity = {mode = "fresh"}, actions = {}}))
 end
 function M.fixture_client(script: ClientScript): sessions.Client

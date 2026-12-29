@@ -1,4 +1,4 @@
--- MIT. The runner probe observes the callee scope and records one ledger row.
+-- MIT.
 local sql = require("sql")
 local security = require("security")
 

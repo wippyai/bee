@@ -40,8 +40,7 @@ func collect(t *testing.T, manager *Manager, root, relative string, recursive bo
 	return watch, events
 }
 
-// await returns the first event matching want, failing on any rescan the
-// test does not expect.
+// await returns the first matching event and fails on unexpected rescans.
 func await(t *testing.T, events chan Event, want func(Event) bool) Event {
 	t.Helper()
 	deadline := time.NewTimer(5 * time.Second)

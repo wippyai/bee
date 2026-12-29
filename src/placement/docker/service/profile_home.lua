@@ -121,8 +121,7 @@ function M.executor(base: string, name: string): (string?, string?)
     end
     return ref, nil
 end
--- Launch files remain on the broker's attempt filesystem. Empty mount points
--- contain no provider or gateway bytes, including when the container is gone.
+-- Launch files stay on the broker's attempt filesystem; mount points are empty.
 function M.files(home_path: string, login_paths: {string}, state_paths: {string}): ({string}?, string?, {[string]: string}?)
     local volume, err = root()
     if not volume then return nil, err end

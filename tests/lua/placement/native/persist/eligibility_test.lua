@@ -25,8 +25,6 @@ local function define_tests()
             end
             assert(db:execute("UPDATE bee_attempts SET execution_state = 'uncertain'"))
             test.eq(supervision.pending(db, "native"), false)
-            -- An unproven attempt is looked at by a pass that runs and is no
-            -- reason to run one.
             local function looked_at(): integer
                 test.eq(supervision.pending(db, "native"), false)
                 return #assert(supervision.rows(db, "native", 4))

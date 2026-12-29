@@ -76,8 +76,6 @@ local function cases()
                         local change = assert(bounds.object(raw_change))
                         local view = assert(bounds.object(change.request))
                         if view.state == "pending" then
-                            -- Native supervision may sweep while setup waits; the
-                            -- launch holds live grants, so the sweep keeps it starting.
                             test.is_true(service.sweep().ok)
                             test.eq(assert(store.attempt(db, id)).execution_state, "starting")
                             approvals = approvals + 1

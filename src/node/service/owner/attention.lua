@@ -1,7 +1,5 @@
--- MIT. How the node owner brings apps forward for the person: an agent's
--- open request, a request waiting for a decision, which opens Needs you with
--- an alert, and an application the person approved, which opens once it is
--- installed. Each opens on the desktops a display shows for the workspace.
+-- MIT. Brings apps forward: agent opens, pending approvals as Needs you, and
+-- approved applications after install, on desktops shown for the workspace.
 local logger = require("logger")
 local protocol = require("protocol")
 local workspaces = require("workspaces")
@@ -18,9 +16,7 @@ type State = node_state.State
 type Request = part_handover.Request
 local APPROVALS_ROLE = "approvals"
 
--- present opens app with arguments on every desktop a display shows that
--- works in workspace_id and asks those displays to bring it forward; it
--- returns what it opened and why an open failed.
+-- Returns what opened and why an open failed.
 local function present(state: State, workspace_id: string, app: string, arguments: {string}, pending: {count: integer, title: string, approval_id: string, failed: boolean?, installed: boolean?}?, request: Request?): ({{[string]: unknown}}, string?)
     local presented: {{[string]: unknown}} = {}
     local problem: string? = nil
@@ -52,8 +48,7 @@ local function present(state: State, workspace_id: string, app: string, argument
     return presented, problem
 end
 
--- open_requested serves an agent's open request: what an earlier attempt
--- started, else app presented on the desktops shown for workspace_id.
+-- What an earlier attempt started, else presents the app.
 function M.open_requested(state: State, workspace_id: unknown, app: unknown, given: unknown, raw_request: unknown): protocol.Reply
     local request = part_handover.request(raw_request)
     if type(workspace_id) ~= "string" or type(app) ~= "string" or not request then
@@ -76,9 +71,8 @@ function M.open_requested(state: State, workspace_id: unknown, app: unknown, giv
     return protocol.fail(problem or "no display shows a desktop of workspace " .. workspace_id)
 end
 
--- A request waiting for the person opens Needs you; an application the
--- person approved opens once it is installed; a window asked to show a
--- session another window already shows brings that window forward.
+-- Pending approvals open Needs you, approved apps open after install and a window
+-- showing an already-shown session brings that one forward.
 function M.attend(state: State, event: {[string]: unknown})
     local data = event.data
     if type(event.path) ~= "string" or type(data) ~= "table" then return end
@@ -123,8 +117,7 @@ function M.attend(state: State, event: {[string]: unknown})
         node_state.refresh(state)
         apps.update_instances(state)
         local prefix = tostring(data.component) .. ":"
-        -- A window already running an earlier revision of the application
-        -- restarts in place on the applied one; the others are presented.
+        -- A window of an older revision restarts in place.
         local running: {[string]: boolean} = {}
         for _, instance in pairs(state.instances) do
             if instance.workspace == workspace_id and instance.app:sub(1, #prefix) == prefix then

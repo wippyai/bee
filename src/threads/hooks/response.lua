@@ -1,9 +1,8 @@
 -- MIT. A driver's synchronous hook answer is shaped by the response entry its
--- bee.driver_hooks declaration names (meta type bee.driver_hook_response).
--- Each part renders a JSON template when its fact holds for the event; the
--- rendered parts merge into one answer. A template string that is exactly
--- one placeholder takes that value, and a key whose value is absent is left
--- out. permission shapes a PermissionRequest decision the same way.
+-- bee.driver_hooks declaration names (meta type bee.driver_hook_response). Each
+-- part renders a JSON template when its fact holds; the parts merge into one
+-- answer. A string that is exactly one placeholder takes that value, and a key
+-- with an absent value is omitted. permission shapes a PermissionRequest decision.
 local registry = require("registry")
 local bounds = require("bounds")
 local capabilities = require("capabilities")
@@ -40,7 +39,6 @@ local function events(raw: unknown, label: string): ({string}?, string?)
     return list, nil
 end
 
--- decode reads one response entry's data strictly.
 function M.decode(raw: unknown): (Shape?, string?)
     local data = bounds.object(raw)
     if not data then return nil, "hook response data must be an object" end
@@ -77,8 +75,8 @@ function M.decode(raw: unknown): (Shape?, string?)
     return {parts = parts, permission = data.permission}, nil
 end
 
--- shape returns the response entry a driver's hook declaration names; a
--- driver that names none takes no synchronous answer, so its shape is empty.
+-- The response entry a driver's hook declaration names; without one the shape
+-- is empty.
 function M.shape(driver: string): (Shape?, string?)
     local declared, problem = capabilities.declaration(driver)
     if problem then return nil, problem end
@@ -134,7 +132,6 @@ local function applies(part: Part, event: string, held: {[string]: boolean}): bo
     return true
 end
 
--- render shapes the host's hook result for event as the driver's answer.
 function M.render(event: string, raw: unknown, driver: string): (Object?, string?)
     local result = bounds.object(raw)
     if not result then return nil, "hook result must be an object" end
@@ -148,9 +145,8 @@ function M.render(event: string, raw: unknown, driver: string): (Object?, string
     return answer, nil
 end
 
--- permission shapes a PermissionRequest decision for the driver; a driver
--- whose response declares no permission shape takes the decision as Bee
--- writes it.
+-- Shapes a PermissionRequest decision; without a permission shape the decision
+-- stays as Bee writes it.
 function M.permission(decision: Object, driver: string): (Object?, string?)
     local selected, shape_error = M.shape(driver)
     if not selected then return nil, shape_error end

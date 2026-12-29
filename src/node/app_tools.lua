@@ -1,9 +1,6 @@
--- MIT. The tools a workspace's applications offer agents. An application
--- offers a tool only while it is admitted in the workspace and holds a live
--- grant for agent.tools naming that tool function; the function itself must
--- still decode as an application tool. Discovery reads registry metadata and
--- grant records, never namespaces. Two applications offering one alias offer
--- neither, and the collision is reported.
+-- MIT. Application tools a workspace offers agents: admitted apps with a live
+-- agent.tools grant and a decodable tool function. Read from registry metadata and
+-- grants; clashing aliases are offered by neither and reported.
 local registry = require("registry")
 local bounds = require("bounds")
 local agent_tool = require("agent_tool")
@@ -19,7 +16,6 @@ type Tool = {alias: string, ref: string, definition_id: string, description: str
 type Diagnostic = {code: string, tool: string, message: string}
 type Discovery = {tools: {Tool}, diagnostics: {Diagnostic}}
 
--- discover lists the tools the applications admitted in workspace_id offer.
 function M.discover(workspace_id: string): (Discovery?, string?)
     local definitions, definitions_error = application.definitions(workspace_id)
     if not definitions then return nil, definitions_error end
@@ -79,7 +75,6 @@ function M.discover(workspace_id: string): (Discovery?, string?)
     return {tools = tools, diagnostics = diagnostics}, nil
 end
 
--- find is the tool alias names in workspace_id's current discovery.
 function M.find(workspace_id: string, alias: string): (Tool?, string?)
     local found, discovery_error = M.discover(workspace_id)
     if not found then return nil, discovery_error end

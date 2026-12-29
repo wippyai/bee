@@ -6,7 +6,7 @@ package hive
 
 import "os"
 
-// replaceProcess is unavailable where a process cannot replace itself.
+// replaceProcess is unsupported on this platform.
 func replaceProcess(string, []string) error { return errRelaunchUnsupported }
 
 // interruptSelf asks this process to stop.

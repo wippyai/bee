@@ -1,8 +1,5 @@
--- MIT. One display's state: the node and desktop it shows, what it knows of
--- that node, the windows it places and the overlays open over them, with the
--- window operations the display's parts share. Scenes and window orders are
--- kept per node and desktop, so returning to a node or desktop finds its
--- windows where this display left them.
+-- MIT. A display's state: node, desktop, windows and overlays. Scenes and window
+-- orders are kept per node and desktop.
 local tty = require("tty")
 local channel = require("channel")
 local appearance = require("appearance")
@@ -28,34 +25,16 @@ type Jobs = {attach_job: (string, string) -> Result, call_job: (string, {[string
     watch_job: (string, string, integer, client.WindowSizes, boolean?) -> Result}
 type DesktopReview = {id: string, approval_id: string, node: string}
 type Served = {check: membership.Check, serving: boolean}
--- themed is set once the display knows its node's appearance; until then it
--- shows the loader, so no default theme flashes before the node's.
--- catalog_problem is why the node's app list is out of date, shown in the
--- status line until it refreshes.
--- pending_launch is the command the display opens once it knows the node;
--- full holds the app instances to show full-pane when they come.
--- Windows the display opened take the keyboard once they arrive
--- (focus_pending). While the person works in a full-pane window, a window
--- another display opened joins without it. Windows that ask for the person
--- arrive beneath the window the person types in, and take the keyboard only
--- when no window holds it (attention_pending).
--- app_dialogs holds the dialogs apps ask, by app instance; the display shows
--- those of the apps on its desktop, one at a time.
--- supervisor is the node's Hive supervisor; its exit means the node stopped,
--- while the owner alone exiting means the node service restarts.
--- revision is the last node event applied. Until a watch snapshot is
--- applied (synced), events wait in pending and replay after it.
--- reported is the terminal size whose window sizes the node holds.
--- welcomed is set once the first desktop is shown; only then does an empty
--- desktop open the Start panel.
--- notice explains a change the display made on its own; it shows after the
--- next connection until the next key or click (noticed).
--- attaching holds the apps the display is attaching, so it attaches each app
--- once however many reasons it has to.
--- origin is the node the display started on; another node's desktops carry
--- its machine on the bar; machines names each node's machine.
--- strict_desktop enforces the initial explicit --desktop selection until the
--- first watch snapshot matches it; later reconnects use normal watch semantics.
+-- themed: appearance known; catalog_problem: stale app list; pending_launch:
+-- command to open; full: full-pane instances; focus_pending: opened windows take
+-- the keyboard unless the person works full-pane; attention_pending: windows that
+-- ask for the person arrive beneath the typed one; app_dialogs: per instance, one
+-- shown; supervisor exit means node stopped, owner exit means restart; revision,
+-- synced and pending: snapshot and event replay; welcomed: empty desktops then
+-- open Start; notice and noticed: display-made change until next input;
+-- attaching: apps being attached once; origin and machines: home node and names;
+-- strict_desktop: initial --desktop until first matching snapshot; reported:
+-- terminal size whose window sizes the node holds.
 type State = {
     target: string, origin: string, surface: tty.Surface, width: integer, height: integer,
     preferences: appearance.Preferences, themed: boolean,
@@ -74,16 +53,14 @@ type State = {
     capture: layout.Capture?, preview: model.Rect?, tab_hits: {render.TabHit}, stopped: string?,
     results: channel.Channel<Result>, served: channel.Channel<Served>, hive: membership.Membership, jobs: Jobs,
     revision: integer, synced: boolean, pending: {client.Event}, pending_from: {string},
-    -- own is set on the shell of the node's own terminal; failed marks a
-    -- service failure the person has not looked at.
+    -- own: the node's own shell; failed: an unseen service failure.
     own: boolean, failed: boolean, failures: failures.Panel?,
     generation: integer, welcomed: boolean, notice: string?, noticed: boolean, reported: string,
 }
 
 M.APP_DIALOG = "app:"
 
--- new is the state of a display of target on surface; saved is the handover
--- of an upgraded predecessor, whose windows' viewports it reattaches.
+-- saved reattaches an upgraded predecessor's viewports.
 function M.new(target: string, saved: Saved?, launch: Launch?, surface: tty.Surface, width: integer, height: integer, requested_desktop: string?,
     own: boolean?): State
     local results: channel.Channel<Result> = channel.new(16)
@@ -122,8 +99,7 @@ function M.new(target: string, saved: Saved?, launch: Launch?, surface: tty.Surf
     return state
 end
 
--- handover is what the display gives the new code on an upgrade; inputs are
--- the events it read from the terminal and has not handled.
+-- inputs are read but unhandled events.
 function M.handover(state: State, inputs: {tty.TTYEvent}): Saved
     local windows: {SavedWindow} = {}
     for id, view in pairs(state.views) do windows[#windows + 1] = {id = id, handle = view:handle()} end
@@ -160,20 +136,18 @@ end
 
 function M.input_focus(state: State): string return M.scene(state).focus end
 
--- focus raises window id; the display that focuses an app sizes it.
+-- The focusing display sizes the app.
 function M.focus(state: State, id: string)
     M.set_scene(state, model.focus(M.scene(state), id))
     state.sizes[id] = nil
 end
 
--- counts_of is how many of instances run on each desktop.
 function M.counts_of(instances: {client.Instance}): {[string]: integer}
     local counts: {[string]: integer} = {}
     for _, instance in ipairs(instances) do counts[instance.desktop] = (counts[instance.desktop] or 0) + 1 end
     return counts
 end
 
--- app_counts counts the apps each desktop runs.
 function M.app_counts(state: State): {[string]: integer}
     return M.counts_of(state.running)
 end
@@ -189,13 +163,12 @@ function M.current_alert(state: State): client.Alert?
     return nil
 end
 
--- shows_failures reports whether this display may show the node's failures:
--- the node's own shell, showing its own node.
+-- Only the node's own shell on its own node.
 function M.shows_failures(state: State): boolean
     return state.own and state.target == state.origin
 end
 
--- node_name is how the display names node to the person: its machine.
+-- The machine name of node.
 function M.node_name(state: State, node: string): string
     return state.machines[node] or "another bee"
 end
@@ -208,8 +181,7 @@ function M.desktop_label(state: State): string
     return label
 end
 
--- detach closes the display's views; windows keep their placement in the
--- desktop's scene for when the display shows it again.
+-- Closes views; placement stays in the scene.
 function M.detach(state: State)
     for id, view in pairs(state.views) do
         view:close()
@@ -243,8 +215,7 @@ function M.refresh(state: State, id: string)
     end
 end
 
--- window_sizes are the content sizes of a window this display opens on a
--- terminal of width by height.
+-- Content sizes of a window opened on a terminal of width by height.
 function M.window_sizes(width: integer, height: integer): client.WindowSizes
     local scene = model.add(model.new(width, height), "new", "new", "")
     local full = model.toggle_fullscreen(scene, "new")
@@ -253,8 +224,7 @@ function M.window_sizes(width: integer, height: integer): client.WindowSizes
     return {window = {width = window.width, height = window.height}, pane = {width = pane.width, height = pane.height}}
 end
 
--- fit sizes each visible app to its window body: the display takes over an
--- app's size whenever it shows or reshapes the window.
+-- The showing display sizes each app.
 function M.fit(state: State)
     local current = M.scene(state)
     for _, win in ipairs(model.visible(current)) do
@@ -306,7 +276,6 @@ function M.adopt(state: State, id: string, title: string, view: tty.Viewport)
     M.refresh(state, id)
 end
 
--- drags is whether window id's app declares it takes left drags.
 function M.drags(state: State, id: string): boolean
     for _, instance in ipairs(state.running) do
         if instance.id == id then
@@ -322,8 +291,7 @@ function M.descriptors(apps: {client.App}): {menu.Descriptor}
     return found
 end
 
--- app_dialog_id names an app dialog in the modal: the instance and the
--- request it answers.
+-- Instance and request of an app dialog.
 function M.app_dialog_id(item: client.Dialog): string
     return M.APP_DIALOG .. item.id .. ":" .. item.request_id
 end

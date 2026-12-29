@@ -1,8 +1,5 @@
--- MIT. The node owner's app instances: starting, restoring and reopening
--- them under an attested application membership, opening and closing them,
--- the dialogs and close negotiation they ask the displays for, the bee.app
--- messages they send their broker, and live updates that restart them in
--- place on a changed definition.
+-- MIT. Node owner app instances: start, restore, open, close, dialogs, broker
+-- messages and live restarts.
 local process = require("process")
 local registry = require("registry")
 local tty = require("tty")
@@ -72,8 +69,7 @@ local function start(state: State, id: string, app: string, desktop: string, arg
     return instance, err
 end
 
--- restore reattaches the instances and watchers an upgraded predecessor
--- handed over; monitors belong to the process and survive the upgrade.
+-- Reattaches a predecessor's instances and watchers; monitors survive upgrade.
 function M.restore(state: State, value: unknown): boolean
     if type(value) ~= "table" then return false end
     if type(value.instances) == "table" then
@@ -122,7 +118,7 @@ function M.restore(state: State, value: unknown): boolean
     return true
 end
 
--- reopen starts the instances the node kept when it last ran.
+-- Starts instances kept from the last run.
 function M.reopen(state: State)
     local kept, err = workspaces.instances()
     if not kept then logger:warn("Kept apps unreadable", {error = err}); return end
@@ -137,7 +133,6 @@ function M.reopen(state: State)
     end
 end
 
--- navigate gives a running app the arguments it is opened with again.
 local function navigate(instance: Instance, given: {string})
     process.send(instance.pid, broker.NAVIGATE, {version = 1, instance_id = instance.id, view_id = instance.id,
         execution_generation = 1, launch_token = instance.token, arguments = given})
@@ -147,8 +142,7 @@ local AGENTS = "bee.harness.app:app"
 
 type SessionTarget = {ref: string, node: string, workspace: string, id: string}
 
--- session_target decodes the --session <bs:node:workspace:id> target of an
--- Agents window; returns nil, nil for non-session windows.
+-- Decodes --session <bs:node:workspace:id>; nil for other windows.
 local function session_target(app: string, given: {string}): (SessionTarget?, string?)
     if app ~= AGENTS or given[1] ~= "--session" then return nil, nil end
     local ref = given[2]
@@ -162,9 +156,7 @@ local function session_target(app: string, given: {string}): (SessionTarget?, st
     return {ref = ref, node = sn, workspace = sw, id = sid}, nil
 end
 
--- check_session_desktop enforces at the node owner that a session target
--- belongs to this node, to scope_workspace when scoped, and to the selected
--- desktop's workspace.
+-- A session target belongs to this node, the scope and the desktop's workspace.
 local function check_session_desktop(state: State, target: SessionTarget, desktop: workspaces.Desktop, scope_workspace: string?, verb: string): string?
     if scope_workspace then
         if target.node ~= state.node or target.workspace ~= scope_workspace then
@@ -195,11 +187,8 @@ local function instance_in_scope(instance: Instance?, scope_workspace: string?):
     return instance ~= nil and instance.workspace == scope_workspace and in_scope(instance.desktop, scope_workspace)
 end
 
--- open starts app on desktop; attention marks an app opened to ask for the
--- person, which displays bring forward without taking the keyboard;
--- request names the agent open request that starts it, and a repeated
--- request returns the window the first one opened. fullscreen says the window
--- opens in the full pane.
+-- attention brings it forward without keyboard; a repeated request returns the
+-- first window.
 function M.open(state: State, app: unknown, desktop: unknown, app_args: unknown, attention: boolean?, request: Request?, scope_workspace: string?, fullscreen: boolean?): protocol.Reply
     if type(app) ~= "string" then return protocol.fail("open needs an app id") end
     if type(desktop) ~= "string" then return protocol.fail("open needs a desktop") end
@@ -245,9 +234,7 @@ function M.open(state: State, app: unknown, desktop: unknown, app_args: unknown,
             end
         end
     end
-    -- A session has one viewer: an Agents window already showing this session
-    -- in its workspace is reused and surfaced instead of spawning a duplicate
-    -- window that cannot attach to its terminal.
+    -- A session has one viewer, so an existing window is surfaced.
     if target then
         local existing: Instance? = nil
         for _, running in pairs(state.instances) do
@@ -265,8 +252,7 @@ function M.open(state: State, app: unknown, desktop: unknown, app_args: unknown,
             return protocol.ok(value)
         end
     end
-    -- A singleton app already running on the desktop is the one opened;
-    -- the arguments it is opened with reach it as navigation.
+    -- A running singleton receives the arguments as navigation.
     local definition = application.definition(app)
     if definition and definition.singleton then
         for _, running in pairs(state.instances) do
@@ -309,7 +295,6 @@ function M.stop(state: State, instance: Instance): protocol.Reply
     return protocol.ok({id = instance.id})
 end
 
--- drop_dialog forgets an instance's dialog and tells the displays.
 local function drop_dialog(state: State, instance: Instance)
     if not instance.dialog then return end
     local pending = instance.dialog.confirmation
@@ -323,7 +308,6 @@ local function drop_dialog(state: State, instance: Instance)
     node_state.broadcast(state, {kind = "dialog_closed", id = instance.id})
 end
 
--- show_dialog puts a dialog an app asked for to the displays.
 local function show_dialog(state: State, instance: Instance, dialog: Dialog): (boolean, string?)
     if dialog.kind == "confirm" then
         local review = confirmation.new({workspace_id = instance.workspace, origin = {app_id = instance.app, instance_id = instance.id}})
@@ -338,10 +322,8 @@ local function show_dialog(state: State, instance: Instance, dialog: Dialog): (b
     return true, nil
 end
 
--- close stops an app; an app that negotiates its close is asked first and
--- answers with accept, cancel or a confirmation for the person. force
--- stops it without asking. An agent's close names the agent (opener) and
--- closes only a window that agent's request opened.
+-- A negotiating app answers accept, cancel or confirm; force skips it. An agent
+-- closes only windows its request opened.
 function M.close(state: State, id: unknown, force: unknown, expected_execution: unknown, opener: unknown, scope_workspace: string?): protocol.Reply
     if type(id) ~= "string" then return protocol.fail("close needs an instance id") end
     local instance = state.instances[id]
@@ -371,7 +353,6 @@ function M.close(state: State, id: unknown, force: unknown, expected_execution: 
     return protocol.ok({id = id, closing = true})
 end
 
--- cancel_close tells an app its close was cancelled.
 local function cancel_close(state: State, instance: Instance)
     local request_id = instance.closing
     instance.closing = nil
@@ -385,8 +366,7 @@ local function cancel_close(state: State, instance: Instance)
     end
 end
 
--- app_message applies a bee.app message from an app's own process; one
--- that does not carry the instance's launch token is refused.
+-- Messages need the instance's launch token.
 function M.app_message(state: State, topic: string, from: string, data: unknown)
     local id = state.by_pid[from]
     local instance = id and state.instances[id] or nil
@@ -463,8 +443,7 @@ function M.app_message(state: State, topic: string, from: string, data: unknown)
     end
 end
 
--- answer relays the person's answer to an instance's dialog; it comes from
--- the display that shows the instance's desktop.
+-- The answer comes from the display showing the instance.
 function M.answer(state: State, display: string, args: {[string]: unknown}): protocol.Reply
     local id = args.id
     if type(id) ~= "string" then return protocol.fail("answer needs an instance id") end
@@ -508,8 +487,6 @@ function M.answer(state: State, display: string, args: {[string]: unknown}): pro
     return protocol.ok({id = id})
 end
 
--- move puts a running app on another desktop; displays showing either
--- desktop follow it.
 function M.move(state: State, id: unknown, desktop: unknown, opener: unknown, scope_workspace: string?): protocol.Reply
     if type(id) ~= "string" then return protocol.fail("move needs an instance id") end
     local instance = state.instances[id]
@@ -556,7 +533,7 @@ function M.update_instances(state: State)
         local entry, entry_error = registry.get(instance.app)
         local digest, digest_error = canonical.digest(entry)
         if not entry and errors.is(entry_error, errors.NOT_FOUND) then
-            -- An uninstalled app's window ends; its exit forgets the kept record.
+            -- The exit of an uninstalled app's window forgets its record.
             logger:warn("App uninstalled, its window ends", {id = instance.id, app = instance.app})
             local stopped = M.stop(state, instance)
             if not stopped.ok then logger:error("Uninstalled app not stopped", {id = instance.id, app = instance.app, error = stopped.error}) end
@@ -578,8 +555,6 @@ function M.update_instances(state: State)
     end
 end
 
--- exited forgets a display or an app whose process ended; problem is the
--- error an app failed with.
 function M.exited(state: State, pid: string, problem: string?)
     if state.watchers[pid] then
         state.watchers[pid], state.window_sizes[pid] = nil, nil

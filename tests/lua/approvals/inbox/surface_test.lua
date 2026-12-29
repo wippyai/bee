@@ -212,7 +212,6 @@ local function define_tests()
             local state = model.new({workspace})
             local owner = through(alice)
             local decided = 0
-            -- The owner commits; the answer never arrives.
             local lossy = app_caller.new(function(target: string, request: unknown): (unknown, string?)
                 local raw, err = alice:call(target, request)
                 if target == "bee.approvals.binding:decide" then

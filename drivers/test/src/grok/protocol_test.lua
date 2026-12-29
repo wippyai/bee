@@ -1,6 +1,4 @@
--- MIT. Grok protocol tests: NDJSON streaming-json normalization,
--- auto-started turn/session state, thought reasoning, text accumulation,
--- tool calls and updates, terminal end events, and EOF fallback.
+-- MIT.
 local test = require("test")
 local bounds = require("bounds")
 local protocol = require("protocol")
@@ -24,18 +22,15 @@ local function define_tests()
             test.eq(state.session_id, "session-abc")
             test.eq(#step1.observations, 3)
 
-            -- First observation: session.state
             test.eq(step1.observations[1].type, "session.state")
             local sess_data = assert(bounds.object(step1.observations[1].data))
             test.eq(sess_data.state, "started")
             test.eq(sess_data.resume_ref, "session-abc")
 
-            -- Second observation: turn.signal started
             test.eq(step1.observations[2].type, "turn.signal")
             local turn_data = assert(bounds.object(step1.observations[2].data))
             test.eq(turn_data.phase, "started")
 
-            -- Third observation: text reasoning
             test.eq(step1.observations[3].type, "text")
             local text_data = assert(bounds.object(step1.observations[3].data))
             test.eq(text_data.channel, "reasoning_summary")
@@ -43,7 +38,6 @@ local function define_tests()
             test.eq(text_data.operation, "append")
             test.eq(text_data.text, "Thinking deeply...")
 
-            -- Subsequent envelope does not re-emit session start or turn start
             local step2 = protocol.normalize(state, 2, {type = "thought", data = "Still thinking"})
             test.eq(#step2.observations, 1)
             test.eq(step2.observations[1].type, "text")
@@ -75,7 +69,6 @@ local function define_tests()
                 toolName = "bee__read_file",
                 rawInput = {path = "config.json"},
             })
-            -- First envelope auto-starts (3 observations total)
             local tool_call = call_step.observations[3]
             test.eq(tool_call.type, "tool.call")
             local call_data = assert(bounds.object(tool_call.data))
@@ -84,7 +77,6 @@ local function define_tests()
             local input_content = assert(bounds.object(call_data.input))
             test.is_true((input_content.text):find("config.json", 1, true) ~= nil)
 
-            -- Successful tool result
             local update_ok = protocol.normalize(state, 2, {
                 type = "tool_call_update",
                 toolCallId = "call-001",
@@ -101,7 +93,6 @@ local function define_tests()
             test.eq(ok_content.text, "content of config")
             test.is_nil(ok_data.error)
 
-            -- Failed tool result
             local update_fail = protocol.normalize(state, 3, {
                 type = "tool_call_update",
                 toolCallId = "call-002",
@@ -118,7 +109,6 @@ local function define_tests()
             test.eq(fault.code, "tool_error")
             test.eq(fault.message, "permission denied")
 
-            -- The protocol also uses update frames while work is in progress.
             local update_running = protocol.normalize(state, 4, {
                 type = "tool_call_update",
                 toolCallId = "call-003",
@@ -133,7 +123,6 @@ local function define_tests()
 
         test.it("normalizes usage, available_commands, plan, and error envelopes", function()
             local state = protocol.new(false)
-            -- Usage
             protocol.normalize(state, 1, {
                 type = "usage",
                 input_tokens = 250,
@@ -145,7 +134,6 @@ local function define_tests()
             test.eq(state.usage.output_tokens, 100)
             test.eq(state.usage.cached_tokens, 50)
 
-            -- Commands extension
             local cmd_step = protocol.normalize(state, 2, {
                 type = "available_commands",
                 commands = {"cmd1", "cmd2"},
@@ -155,7 +143,6 @@ local function define_tests()
             local cmd_data = assert(bounds.object(cmd_step.observations[1].data))
             test.eq(cmd_data.event_name, "grok.available_commands")
 
-            -- Plan extension
             local plan_step = protocol.normalize(state, 3, {
                 type = "plan",
                 steps = {{id = 1, desc = "step 1"}},
@@ -165,7 +152,6 @@ local function define_tests()
             local plan_data = assert(bounds.object(plan_step.observations[1].data))
             test.eq(plan_data.event_name, "grok.plan")
 
-            -- Error notice
             local err_step = protocol.normalize(state, 4, {
                 type = "error",
                 message = "Rate limit reached. Try again later.",
@@ -195,14 +181,12 @@ local function define_tests()
             test.eq(end_step.terminal.usage.output_tokens, 200)
             test.is_nil(end_step.terminal.error)
 
-            -- Verify turn ended observation was emitted
             local turn_obs = end_step.observations[1]
             test.eq(turn_obs.type, "turn.signal")
             local turn_data = assert(bounds.object(turn_obs.data))
             test.eq(turn_data.phase, "ended")
             test.eq(turn_data.reported_outcome, "succeeded")
 
-            -- After terminal, envelope emits warning notice
             local after_step = protocol.normalize(state, 3, {type = "text", data = "extra"})
             test.is_nil(after_step.terminal)
             test.eq(#after_step.observations, 1)
@@ -210,14 +194,12 @@ local function define_tests()
             local after_data = assert(bounds.object(after_step.observations[1].data))
             test.eq(after_data.code, "after_terminal")
 
-            -- Finish after terminal is a quiet no-op
             local quiet = protocol.finish(state, 4)
             test.is_nil(quiet.terminal)
             test.eq(#quiet.observations, 0)
         end)
 
         test.it("handles end event with cancelled and failed outcomes", function()
-            -- Cancelled
             local state_cancel = protocol.new(false)
             local cancel_step = protocol.normalize(state_cancel, 1, {
                 type = "end",
@@ -227,7 +209,6 @@ local function define_tests()
             test.not_nil(cancel_step.terminal)
             test.eq(cancel_step.terminal.outcome, "cancelled")
 
-            -- Failed with error status
             local state_fail = protocol.new(false)
             local fail_step = protocol.normalize(state_fail, 1, {
                 type = "end",
@@ -341,7 +322,6 @@ local function define_tests()
             test.not_nil(res1.state)
             test.is_nil(res1.terminal)
 
-            -- Send EOF via handle
             local res2 = normalize.handle({
                 index = 1,
                 state = res1.state,

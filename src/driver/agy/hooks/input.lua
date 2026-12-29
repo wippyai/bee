@@ -1,12 +1,8 @@
--- MIT. Reads an Agy hook's stdin as the Bee hook payload. Tool gates map to
--- tool fields; PreInvocation and Stop carry no prompt or answer, so the turn
--- is read from the conversation transcript, from its end back to the latest
--- prompt, through the placement that owns the session's HOME. The reply is
--- {payload}, {skip = true} for an invocation that holds no new prompt, or
--- {error}. Agy's one Stop hook reports a turn that failed by its error, which
--- is Bee's StopFailure. Its status line reports the agent's state, of which only
--- the state, a pending tool confirmation and the conversation pass: the status
--- payload also carries the account's email, plan and quota.
+-- MIT. Reads an Agy hook's stdin as a Bee payload. Tool gates map to tool fields;
+-- PreInvocation and Stop read the turn from the transcript back to the latest
+-- prompt, through the placement owning HOME. Replies {payload}, {skip = true} or
+-- {error}. A failed Stop is StopFailure. From the status line only state, pending
+-- confirmation and conversation pass, since it carries account data.
 local funcs = require("funcs")
 local json = require("json")
 local bounds = require("bounds")
@@ -50,9 +46,7 @@ local function tool_gate(hook: Object, event: string, conversation: string): Rep
     return {payload = payload}
 end
 
--- lines hands each line of the file to visit, last line first, until visit
--- stops or the file begins. One turn spans at most MAX_TURN_BYTES and one
--- record MAX_LINE_BYTES.
+-- Visits lines last first; bounded by MAX_TURN_BYTES and MAX_LINE_BYTES.
 local function lines(read_chunk: Chunk, size: integer, visit: (string) -> (boolean, string?)): string?
     local pending = ""
     local offset = size
@@ -82,8 +76,7 @@ local function lines(read_chunk: Chunk, size: integer, visit: (string) -> (boole
     end
 end
 
--- reader reads the transcript through the session's placement, which admits
--- only the directories the Agy descriptor declares in hook_files.
+-- Placement admits only the directories Agy declares in hook_files.
 local function reader(attempt_id: string, path: string): Chunk
     return function(offset: integer, length: integer): ({size: integer, data: string}?, string?)
         local reply, call_error = funcs.call(M.HOOK_FILE, {attempt_id = attempt_id, path = path, offset = offset, length = length})

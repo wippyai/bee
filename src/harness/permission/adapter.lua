@@ -1,10 +1,5 @@
--- MIT. The permission exchange adapter: a pinned typed description of how
--- one harness asks for permission mid-run, how the answer is encoded, how
--- the harness acknowledges it and what happens on cancellation. Pure: it
--- decodes definitions, recognizes request events, derives the durable
--- identities the approval owner and the carrier key on, encodes responses
--- and proves from a capture that the harness keeps waiting. Nothing here
--- talks to a thread, an approval owner or a runner.
+-- MIT. The permission exchange adapter: a pinned description of requests, answers,
+-- acknowledgment and cancellation. Pure.
 local vocabulary = require("vocabulary")
 local hash = require("hash")
 local json = require("json")
@@ -25,7 +20,6 @@ local function segments_of(path: string): {string}
     for segment in path:gmatch("[^.]+") do segments[#segments + 1] = segment end
     return segments
 end
--- A field is a dotted path of bounded depth with no empty segment.
 local function field_name(object: vocabulary.Object, name: string, what: string): (string?, string?)
     local value = bounds.id(object[name])
     if not value then return nil, what .. "." .. name .. " is not an identifier" end
@@ -35,7 +29,6 @@ local function field_name(object: vocabulary.Object, name: string, what: string)
     end
     return value, nil
 end
--- Two response paths overlap when one is the other or a prefix of it.
 local function paths_overlap(first: string, second: string): boolean
     local a, b = segments_of(first), segments_of(second)
     local shorter = math.min(#a, #b)
@@ -44,8 +37,6 @@ local function paths_overlap(first: string, second: string): boolean
     end
     return true
 end
--- The envelope crosses a path when a value sits on the path or a segment
--- along it is not an object.
 local function envelope_crosses(envelope: vocabulary.Object, path: string): boolean
     local current: unknown = envelope
     for _, segment in ipairs(segments_of(path)) do
@@ -56,8 +47,7 @@ local function envelope_crosses(envelope: vocabulary.Object, path: string): bool
     end
     return true
 end
--- A request field is a dotted path into the event payload; a response
--- field is a dotted path into the response line.
+-- Request fields are paths into the event payload, response fields into the response line.
 local function lookup(payload: vocabulary.Object, path: string): unknown
     local current: unknown = payload
     for segment in path:gmatch("[^.]+") do
@@ -94,7 +84,7 @@ local function assign(line: vocabulary.Object, path: string, value: unknown): st
     current[segments[#segments]] = value
     return nil
 end
--- decode: an adapter definition is exact; the digest covers all of it.
+-- Exact definition, all covered by the digest.
 function M.decode(adapter_id: string, value: unknown): (vocabulary.Adapter?, string?)
     local object = bounds.object(value)
     if not object then return nil, "adapter must be an object" end
@@ -221,7 +211,7 @@ function M.decode(adapter_id: string, value: unknown): (vocabulary.Adapter?, str
         acknowledgment = acknowledgment, deny_acknowledgment = deny_acknowledgment, cancellation = cancellation, proof_fixture = proof_fixture, digest = sum}
     return decoded, nil
 end
--- pinned: a profile enables the exchange only with this adapter's exact digest.
+-- A profile enables the exchange with this exact digest.
 function M.pinned(adapter: vocabulary.Adapter, exchange: driver_types.PermissionExchange): string?
     if exchange.mode ~= "adapter" then return "the profile does not enable a permission exchange" end
     if exchange.adapter_ref ~= adapter.adapter_id then return "the profile pins adapter " .. tostring(exchange.adapter_ref) .. ", not " .. adapter.adapter_id end
@@ -237,10 +227,7 @@ local function extension_payload(adapter: vocabulary.Adapter, observation: unkno
     if type(payload_json) ~= "string" then return nil end
     return bounds.object(json.decode(payload_json))
 end
--- request: recognizes one permission request in a driver observation and
--- gives it its durable identity: the observation's event key, which the
--- normalizer derives from the envelope position, so a replayed stream
--- names the same request.
+-- The request's identity is the observation's event key, stable across replays.
 function M.request(adapter: vocabulary.Adapter, observation: unknown): (vocabulary.Request?, string?)
     local event = bounds.object(observation)
     if not event then return nil, "observation must be an object" end
@@ -273,9 +260,8 @@ function M.request(adapter: vocabulary.Adapter, observation: unknown): (vocabula
     end
     return {permission_request_id = event_key, correlation_id = correlation_id, acknowledgment_id = acknowledgment_id, tool_name = tool_name, input_digest = input_digest, input = input, prompt = prompt}, nil
 end
--- admit_pending: two simultaneously pending requests with one correlation
--- id cannot be told apart by the response protocol, so the second is
--- refused rather than merged into the first.
+-- Two pending requests with one correlation id are indistinguishable, so the
+-- second is refused.
 function M.admit_pending(pending: {vocabulary.Request}, request: vocabulary.Request): (boolean, string?)
     for _, waiting in ipairs(pending) do
         if waiting.permission_request_id == request.permission_request_id then return true, nil end
@@ -285,9 +271,7 @@ function M.admit_pending(pending: {vocabulary.Request}, request: vocabulary.Requ
     end
     return true, nil
 end
--- proposal: the approval binds the attempt plan and the durable permission
--- request identity; the carrier epoch is execution fencing, never part of
--- the proposal.
+-- The approval binds attempt plan and request identity; the carrier epoch only fences.
 function M.proposal(adapter: vocabulary.Adapter, attempt: vocabulary.Attempt, request: vocabulary.Request): vocabulary.Object
     return {kind = "attempt", ref = attempt.attempt_id, revision = attempt.plan_digest, action_id = attempt.action_id, input_digest = request.input_digest,
         payload = {adapter_ref = adapter.adapter_id, adapter_digest = adapter.digest, permission_request_id = request.permission_request_id,
@@ -297,10 +281,8 @@ local function keyed(prefix: string, identity: vocabulary.Identity): string
     local sum = hash.sha256(prefix .. "\n" .. identity.owner_id .. "\n" .. identity.attempt_id .. "\n" .. identity.permission_request_id)
     return prefix .. "-" .. tostring(sum)
 end
--- The deterministic identities: the approval idempotency key the carrier
--- checkpoints before asking, the effect key consumption reserves, and the
--- one write id the response goes out under. Harness correlation ids can
--- repeat, so every key is qualified by owner, attempt and request.
+-- Keys for approval, effect and write, qualified by owner, attempt and request
+-- since correlation ids repeat.
 function M.idempotency_key(identity: vocabulary.Identity): string
     return keyed("permission-request", identity)
 end
@@ -330,7 +312,7 @@ local function encode_response(adapter: vocabulary.Adapter, request: vocabulary.
     if not encoded then return nil, encode_error end
     return encoded .. "\n", nil
 end
--- allow and deny: one JSON line each, exactly the adapter's response shape.
+-- One JSON line each in the adapter's response shape.
 function M.allow(adapter: vocabulary.Adapter, request: vocabulary.Request, response: unknown): (string?, string?)
     return encode_response(adapter, request, adapter.response.allow_value, nil, response)
 end
@@ -345,9 +327,7 @@ local function is_terminal(observation: unknown): boolean
     if event.type == "turn.signal" and data.phase == "ended" then return true end
     return false
 end
--- acknowledged: whether an observation after the response carries the
--- request's correlation back in the adapter's named observation and field;
--- continued_output accepts any non-terminal observation and claims no more.
+-- continued_output accepts any non-terminal observation.
 function M.acknowledged(adapter: vocabulary.Adapter, request: vocabulary.Request, observation: unknown): boolean
     local event = bounds.object(observation)
     if not event then return false end
@@ -365,10 +345,7 @@ function M.acknowledged(adapter: vocabulary.Adapter, request: vocabulary.Request
     end
     return not is_terminal(observation)
 end
--- deny_acknowledged: whether an observation is the terminal denial the
--- adapter names, correlated to the request where the adapter names a
--- correlation field; false for every adapter whose denial handling is
--- unproven.
+-- False for adapters with unproven denial handling.
 function M.deny_acknowledged(adapter: vocabulary.Adapter, request: vocabulary.Request, observation: unknown): boolean
     if adapter.deny_acknowledgment.mode ~= "terminal_denial" then return false end
     local event = bounds.object(observation)
@@ -379,17 +356,11 @@ function M.deny_acknowledged(adapter: vocabulary.Adapter, request: vocabulary.Re
     if correlation_field then return lookup(data, correlation_field) == request.acknowledgment_id end
     return true
 end
--- identity: the tuple every permission key is derived from.
 function M.identity(owner_id: string, attempt_id: string, permission_request_id: string): vocabulary.Identity
     return {owner_id = owner_id, attempt_id = attempt_id, permission_request_id = permission_request_id}
 end
--- transcript_consistent: a transcript is consistent with a continuing
--- exchange when the request appears, nothing terminal follows it before the
--- response position, and an acknowledgment follows. This is transcript
--- consistency only: it does not show that the response was written to the
--- child or that the harness acted on it. Interactive acceptance is proven
--- by a live fixture runner that records the input-write boundary and the
--- correlated continuation, and is recorded by a host acceptance record.
+-- Request present, nothing terminal before the response, acknowledgment after.
+-- Live acceptance is proven by a fixture runner and a host record.
 function M.transcript_consistent(adapter: vocabulary.Adapter, observations: {unknown}, response_after: integer): (vocabulary.Request?, string?)
     local request: vocabulary.Request? = nil
     local request_index = 0
@@ -414,10 +385,7 @@ function M.transcript_consistent(adapter: vocabulary.Adapter, observations: {unk
     end
     return nil, "the transcript shows no acknowledgment after the response"
 end
--- outcome: what the carrier does with a decision that arrives while the
--- exchange may or may not still be waiting. Nothing is sent after the
--- attempt settled; an approved decision left unused reaches its own
--- consumption deadline and its history stays as decided.
+-- Nothing is sent after settlement; an unused approval expires.
 function M.outcome(adapter: vocabulary.Adapter, decision: string, waiting: boolean, settled: boolean): string
     if settled then return "none" end
     if decision == "approved" then

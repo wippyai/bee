@@ -1,8 +1,6 @@
--- MIT. Typed Antigravity CLI (agy) configuration delivery under an empty callee scope.
--- Agy accepts no host provider configuration. Gateway tools and command hooks
--- are rendered as safe-relative user-level configuration files of the private
--- HOME the profile declares. Command hooks use the host-selected Bee
--- executable and return admitted permission gate decisions.
+-- MIT. Agy configuration delivery under an empty callee scope: gateway tools and
+-- command hooks as files of the private HOME. Command hooks use the host's Bee
+-- executable and return permission decisions.
 local configure_protocol_types = require("configure_protocol_types")
 local hash = require("hash")
 local canonical = require("canonical")
@@ -50,8 +48,7 @@ end
 M.STATUS_REVISION = "bee.agy-status@1"
 M.SETTINGS_PATH = ".gemini/antigravity-cli/settings.json"
 
--- Agy reports its state through its status line command, which it runs when the
--- state changes; its own line stays beside it. The command writes nothing.
+-- Agy runs its status line command on state changes; the command only reports.
 function M.status_file(gateway: configure_protocol_types.GatewayInput): (configure_protocol_types.Configuration?, string?)
     local executable = gateway.hook_command
     if not executable then return nil, "agy status reports require the host-selected hook command" end
@@ -67,7 +64,7 @@ function M.status_file(gateway: configure_protocol_types.GatewayInput): (configu
         provider_ref = configure_protocol.GATEWAY_PROVIDER_REF}, nil
 end
 
--- Agy uses matcher groups for tool events and flat entries for Stop.
+-- Matcher groups for tool events, flat entries for Stop.
 function M.hooks_file(gateway: configure_protocol_types.GatewayInput): (configure_protocol_types.Configuration?, string?)
     local executable = gateway.hook_command
     if not executable then return nil, "agy hooks require the host-selected hook command" end
@@ -75,7 +72,7 @@ function M.hooks_file(gateway: configure_protocol_types.GatewayInput): (configur
     if not hook_token then return nil, "agy hooks require a separate hook credential environment" end
     local selected: {[string]: unknown} = {}
     for _, event in ipairs(gateway.hooks) do
-        -- The status line declares Status; Agy has no hook for it.
+        -- Status comes from the status line.
         if event == "Status" then goto continue end
         if event ~= "SessionStart" and event ~= "UserPromptSubmit" and event ~= "PreToolUse" and event ~= "PostToolUse" and event ~= "Stop" and event ~= "PermissionRequest" then
             return nil, "agy does not support gateway hook event " .. event

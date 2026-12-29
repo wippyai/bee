@@ -1,9 +1,4 @@
--- MIT. A test app on the bee.app SDK: it announces itself ready to negotiate
--- its close and titles itself from its launch; it answers a close as its
--- first argument says (accept, cancel or confirm), asks the query its second
--- argument names, checkpoints its third, navigates to itself when its fourth
--- says so, and shows on its screen what it got
--- back and any navigation it receives.
+-- MIT.
 local tty = require("tty")
 local process = require("process")
 local channel = require("channel")

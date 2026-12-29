@@ -1,6 +1,4 @@
 -- SPDX-License-Identifier: MIT
--- A file grant never reaches Bee's own state, by a link into it or through a
--- folder that holds it.
 local test = require("test")
 local bounds = require("bounds")
 local json = require("json")
@@ -57,8 +55,6 @@ local function refusal(folder: Object, subpath: string, writable: boolean): stri
     return materialize.private_refusal({volume}, {})
 end
 
--- remove drops a case's workspace folder, and the folder beside the suites
--- once it holds no other.
 local function remove(path: string, beside: string)
     shell("rm -rf " .. quote.posix(path) .. " && { rmdir " .. quote.posix(beside) .. " 2>/dev/null || true; }")
 end
@@ -69,7 +65,6 @@ local function define_tests()
         test.it("refuses a volume in the state folder, through a link and around it", function()
             local state = state_folder()
             local project = assert(state:match("^(.*)/[^/]+$"))
-            -- The folder the node runs in holds the state folder.
             local holder = {data = {directory = project}}
             test.contains(tostring(materialize.private_refusal({holder}, {})), "private state")
             shell("mkdir -p " .. quote.posix(project .. "/private-grant/notes")
@@ -90,8 +85,7 @@ local function define_tests()
             local beside = assert(shell("pwd -P"):match("^(.-)/%.wippy/")) .. "/fixture-folders"
             local folder = beside .. "/physical-" .. tostring(process.pid()):gsub("[^%w]", "")
             shell("mkdir -p " .. quote.posix(folder) .. " && ln -sfn " .. quote.line({state .. "/placement", folder .. "/inner"}))
-            -- On this machine the path names the state folder; read lexically
-            -- it names the folder that holds the link.
+            -- This path names the state folder physically; lexically it names the link's folder.
             local added, refused = client.call(assert(system.node.id()), "workspace_add", {path = folder .. "/inner/..", label = "physical"})
             remove(folder, beside)
             test.is_nil(added)
@@ -174,7 +168,6 @@ local function define_tests()
             harness.close_presented(before)
             harness.value(harness.library(workspace, {operation = "remove", slot = OVERLAY}))
             if created then
-                -- The node's desktops are as the case found them.
                 assert(client.call(node, "watch", {}))
                 assert(desktops.close(assert(desktop)))
                 assert(client.call(node, "leave", {}))
@@ -193,8 +186,6 @@ local function define_tests()
                 entries("process.exec", {command = "make", directory = "cmd"}), "1"))
             test.eq(harness.settle(author, OVERLAY, workspace, requested, "1").phase, "installed")
             harness.close_presented(before)
-            -- The installed version is also the one to go back to, so the
-            -- command admits it again against its command folder.
             local slot: admission.Slot = {workspace = workspace, name = OVERLAY}
             local installed = assert((store.get_install(slot)))
             local first = assert(installed.applied_digest)
@@ -224,11 +215,9 @@ local function define_tests()
         end)
         test.it("asks no approval for an application whose granted folder leads into the state folder", function()
             local state = state_folder()
-            -- A workspace folder outside every state folder, beside the suites.
             local beside = assert(shell("pwd -P"):match("^(.-)/%.wippy/")) .. "/fixture-folders"
             local workspace, path = harness.isolated(OVERLAY, beside)
-            -- A relative link stays inside the machine root, so only the
-            -- private folder rule stands between the volume and the state.
+            -- A relative link stays inside the machine root, so only the private folder rule guards the state.
             local climb = path:gsub("/[^/]+", "../"):gsub("%.%./$", "..")
             shell("mkdir -p " .. quote.posix(path) .. " && ln -s " .. quote.line({climb .. state, path .. "/cmd"}))
             local author = harness.author(workspace, OVERLAY)

@@ -1,5 +1,5 @@
--- MIT. Sessions as a short list: each session's title and state, then its
--- last reply. Opening one shows its live terminal.
+-- MIT. Sessions as a short list of title, state and last reply. Opening one shows
+-- its live terminal.
 local frame = require("frame")
 local appearance = require("appearance")
 local text = require("text")
@@ -9,15 +9,12 @@ local agents = require("agents")
 local profiles = require("profiles")
 local M = {}
 type Frame = {rows: {string}, hits: {frame.Hit}, controls: frame.Controls?, capacity: integer}
--- The footer names only keys the buttons above it do not show; help lists
--- them all.
+-- The footer names keys the buttons above omit; help lists all.
 local HINTS = frame.hints({{key = "Esc", verb = "back"}})
 local LIST_HINTS = frame.hints({{key = "E", verb = "rename"}, {key = "X", verb = "close"}, {key = "D", verb = "delete"}, {key = "Esc", verb = "back"}})
 local MORE = frame.hints({{key = "Enter", verb = "open"}, {key = "Ctrl+D", verb = "details"}, {key = "N", verb = "start agent"}, {key = "X", verb = "close"}, {key = "D", verb = "delete"}, {key = "E", verb = "rename"}, {key = "↑↓", verb = "select"},
     {key = "W", verb = "this workspace or all"}, {key = "C", verb = "closed sessions"}, {key = "R", verb = "refresh"}, {key = "A", verb = "agent allowances"}})
 
--- actions are what a session row offers on a right click or Shift+F10, in
--- the session list and in an open session's sidebar.
 function M.actions(item: protocol.SessionSnapshot): {frame.Button}
     local controlled = agents.controls(item.node, item.peer_scope)
     return {
@@ -29,7 +26,6 @@ function M.actions(item: protocol.SessionSnapshot): {frame.Button}
     }
 end
 
--- state names what the session is doing in words a person reads at a glance.
 local function state(item: protocol.SessionSnapshot, wait: agents.Wait?): string
     local base: string
     if item.lifecycle == "closed" then base = "closed"
@@ -59,8 +55,7 @@ local function detail_line(item: protocol.SessionSnapshot, workspace: agents.Wor
     return table.concat(parts, " · ")
 end
 
--- notice_lines is the message as the rows it takes over the footer, wrapped to
--- the window and at most half of it.
+-- The message as footer rows, wrapped and capped at half the window.
 function M.notice_lines(width: integer, height: integer, message: string): {string}
     if message == "" then return {} end
     local rows: {string} = {}
@@ -71,7 +66,6 @@ function M.notice_lines(width: integer, height: integer, message: string): {stri
     end
     return rows
 end
--- notice draws the message's rows over the footer.
 function M.notice(painter: frame.Painter, message: string)
     if painter.height < 6 then return end
     local rows = M.notice_lines(painter.width, painter.height, message)
@@ -115,8 +109,6 @@ function M.draw(width: integer, height: integer, preferences: appearance.Prefere
     frame.footer(painter, "", #rows > 0 and LIST_HINTS or HINTS, MORE, buttons)
     return {rows = frame.rows(painter), hits = painter.hits, controls = painter.controls, capacity = window.capacity}
 end
--- details draws one listed session: what it is, where it runs and the
--- access its agent holds on other bees.
 function M.details(width: integer, height: integer, preferences: appearance.Preferences, item: protocol.SessionSnapshot, access: {string}?, profile: string?, wait: agents.Wait?): frame.View
     local painter = frame.new(width, height, preferences)
     frame.header(painter, "SESSION DETAILS", agents.label(item.provider, item.title))

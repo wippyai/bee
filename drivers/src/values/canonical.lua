@@ -1,6 +1,5 @@
--- MIT. Canonical JSON for plain Lua values: sorted keys, no whitespace, and
--- an optional byte budget enforced before each encoded fragment is allocated.
--- Empty tables retain the runtime JSON module's list-or-map shape.
+-- MIT. Canonical JSON with sorted keys, no spaces and a byte budget checked before
+-- each fragment; empty tables keep their list-or-map shape.
 local json = require("json")
 local hash = require("hash")
 local M = {}
@@ -104,10 +103,7 @@ local function encode_value(value: unknown, depth: integer, maximum_depth: integ
     return true, nil
 end
 
--- A fresh empty table with the list-or-map shape of an empty value; any
--- other value yields an empty list.
--- empty_like returns an empty table that encodes with the JSON shape of an
--- empty value: {} for an object, [] otherwise. table.create carries the shape
+-- An empty table encoding as {} for an object and [] otherwise.
 -- hint; the table holds no entries, so it types as an empty map.
 function M.empty_like(value: unknown): {[string]: unknown}
     if type(value) == "table" and next(value) == nil then

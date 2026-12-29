@@ -1,6 +1,4 @@
--- MIT. How a carrier takes up a recorded attempt and how it lets go of one:
--- the claim, its gateway binding, first turn and checkpoint, the start of its
--- child, and the records that end it.
+-- MIT. How a carrier takes up a recorded attempt and lets go of one.
 local stream_json = require("stream_json")
 local placement_types = require("placement_types")
 local checkpoint = require("checkpoint")
@@ -17,15 +15,13 @@ type Fault = {code: string, message: string, retryable: boolean}
 local must = part_output.must
 local step = part_output.step
 local M = {}
--- Thread operations of the open sequence key on the attempt and the step,
--- so a start retried after an ambiguous failure replays the same records
--- instead of creating a second turn.
+-- Thread operations of the open sequence key on attempt and step, so a retried
+-- start replays.
 local function thread_call(io: IO, spec: Spec, operation: string, step_key: string, fields: Object): (unknown, string?)
     fields.thread_id, fields.attempt_id = spec.thread_id, spec.attempt_id
     fields.idempotency_key = "launch:" .. spec.attempt_id .. ":" .. step_key
     return must(io, part_output.THREADS .. ":" .. operation, fields)
 end
--- continued is what a carrier works with, from what the one before it stored.
 local function continued(spec: Spec, claim: checkpoint.Claim): Session
     local point = claim.checkpoint or checkpoint.new()
     local decoder = stream_json.new(part_output.MAX_FRAME_BYTES)
@@ -38,8 +34,6 @@ local function continued(spec: Spec, claim: checkpoint.Claim): Session
         output = point.output or "open", pending_hint = nil, stderr_sequence = 0, last_sequence = {stdout = point.consumed.stdout, stderr = point.consumed.stderr}, held_from = nil,
         dropping_stdout = point.dropping_stdout == true}
 end
--- take makes this process the attempt's carrier under a new epoch, which
--- fences the one before it.
 function M.take(io: IO, spec: Spec, step_key: string): (Session?, string?)
     local value, claim_error = thread_call(io, spec, "claim", step_key, {})
     if claim_error then return nil, claim_error end
@@ -48,18 +42,14 @@ function M.take(io: IO, spec: Spec, step_key: string): (Session?, string?)
     step(io, "claimed")
     return continued(spec, claim), nil
 end
--- claim is the first take of a recorded attempt. One the thread refuses to
--- this process is ended, since nothing else will carry it.
+-- The first take of a recorded attempt; a refused one is ended.
 function M.claim(io: IO, spec: Spec): (Session?, string?)
     local session, unclaimed = M.take(io, spec, "claim")
     if not session then part_placement.stop(io, spec) end
     return session, unclaimed
 end
--- bind gives an attempt whose child does not exist what it starts with: a
--- gateway binding under this epoch, the turn of a structured agent, a
--- checkpoint naming both, and this process as the recipient of its output. It
--- answers with why it could not; the attempt is then claimed and unbound, and
--- the caller abandons it.
+-- Gives an unstarted attempt its binding, turn, checkpoint and output recipient;
+-- returns the failure for the caller to abandon.
 function M.bind(io: IO, session: Session, first: {Object}): string?
     local spec = session.spec
     local binding, gateway_error = part_gateway.admit(io, spec, session.epoch)
@@ -79,7 +69,6 @@ function M.bind(io: IO, session: Session, first: {Object}): string?
     step(io, "attached")
     return nil
 end
--- ran says on the thread, once, that the child runs.
 function M.ran(io: IO, session: Session): string?
     if session.attempt_started then return nil end
     local spec = session.spec
@@ -90,7 +79,6 @@ function M.ran(io: IO, session: Session): string?
     step(io, "attempt_started")
     return nil
 end
--- started takes into the session what placement says of the child.
 function M.started(io: IO, session: Session, attempt: placement_types.Attempt): string?
     session.placement_state, session.start_failure, session.start_cancelled = attempt.execution_state, attempt.start_failure, attempt.start_cancelled
     if attempt.start_cancelled or attempt.start_failure then return nil end
@@ -102,14 +90,12 @@ function M.observed(io: IO, session: Session, attempt: placement_types.Attempt):
         {placement_attempt_id = attempt.attempt_id, execution_state = attempt.execution_state, cleanup_state = attempt.cleanup_state,
             exit_source = attempt.exit_source, start_failure = attempt.start_failure, evidence_count = attempt.evidence_count, capability = attempt.capability})})
 end
--- receipt ends the attempt on its thread. An epoch ends an attempt once, so a
--- repeated one replays.
+-- An epoch ends an attempt once, so a repeat replays.
 function M.receipt(session: Session, outcome: Outcome, fault: Fault?): Object
     local spec = session.spec
     return {thread_id = spec.thread_id, idempotency_key = "launch:" .. spec.attempt_id .. ":receipt:" .. tostring(session.epoch), action_id = spec.action_id,
         attempt_id = spec.attempt_id, carrier_epoch = session.epoch, receipt = {scope = "attempt", outcome = outcome, evidence_refs = {}, error = fault}}
 end
--- settle ends the attempt's open turn and then the attempt.
 function M.settle(io: IO, session: Session, outcome: Outcome, fault: Fault?, usage: unknown?): string?
     local spec = session.spec
     if session.turn_open then
@@ -122,13 +108,10 @@ function M.settle(io: IO, session: Session, outcome: Outcome, fault: Fault?, usa
     local _, receipt_error = must(io, part_output.THREADS .. ":receipt", M.receipt(session, outcome, fault))
     return receipt_error
 end
--- never_ran is whether an attempt ended without a child.
 function M.never_ran(attempt: placement_types.Attempt): boolean
     return attempt.start_failure ~= nil or attempt.start_cancelled == true
 end
--- abandon ends a claimed attempt this process will not carry, and says how it
--- ended. Its stop decides: an attempt whose child never existed failed, and
--- of any other nothing is known.
+-- Ends a claimed attempt: an unstarted child failed, otherwise unknown.
 function M.abandon(io: IO, session: Session, reason: string): string
     local spec = session.spec
     local attempt, stop_error = part_placement.stop(io, spec)

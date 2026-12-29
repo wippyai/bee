@@ -1,6 +1,4 @@
--- MIT. The MCP protocol library, pure: strict JSON-RPC decoding, a closed
--- tool catalog filtered by the binding, bounded tool arguments with the
--- transport budget, and binding validity under an epoch.
+-- MIT.
 local test = require("test")
 local principals = require("principals")
 local bounds = require("bounds")
@@ -63,8 +61,7 @@ local function define_tests()
             test.is_true(unknown:find("session with operation read", 1, true) ~= nil, unknown)
         end)
         test.it("lists every tool with an input schema whose properties are a JSON object", function()
-            -- A client validates tools/list as a whole: one schema whose
-            -- properties arrive as a list makes it drop every tool.
+            -- A client drops every tool when one schema encodes properties as a list.
             local names: {string} = {}
             for _, tool in ipairs(mcp.TOOLS) do names[#names + 1] = tool.name end
             local listed = principals.objects(mcp.list(names).tools)
@@ -383,8 +380,7 @@ local function define_tests()
         test.it("admits bounded full workspace sources while retaining body and owner protocol limits", function()
             test.eq(tool_arguments.MAX_WORKSPACE_TEXT_BYTES, 65536)
             test.eq(tool_arguments.MAX_WORKSPACE_BASE64_BYTES, 87384)
-            -- The HTTP adapter applies this whole-request limit through http.request(max_body=...).
-            -- It leaves room for JSON escaping a full 64 KiB text value while bounding its envelope.
+            -- The whole-request limit leaves room for JSON escaping of a 64 KiB text value.
 
             local workspace_tools = principals.objects(mcp.list({"overlay"}).tools)
             local input_schema = assert(bounds.object(workspace_tools[1].inputSchema))
@@ -414,8 +410,7 @@ local function define_tests()
                 result_digest = string.rep("a", 64), content = "more"}})
             test.eq(append and append.offset, 65536)
 
-            -- 65,536 zero bytes in canonical padded base64 exercise the existing
-            -- Governance decoder at the MCP allowance's exact decoded boundary.
+            -- 65,536 zero bytes in padded base64 hit the decoded boundary.
             local full_base64 = string.rep("A", tool_arguments.MAX_WORKSPACE_BASE64_BYTES - 2) .. "=="
             local binary = tool_arguments.overlay_arguments({arguments = {operation = "put", overlay_id = "research-candidate",
                 expected_revision = 5, idempotency_key = "max-binary", path = "assets/full.bin", content_base64 = full_base64}})
@@ -423,8 +418,7 @@ local function define_tests()
             local _, invalid_base64 = tool_arguments.overlay_arguments({arguments = {operation = "put", overlay_id = "research-candidate",
                 expected_revision = 6, idempotency_key = "invalid-binary", path = "assets/invalid.bin", content_base64 = "!!!!"}})
             test.eq(invalid_base64, "invalid base64 content")
-            -- A valid unpadded value at the encoded-length cap can decode to
-            -- 65,538 bytes, so the MCP boundary checks decoded bytes as well.
+            -- An unpadded value at the encoded cap can decode to 65,538 bytes, so decoded bytes are checked.
             local _, oversized_decoded = tool_arguments.overlay_arguments({arguments = {operation = "put", overlay_id = "research-candidate",
                 expected_revision = 7, idempotency_key = "oversized-decoded", path = "assets/too-large.bin",
                 content_base64 = string.rep("A", tool_arguments.MAX_WORKSPACE_BASE64_BYTES)}})
@@ -538,8 +532,6 @@ local function define_tests()
             test.eq(#(principals.strings(publish_schema.required)), 2)
             local publish_request = tool_arguments.publish_arguments({arguments = {workspace_id = "ws", source_overlay_id = "src", version = "1.0.1"}})
             test.eq(publish_request and publish_request.operation, "publish")
-            -- An omitted destination is the binding's own workspace; the
-            -- bound-workspace check below still refuses any other.
             local defaulted_publish = tool_arguments.publish_arguments({arguments = {source_overlay_id = "src", version = "1.0.1"}}, "ws")
             test.eq(defaulted_publish and defaulted_publish.workspace_id, "ws")
             local _, unbound_publish = tool_arguments.publish_arguments({arguments = {source_overlay_id = "src", version = "1.0.1"}}, nil)
@@ -555,8 +547,6 @@ local function define_tests()
             test.eq(publish_smuggle, "unknown field operation")
             local _, publish_workspace = tool_arguments.publish_arguments({arguments = {workspace_id = "ws", source_workspace = "src", version = "1.0.1"}})
             test.eq(publish_workspace, "unknown field source_workspace")
-            -- The destination is the binding's own workspace: a request may
-            -- restate it, never name another, and an unbound subject names none.
             local bound_workspace = string.rep("a", 32)
             test.is_nil(tool_arguments.bound_workspace({workspace_id = bound_workspace}, bound_workspace))
             test.contains(tostring(tool_arguments.bound_workspace({workspace_id = string.rep("b", 32)}, bound_workspace)), "this binding's workspace")
@@ -582,8 +572,6 @@ local function define_tests()
             test.eq(non_object_read, "arguments must be an object")
             local _, array_read = tool_arguments.read_arguments({arguments = {"cursor", 5}})
             test.eq(array_read, "arguments must be an object")
-            -- Attempt and context scope isolation: callers cannot supply cross-attempt
-            -- identifiers or context fields in tool arguments to escape their binding.
             local _, thread_override = tool_arguments.read_arguments({arguments = {cursor = 0, thread_id = "other-thread"}})
             test.eq(thread_override, "unknown field thread_id")
             local _, attempt_override = tool_arguments.read_arguments({arguments = {cursor = 0, attempt_id = "other-attempt"}})
@@ -684,14 +672,13 @@ local function define_tests()
         end)
         test.it("holds a binding valid only under its epoch, before expiry and until revoked", function()
             local binding: gateway.Binding = {binding_id = "b", subject = "s", action_id = "a", attempt_id = "t", thread_id = "th", owner_incarnation = 1, carrier_epoch = 1, credential_generation = 1,
-                tools = {"thread_read"}, hooks = {}, epoch = 2, expires_at = "2999-01-01T00:00:00.000Z", revoked = false, sealed = false, placement_backed = false, attempt_stopped = false, workspace_name = "a"}
+                tools = {"thread_read"}, hooks = {}, epoch = 2, expires_at = "2999-01-01T00:00:00.000Z", revoked = false, sealed = false, placement_backed = false, attempt_stopped = false, workspace_id = string.rep("c", 32), workspace_name = "a"}
             local ok = gateway.valid(binding, {epoch = 2, restarts = 0})
             test.is_true(ok)
             local _, epoch = gateway.valid(binding, {epoch = 3, restarts = 0})
             test.eq(epoch, "binding belongs to an earlier listener epoch")
             local _, earlier_epoch = gateway.valid(binding, {epoch = 1, restarts = 0})
             test.eq(earlier_epoch, "binding belongs to an earlier listener epoch")
-            -- Listener service restarts alone do not invalidate persistent bindings.
             local ok_restarted = gateway.valid(binding, {epoch = 2, restarts = 4})
             test.is_true(ok_restarted)
             binding.expires_at = "2000-01-01T00:00:00.000Z"
@@ -714,7 +701,7 @@ local function define_tests()
         end)
         test.it("does not fence a binding that carries no listener epoch, yet honors expiry and revocation", function()
             local binding: gateway.Binding = {binding_id = "b", subject = "s", action_id = "a", attempt_id = "t", thread_id = "th", owner_incarnation = 1, carrier_epoch = 1, credential_generation = 1,
-                tools = {"thread_read"}, hooks = {}, epoch = 0, expires_at = "2999-01-01T00:00:00.000Z", revoked = false, sealed = false, placement_backed = false, attempt_stopped = false, workspace_name = "a"}
+                tools = {"thread_read"}, hooks = {}, epoch = 0, expires_at = "2999-01-01T00:00:00.000Z", revoked = false, sealed = false, placement_backed = false, attempt_stopped = false, workspace_id = string.rep("c", 32), workspace_name = "a"}
             test.is_true((gateway.valid(binding, {epoch = 9, restarts = 3})))
             binding.expires_at = "2000-01-01T00:00:00.000Z"
             local _, expired = gateway.valid(binding, {epoch = 9, restarts = 0})

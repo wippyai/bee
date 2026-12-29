@@ -1,6 +1,4 @@
 -- SPDX-License-Identifier: MIT
--- A state folder, whatever its name, is recognised from every spelling that
--- leads to it or around it.
 local test = require("test")
 local exec = require("exec")
 local env = require("env")
@@ -22,7 +20,6 @@ local function shell(command: string): string
     return tostring(output or "")
 end
 
--- A project folder holding a state folder, with links that lead into it.
 local function project(state: string): string
     local base = shell("pwd -P"):gsub("\n$", "") .. "/private-paths/" .. assert(uuid.v7())
     local root = base .. "/project"
@@ -70,10 +67,8 @@ local function define_tests()
                 local held = plan(root, {folder, folder .. "/sessions"})
                 test.is_true(held.allowed)
                 test.eq(table.concat(assert(held.masks), ","), state)
-                -- A private folder deeper inside Bee's own folder is hidden with it.
                 local deeper = plan(root, {folder .. "/sessions"})
                 test.eq(table.concat(assert(deeper.masks), ","), state)
-                -- A private folder under a folder of the person's moves with it.
                 local nested = plan((root:gsub("/project$", "")), {folder})
                 test.is_false(nested.allowed)
                 test.contains(tostring(nested.reason), "cannot be hidden")

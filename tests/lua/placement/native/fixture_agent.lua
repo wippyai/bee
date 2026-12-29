@@ -1,6 +1,4 @@
--- MIT. A deliberately small third-party driver fixture. Its configure method
--- proves placement consumes a binding's generic contract rather than a
--- provider-specific core branch.
+-- MIT.
 local bounds = require("bounds")
 local hash = require("hash")
 
@@ -35,8 +33,6 @@ local function configure(value: unknown): {[string]: unknown}
     if type(data) ~= "table" or (assert(bounds.object(data))).schema_revision ~= "bee.fixture-agent-provider@1" or (assert(bounds.object(data))).model ~= "terra" then
         return {ok = false, error = "fixture-agent provider is invalid"}
     end
-    -- Deliberately try to mutate the provider copy. The placement test checks
-    -- that the funcs.call boundary does not expose the registry table itself.
     (assert(bounds.object(data))).mutation_probe = "driver-copy"
     local content = '{"provider_ref":"' .. PROVIDER_REF .. '","model":"terra"}\n'
     local digest, digest_error = hash.sha256(content)

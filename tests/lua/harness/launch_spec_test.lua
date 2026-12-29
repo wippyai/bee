@@ -1,4 +1,4 @@
--- MIT. Spec launch behaviour.
+-- MIT.
 local test = require("test")
 local tty = require("tty")
 local principals = require("principals")
@@ -212,7 +212,6 @@ local function define_tests()
                 local ceiling = bounds.ids(restored.trait_ceiling, true)
                 test.not_nil(ceiling, "restore must retain the spawning parent's ceiling")
                 test.is_true(not bounds.member("bee.tests.memory:outside", assert(ceiling)))
-                -- The window ends by itself once its child has; one still open is ended here.
                 local window = "bee.session.window/" .. tostring(snapshot.session)
                 local lifecycle = assert(process.events())
                 local owner = process.registry.lookup(window)

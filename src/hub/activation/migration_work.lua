@@ -1,6 +1,5 @@
--- MIT. A private, measured migration receipt captured from one Hub plan.
--- This module only carries definitions across publication/recovery; execution
--- remains owned by the host migration runner and package functions.
+-- MIT. A private measured migration receipt of one Hub plan; execution stays with
+-- the host runner and package functions.
 local bounds = require("bounds")
 local limits = require("limits")
 local canonical = require("canonical")
@@ -202,8 +201,7 @@ function M.capture(prepared: plan.Prepared): (Work?, string?)
     return work, nil
 end
 
--- definitions lists migrations of a plan with everything they import that the
--- plan's packages bring, so they can run before the packages are installed.
+-- The plan's migrations with their brought imports, runnable before install.
 function M.definitions(prepared: plan.Prepared, ids: {string}): {plan.Entry}
     local carried: {[string]: plan.Entry} = {}
     for _, package in ipairs(prepared.resolved.packages) do for _, entry in ipairs(package.entries) do carried[entry.id] = entry end end
@@ -231,7 +229,6 @@ function M.definitions(prepared: plan.Prepared, ids: {string}): {plan.Entry}
     return result
 end
 
--- applied reports every migration of the work as run on its database.
 function M.applied(work: Work): {migrations.Row}
     local rows: {migrations.Row} = {}
     for _, entry in ipairs(work.entries) do
@@ -240,8 +237,8 @@ function M.applied(work: Work): {migrations.Row}
     return rows
 end
 
--- Capture the definitions of the databases a rollback changes too: replacing a
--- resource must not turn recovery into a skip against a different, empty one.
+-- Captures databases a rollback changes, so a replaced resource cannot make
+-- recovery skip against an empty one.
 local function capture_databases(work: Work, state: unknown): (Work?, string?)
     local snapshot = bounds.object(state)
     if not snapshot then return nil, "invalid database baseline" end
@@ -284,7 +281,7 @@ local function capture_databases(work: Work, state: unknown): (Work?, string?)
     return M.decode({entries = work.entries, rows = work.rows, databases = databases})
 end
 
--- Removal captures installed definitions, including orphaned dependencies.
+-- Removal captures installed definitions including orphans.
 function M.capture_removed(state: unknown, components: {[string]: boolean}): (Work?, string?)
     local snapshot = bounds.object(state)
     if not snapshot then return nil, "registry snapshot is invalid" end
@@ -312,7 +309,6 @@ function M.capture_removed(state: unknown, components: {[string]: boolean}): (Wo
     return capture_databases(work, state)
 end
 
--- command runs every captured migration of the work in one direction.
 function M.command(work: Work, operation: string): migrations.Request
     local request: migrations.Request = {operation = operation, entry_ids = {}, components = {}}
     local seen: {[string]: boolean} = {}

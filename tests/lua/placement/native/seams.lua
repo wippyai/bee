@@ -24,7 +24,6 @@ local function fixture(): {[string]: unknown}
     return entry and bounds.object(entry.data) or {}
 end
 
--- The runner's drain clock and spool report are per runner process.
 local drain_instant: integer = 0
 local drain_proved = false
 local spool_reported = false
@@ -128,7 +127,6 @@ points["bee.placement.native.service.service.unstarted_settling"] = function(pay
         payload = {attempt_id = attempt_of(payload), observer = process.pid()}}
 end
 
--- One read of the named attempt fails in the call that carries the fault.
 local refused_reads: {[string]: boolean} = {}
 points["bee.placement.native.service.service.attempt_read"] = function(payload: unknown?): unknown
     local faulted = ctx.get("bee.test.read.fault")

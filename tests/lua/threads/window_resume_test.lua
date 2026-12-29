@@ -1,5 +1,4 @@
--- MIT. A window session's hooks reach the thread through its carrier, so a
--- reopened or restored window resumes the provider conversation they name.
+-- MIT.
 local test = require("test")
 local host = require("host")
 local harness = require("harness")
@@ -15,7 +14,6 @@ local claude = require("claude")
 local codex = require("codex")
 local agy = require("agy")
 local muse = require("muse")
--- The window argv each driver's descriptor forms to resume a conversation.
 local function resume_argv(driver: string, resume_ref: string): string
     local value = {profile_id = "window", brief = "", resume_ref = resume_ref}
     local argv: {string}
@@ -25,7 +23,6 @@ local function resume_argv(driver: string, resume_ref: string): string
     else argv = muse.specification(assert(muse.decode(value))).argv end
     return table.concat(argv, " ")
 end
--- The provider fields each CLI reports its conversation with.
 local function conversation_fields(driver: string, conversation: string): {[string]: unknown}
     if driver == "agy" then return {conversationId = conversation} end
     return {session_id = conversation, source = "startup"}

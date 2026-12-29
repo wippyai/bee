@@ -1,4 +1,4 @@
--- MIT. Public package reads must never select host paths or caller authority.
+-- MIT.
 local test = require("test")
 local preview = require("preview")
 

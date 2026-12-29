@@ -1,5 +1,4 @@
--- MIT. A CLI descriptor alone is a driver: its binding is the shared
--- implementation and its profile a window on a PTY.
+-- MIT.
 local test = require("test")
 local resolver = require("resolver")
 local profile = require("profile")

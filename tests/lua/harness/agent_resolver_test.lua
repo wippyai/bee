@@ -1,8 +1,4 @@
--- MIT. A CLI harness route is discovered from the host's activated driver
--- bindings, never from a name listed in core: an installed driver package's
--- binding routes framework agents once the host activates it, refused
--- before that, and its declared accepts_model capability alone decides
--- whether a route may carry an agent's model.
+-- MIT.
 local test = require("test")
 local principals = require("principals")
 local bounds = require("bounds")
@@ -16,8 +12,6 @@ local function pinned(): registry.Snapshot
     if not snapshot then error(tostring(err)) end
     return snapshot
 end
--- Activates one fixture driver binding for the body, restoring the host's
--- activation declaration afterward whatever the body does.
 local function with_activated(binding_ref: string, body: () -> ())
     local entry = assert(registry.get(ACTIVATION))
     local original = entry.data

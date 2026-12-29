@@ -1,6 +1,4 @@
 -- SPDX-License-Identifier: MIT
--- An unstarted Docker gateway listener refuses the launch with Bee's own
--- reason, and the supervisor's text is kept for the person.
 local test = require("test")
 local registry = require("registry")
 local security = require("security")
@@ -36,7 +34,6 @@ local function forget_receipt()
     if volume:stat(RECEIPT) then assert(volume:remove(RECEIPT)) end
 end
 
--- withdraw removes the node's overlay of the gateway entries.
 local function withdraw()
     local overlay = assert(registry.overlay("bee.placement.docker.env:environment"))
     local changes = overlay:changes()

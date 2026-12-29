@@ -1,7 +1,4 @@
--- MIT. Host traits are the traits Bee's own host surfaces name, resolved once
--- when a surface is admitted. Every other agent.trait entry is an installed
--- application's trait: it needs its application and the person's pinned
--- consent, and it never carries a tool that needs the person.
+-- MIT.
 local test = require("test")
 local security = require("security")
 local funcs = require("funcs")

@@ -1,6 +1,5 @@
--- MIT. Builders for the observations a normalizer emits. Each builder
--- returns a table that bee.drivers.records:observation decodes; the caller
--- supplies the event key so repeats deduplicate at the authority.
+-- MIT. Observation builders decoded by bee.drivers.records:observation; callers
+-- supply event keys for deduplication.
 local vocabulary = require("vocabulary")
 local bounds = require("bounds")
 local record_types = require("record_types")
@@ -40,9 +39,8 @@ function M.turn(event_key: string, phase: string, reported_outcome: string?, usa
     if usage then data.usage = usage end
     return {type = "turn.signal", event_key = event_key, data = data}
 end
--- Splits long text into bounded observations on one segment. A large full
--- snapshot replaces on its first piece and appends the rest; never repeatedly
--- replace/complete with pieces, which would discard all but the final piece.
+-- Long text splits on one segment; a full snapshot replaces on its first piece
+-- and appends the rest.
 function M.text(event_key: string, segment_id: string, operation: string, text: string, channel: string): {vocabulary.Observation}
     local pieces: {vocabulary.Observation} = {}
     local total = #text
@@ -73,15 +71,13 @@ end
 function M.notice(event_key: string, level: string, code: string, text: string): vocabulary.Observation
     return {type = "notice", event_key = event_key, data = {type = "notice", level = level, code = code, content = content(bounded(text, M.MAX_ESCAPED_BYTES))}}
 end
--- A payload beyond the record bound is replaced by a JSON object naming its
--- size; truncating a payload invalidates its JSON.
+-- An oversized payload is replaced by its size, keeping valid JSON.
 function M.extension(event_key: string, event_name: string, event_revision: string, payload_json: string): vocabulary.Observation
     local payload = payload_json
     if segment_end(payload, 1, M.MAX_ESCAPED_BYTES) < #payload then payload = '{"omitted_bytes":' .. tostring(#payload_json) .. '}' end
     return {type = "extension", event_key = event_key, data = {type = "extension", event_name = event_name, event_revision = event_revision, payload_json = payload}}
 end
--- vocabulary.Usage as the records contract expects it; unknown counters stay absent.
--- cached_tokens remains the compatible cache-read counter. Never invent zeros.
+-- Unknown counters stay absent; cached_tokens is the cache-read counter.
 function M.usage(input_tokens: unknown, output_tokens: unknown, cached_tokens: unknown,
     cache_write_tokens: unknown?, reasoning_tokens: unknown?, cost_usd: unknown?): vocabulary.Usage?
     local usage: vocabulary.Usage = {
@@ -92,7 +88,7 @@ function M.usage(input_tokens: unknown, output_tokens: unknown, cached_tokens: u
     if next(usage) == nil then return nil end
     return usage
 end
--- Attach only a model the protocol actually identifies; never infer pricing.
+-- Only a protocol-identified model is attached.
 function M.model_usage(usage: vocabulary.Usage?, model: unknown): vocabulary.Usage?
     if not usage then return nil end
     local name = bounds.model(model)
@@ -105,14 +101,14 @@ function M.model_usage(usage: vocabulary.Usage?, model: unknown): vocabulary.Usa
     end
     return usage
 end
--- Overlay a later snapshot without losing counters it does not report.
+-- Later snapshots overlay reported counters.
 function M.merge_usage(previous: vocabulary.Usage?, current: vocabulary.Usage?): vocabulary.Usage?
     if not current then return previous end
     local total = previous or {}
     for key, value in pairs(current) do total[key] = value end
     return total
 end
--- Sum disjoint messages/steps. Snapshots must replace, not pass through here.
+-- Sums disjoint steps; snapshots replace.
 function M.add_usage(previous: vocabulary.Usage?, current: vocabulary.Usage?): vocabulary.Usage?
     if not current then return previous end
     local total = previous or {}
@@ -127,7 +123,7 @@ function M.add_usage(previous: vocabulary.Usage?, current: vocabulary.Usage?): v
     end
     return total
 end
--- Length-prefix message identity so delimiters inside protocol IDs cannot alias.
+-- Length prefixes keep protocol ids unambiguous.
 function M.segment_id(message_id: string, block_id: string): string
     local id = tostring(#message_id) .. ":" .. message_id .. ":" .. block_id
     if #id > bounds.MAX_ID_BYTES then return "segment:" .. assert(hash.sha256(id)) end
@@ -166,8 +162,7 @@ end
 function M.fault(code: string, message: string, retryable: boolean): vocabulary.Fault
     return {code = bounds.id(code) or "unknown", message = bounded(message, 2048), retryable = retryable}
 end
--- Decode a fault a provider state record carries; an absent value is
--- (nil, nil) and field names the value in rejections.
+-- Absent is (nil, nil); field names the value in rejections.
 function M.decode_fault(value: unknown, field: string, message_limit: integer): (vocabulary.Fault?, string?)
     if value == nil then return nil, nil end
     local object = bounds.object(value)

@@ -1,8 +1,7 @@
--- MIT. The MCP endpoint: POST /mcp/{action}. It authenticates the bearer
--- token against the action, decodes one JSON-RPC request, and maps a tool
--- call to one owner operation run as the bound subject under host-named
--- policies. It writes no record itself; the thread owner authorizes again.
--- Past the host's drain deadline nothing is served.
+-- MIT. The MCP endpoint, POST /mcp/{action}: authenticates the bearer against the
+-- action, decodes one request and runs a tool call as the bound subject under
+-- host-named policies. The owner authorizes again. Serving stops at the drain
+-- deadline.
 local http = require("http")
 local json = require("json")
 local funcs = require("funcs")
@@ -50,8 +49,7 @@ local function answer(response: http.Response, status: number, body: Object)
     response:set_content_type(http.CONTENT.JSON)
     response:write_json(body)
 end
--- One normalized tool refusal: the {code, message, field, retryable, remedy}
--- shape naming the next call, as text and as structured content.
+-- One normalized refusal as text and structured content.
 local function refused(code: string, message: string, field: string?, retryable: boolean?, remedy: string?): Object
     local fault = mcp.tool_error(code, message, field, retryable == true, remedy)
     return mcp.tool_result(json.encode(fault) or "{}", true, fault)
@@ -97,8 +95,7 @@ local function decode_owner_reply(raw: unknown): (OwnerReply?, string?)
         if not fault then return nil, fault_error end
         return {ok = false, value = reply.value, error = fault, replayed = replayed}, nil
     end
-    -- A Hub reply carries its untruncated message as full_message beside the
-    -- bounded message the fault reports.
+    -- A Hub reply carries the untruncated full_message beside the bounded message.
     if reply.code ~= nil or reply.message ~= nil or reply.commit ~= nil then
         local extra = bounds.fields(reply, {"ok", "value", "code", "message", "full_message", "replayed", "commit"})
         if extra then return nil, extra end
@@ -117,9 +114,8 @@ local function decode_owner_reply(raw: unknown): (OwnerReply?, string?)
     if reply.ok then return {ok = true, value = reply.value, replayed = replayed}, nil end
     return nil, "owner failure has no error details"
 end
--- The executor that runs a tool as the bound subject under the tool's
--- host-named scope. The endpoint's own right to invoke these operations
--- is a separate grant; membership is the thread owner's decision.
+-- Runs a tool as the bound subject under the tool's scope; invoke rights are a
+-- separate grant and the thread owner decides membership.
 local function subject_executor(binding: Binding, tool: mcp.Tool, values: Object?, runtime: RuntimeGrant?, grants: {surfaces.ResourceGrant}?, with_approvals: boolean?): (funcs.Executor?, Object?)
     local policies, policy_error = policies_for(tool.policies)
     if not policies then return nil, refused("UNAVAILABLE", policy_error or "tool policy is unavailable") end
@@ -184,11 +180,8 @@ local function capabilities(binding: Binding, bound: BoundSurface, available: {m
             preflight_tool = "delivery", preflight_operation = "preflight",
             note = "read docs/app_capabilities for app requests, grants and risk classes; then docs/build_bee_app and preflight a frozen digest before delivery request"}}}, nil)
 end
--- A caller may name a member_thread it is an active member of, such as the
--- thread of a session it opened. The thread owner checks membership again on the
--- read, but the endpoint refuses early so an unrelated thread is never
--- offered as if it were this binding's own, and strips the field before the
--- owner call so the owner's field allow-list stays exact.
+-- A caller may name a member_thread it belongs to; the endpoint checks early and
+-- strips the field so the owner's allow-list stays exact.
 local function member_thread(executor: funcs.Executor, request: Object, bound: string): (string?, Object?)
     local supplied = request.member_thread
     if supplied == nil then return bound, nil end
@@ -206,10 +199,8 @@ local function member_thread(executor: funcs.Executor, request: Object, bound: s
     return thread_id, nil
 end
 
--- The default session tools are projections of the bee.sessions owner
--- contracts. The owner binding opens as the bound subject; the request is the
--- validated payload and identity travels only in the authenticated context. A
--- reply that violates the published schema is an owner fault, not a result.
+-- Session tools open the owner binding as the bound subject; identity travels in
+-- the authenticated context. A reply outside the schema is an owner fault.
 local function session_projection(binding: Binding, tool: mcp.Tool, request: Object, values: Object, grants: {surfaces.ResourceGrant}?): Object
     local policies, policy_error = policies_for(tool.policies)
     if not policies then return refused("UNAVAILABLE", policy_error or "tool policy is unavailable") end
@@ -237,8 +228,7 @@ local function session_projection(binding: Binding, tool: mcp.Tool, request: Obj
     if encode_error or not encoded then return refused("UNAVAILABLE", "owner reply could not be encoded", nil, true, remedy) end
     return mcp.tool_result(encoded, checked.ok ~= true, checked)
 end
--- subject_name is what the person calls the caller: the name a paired client
--- gave itself, or the label of an agent's session.
+-- A paired client's own name, or the label of an agent's session.
 local function subject_name(binding: Binding): string?
     if not binding.subject:match("^bs:") then return calls.external_name(binding.binding_id) end
     local raw, name_error = funcs.call("bee.threads.sessions.binding:agent_name", {workspace_id = binding.workspace_id, session = binding.subject})
@@ -250,14 +240,13 @@ local function run(binding: Binding, bound: BoundSurface, available: {mcp.Tool},
     values: Object, runtime: RuntimeGrant?, grants: {surfaces.ResourceGrant}?): Object
     if session_tools.is_session_tool(tool.name) then return session_projection(binding, tool, request, values, grants) end
     local profile_approval = profile_proposals.needs_approvals(tool.name, request)
-    -- A delivered version names who made it.
     if tool.name == "delivery" then binding.subject_name = subject_name(binding) end
     local executor, failure = subject_executor(binding, tool, values, runtime, grants, profile_approval)
     if not executor then return assert(failure) end
     if tool.application then
         local descriptor = bound.configuration.app_tools and bound.configuration.app_tools[tool.name] or nil
         if not descriptor then
-            local found, err = app_tools.find(binding.workspace_id or "", tool.name)
+            local found, err = app_tools.find(binding.workspace_id, tool.name)
             if not found then return refused("TOOLS_CHANGED", err or "application tool is unavailable") end
             descriptor = found
         end
@@ -320,8 +309,7 @@ local function run(binding: Binding, bound: BoundSurface, available: {mcp.Tool},
     end
     return reply_result(reply, call_error)
 end
--- The app_tools tool reports the projection: what is offered under which
--- name, and why anything is not.
+-- Reports what app tools are offered under which name, and why others are not.
 local function app_listing(projection: mcp.AppProjection, node: unknown?): Object
     return reply_result({ok = true, value = mcp.app_listing(projection, node)}, nil)
 end
@@ -385,9 +373,8 @@ local function handle_surface(response: http.Response, call: mcp.RequestCall, bi
         local revision = bounds.count(request.expected_revision)
         if request.operation ~= "select" or not revision or revision < 1 then answer(response, http.STATUS.OK, mcp.failure(call.id, mcp.INVALID_PARAMS, "select needs a positive expected_revision")); return nil end
         local selected = surfaces.select_surface(binding, revision, request.active_traits, request.context)
-        -- Trait selection changes the admitted tool set: the server advertises
-        -- listChanged and names the new revision here, so the client re-lists
-        -- tools and reads session for the current schemas before calling one.
+        -- Trait selection advertises listChanged and names the new revision so the client
+        -- re-lists.
         if type(selected) == "table" and selected.ok == true then
             local value = bounds.object(selected.value) or {}
             value.tools_changed = true
@@ -509,7 +496,7 @@ local function handle(): nil
             return nil
         end
         local tools: {app_tools.Tool} = {}
-        local found, err = app_tools.discover(binding.workspace_id or "")
+        local found, err = app_tools.discover(binding.workspace_id)
         if not found then answer(response, http.STATUS.OK, mcp.result(call.id, refused("UNAVAILABLE", err or "application discovery unavailable"))); return nil end
         for _, item in ipairs(found.tools) do
             for _, selected in ipairs(available) do

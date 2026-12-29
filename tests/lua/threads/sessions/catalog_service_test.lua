@@ -1,4 +1,4 @@
--- MIT. The Sessions catalog delegates route availability to host driver locate.
+-- MIT.
 local test = require("test")
 local hash = require("hash")
 local system = require("system")
@@ -328,9 +328,6 @@ local function define_tests()
                 repeat
                     local page, page_error = catalog.list({kind = "definition", include_unavailable = true, cursor = cursor}, "catalog-test-workspace")
                     if not page then error(page_error and page_error.message or "catalog page unavailable") end
-                    -- The previous page took every row that fit: its size plus the
-                    -- next row and a separator reaches the bound, within the few
-                    -- bytes the cursor and counters change.
                     if previous_size then
                         local next_row = #assert(json.encode(page.items[1]))
                         test.is_true(previous_size + next_row + 1 > bound - 16, "a page stopped short of the value bound")

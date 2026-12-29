@@ -1,4 +1,4 @@
--- MIT. The host's MCP configuration and one binding's current selection.
+-- MIT. The host's MCP configuration and one binding's selection.
 local registry = require("registry")
 local bounds = require("bounds")
 local catalog = require("catalog")
@@ -10,7 +10,7 @@ local profile_access = require("profile_access")
 local app_traits = require("app_traits")
 local trait_access = require("trait_access")
 local M = {}
--- The approval workspace is the binding's; a declaration names only policy and traits.
+-- The approval workspace is the binding's.
 type Access = {policy: string, traits: {string}}
 type Grant = context.ResourceGrant
 type AppTool = mcp.AppTool
@@ -20,8 +20,7 @@ type Surface = {authority_grant_id: string?, resource_grants: {Grant}?, profile:
 type Selection = {active: {string}, context: context.Values}
 type Trait = catalog.Trait
 
--- A surface stored before surfaces carried their host traits names these: the
--- built-in traits the gateway then supplied to every surface.
+-- Traits of a surface stored without host traits.
 local STORED_HOSTS: {Trait} = {
     {id = "bee.app:runtime", title = "Open apps on your desktop",
         prompt = "Open an installed app on the person's desktop with application_open. Only apps applied and admitted in this workspace open, in a window the person sees like any app they start.",
@@ -37,9 +36,7 @@ local STORED_HOSTS: {Trait} = {
         tools = {"components", "hub_install"}},
 }
 
--- hosts returns the host traits a surface carries: the declarations resolved
--- when it was admitted, or the stored built-in traits for a surface admitted
--- before surfaces carried them.
+-- Declarations carried from admission, or the stored built-ins.
 function M.hosts(value: {[string]: unknown}): ({Trait}?, string?)
     if value.host_traits == nil then return STORED_HOSTS, nil end
     local listed, list_error = bounds.array(value.host_traits, 64)
@@ -73,10 +70,8 @@ local function named(value: {[string]: unknown}): {string}
     return ids
 end
 
--- resolve returns a copy of a surface carrying the declarations of the host
--- traits it names, read from the caller's registry snapshot or a new one. A
--- surface is resolved once, when it is admitted; the declarations it carries
--- are the approved snapshot.
+-- Resolves host trait names from a snapshot once at admission; the carried
+-- declarations are the approved snapshot.
 function M.resolve(raw: unknown, snapshot: registry.Snapshot?): ({[string]: unknown}?, string?)
     local value = bounds.object(raw)
     if not value then return nil, "MCP surface must be an object" end
@@ -97,8 +92,7 @@ function M.resolve(raw: unknown, snapshot: registry.Snapshot?): ({[string]: unkn
     return resolved, nil
 end
 
--- gated names, for each tool a requestable host trait carries, the trait that
--- gates it.
+-- The trait gating each tool a requestable host trait carries.
 function M.gated(hosts: {[string]: Trait}, requestable: {string}): {[string]: string}
     local consent: {[string]: string} = {}
     for _, id in ipairs(requestable) do
@@ -107,10 +101,9 @@ function M.gated(hosts: {[string]: Trait}, requestable: {string}): {[string]: st
     return consent
 end
 
--- A host surface as a launch derives it: base_tools are the tools its active
--- traits carry, narrowed to the surface's own tool list when it names one;
--- access offers its requestable traits under its approver; consent names the
--- requestable trait behind each tool it gates; tools is every tool either offers.
+-- A host surface in a launch: base_tools come from active traits within its tool
+-- list, access offers requestable traits, consent names the gating trait, tools is
+-- the union.
 type Host = {tools: {string}, base_tools: {string}, access: Access?, consent: {[string]: string}, traits: {[string]: Trait}}
 function M.host(pinned: registry.Snapshot, ref: string): (Host?, string?)
     local declared, declared_error = trait_access.host_surface(pinned, ref)
@@ -142,11 +135,9 @@ function M.host(pinned: registry.Snapshot, ref: string): (Host?, string?)
     return {tools = tools, base_tools = base, access = access, consent = consent, traits = hosts}, nil
 end
 
--- expand returns a launch policy's data with the gateway_tools it offers. A
--- policy naming a host surface offers that surface's tools, narrowed to the
--- gateway_tools it states. A policy declaring its own surface offers its
--- gateway_tools, and a tool that needs the person only where a host trait it
--- offers as requestable access carries that tool or the person chose it.
+-- Policy data with gateway_tools: a host-surface policy narrows the surface's
+-- tools; otherwise a person-gated tool needs its requestable trait or the person's
+-- choice.
 function M.expand(pinned: registry.Snapshot, data: {[string]: unknown}, chosen: boolean): ({[string]: unknown}?, Host?, string?)
     local expanded: {[string]: unknown} = {}
     for key, item in pairs(data) do expanded[key] = item end
@@ -181,9 +172,7 @@ function M.expand(pinned: registry.Snapshot, data: {[string]: unknown}, chosen: 
     return expanded, host, nil
 end
 
--- unbacked refuses a profile holding a trait that gates tools while none of
--- those tools is chosen: the launch surface knows such a trait only through
--- its tools. consent names the trait gating each tool.
+-- Refuses a held tool-gating trait with no tool chosen. consent maps tool to trait.
 function M.unbacked(consent: {[string]: string}, held: {string}, tools: {string}): string?
     local names: {string} = {}
     for name in pairs(consent) do names[#names + 1] = name end
@@ -227,8 +216,7 @@ local function decode_access(raw: unknown): (Access?, string?)
     return {policy = policy, traits = traits}, nil
 end
 
--- Built-in descriptions and component descriptions share one validated
--- catalog. A component cannot shadow a built-in name.
+-- Built-in and component descriptions share one catalog; built-in names win.
 function M.prepare(raw: unknown, builtins: {catalog.Tool}, ceiling: {string}, workspace: string?, prefetched_app_catalog: app_traits.Catalog?): (Surface?, Selection?, string?)
     local value = bounds.object(raw)
     if not value then return nil, nil, "MCP surface must be an object" end
@@ -329,7 +317,7 @@ function M.prepare(raw: unknown, builtins: {catalog.Tool}, ceiling: {string}, wo
         end
     end
     if #combined > 128 then return nil, nil, "list exceeds bound" end
-    -- A tool that needs the person belongs only to the host traits carrying it.
+    -- A person-gated tool belongs only to its host traits.
     local consent: {[string]: boolean} = {}
     for _, tool in ipairs(valid_builtins) do if tool.consent then consent[tool.name] = true end end
     local traits: {unknown} = {}
@@ -365,8 +353,8 @@ function M.prepare(raw: unknown, builtins: {catalog.Tool}, ceiling: {string}, wo
     if access then
         for _, id in ipairs(access.traits) do requestable[id] = true end
     end
-    -- Opening an app is admitted per call through an approved access receipt,
-    -- so a surface offers application_open only through requestable access.
+    -- application_open is admitted per call through an approved receipt, so it is
+    -- requestable only.
     if admitted_tools.application_open then
         local offered = false
         for _, trait in ipairs(complete.traits) do
@@ -457,8 +445,7 @@ local function copy_surface(source: Surface, allowed: {string}, access: Access?)
         fixed_context = source.fixed_context, dynamic_keys = source.dynamic_keys, access = access, app_tools = source.app_tools}
 end
 
--- A request can make only explicitly host-marked traits selectable. Return a
--- new surface so a pending request never mutates the existing selection gate.
+-- Only host-marked traits are requestable; returns a new surface.
 function M.grant(surface: Surface, trait_ids: unknown): (Surface?, string?)
     local requested, request_error = bounds.ids(trait_ids, true)
     if not requested then return nil, request_error end
@@ -487,9 +474,7 @@ function M.grant(surface: Surface, trait_ids: unknown): (Surface?, string?)
     return copy_surface(surface, allowed, copied_access), nil
 end
 
--- unlisted returns the declarations of application traits the catalog
--- carries but the profile does not offer. A trait that listens or hooks needs
--- its own approval of those events and is never unlisted.
+-- Unoffered application traits; listening or hooking traits need event approval.
 function M.unlisted(surface: Surface, trait_ids: unknown): ({catalog.Trait}?, string?)
     local requested, request_error = bounds.ids(trait_ids, true)
     if not requested then return nil, request_error end
@@ -508,9 +493,7 @@ function M.unlisted(surface: Surface, trait_ids: unknown): ({catalog.Trait}?, st
     return found, nil
 end
 
--- admit returns a copied surface that offers the unlisted application traits
--- as requestable and grants them. Only a person's decision on a request
--- for these exact traits may call it.
+-- Offers and grants unlisted traits; only a person's decision on them calls it.
 function M.admit(surface: Surface, trait_ids: unknown): (Surface?, string?)
     local requested, request_error = bounds.ids(trait_ids, true)
     if not requested then return nil, request_error end

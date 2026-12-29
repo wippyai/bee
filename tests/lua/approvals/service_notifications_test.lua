@@ -1,4 +1,4 @@
--- MIT. Approval service notifications.
+-- MIT.
 local test = require("test")
 local events = require("events")
 local bounds = require("bounds")
@@ -32,8 +32,6 @@ local request_of = fixture.request_of
 local thread = fixture.thread
 local approved_publication, report = fixture.approved_publication, fixture.report
 
--- A requesting session with one finished request, whose completion notice is
--- waiting for the session.
 local function waiting_notice(db: any, workspace: string): (string, string)
     local journal = thread_harness.session_owner(workspace)
     local session = thread_harness.value(journal:call("session_create", {operation_key = key(), route = {delivery = "hook", provider = "claude", definition = "bee.harness.app:app"}})).session

@@ -1,9 +1,7 @@
--- MIT. The owner-runtime incarnation: one row per store, advanced once when
--- the Threads service starts, read by every claim and subscription.
--- Nothing else advances it; a caller only consumes it. The
--- authority id names this durable owner store once for its lifetime, so
--- incarnations compare only within one authority; a replaced node or a
--- reset store is another authority and never a higher number.
+-- MIT. The owner-runtime incarnation: one row per store, advanced once when the
+-- Threads service starts and read by every claim and subscription. The authority
+-- id names the durable store for its lifetime, so incarnations compare within one
+-- authority only.
 local sql = require("sql")
 local uuid = require("uuid")
 local M = {}
@@ -11,7 +9,6 @@ local function integer(value: unknown): integer?
     if type(value) ~= "number" or value ~= math.floor(value) then return nil end
     return math.floor(value)
 end
--- Advances the incarnation for this owner lifetime and returns it.
 function M.establish(db: sql.DB): (integer?, string?)
     local tx, begin_err = db:begin({isolation = sql.isolation.SERIALIZABLE})
     if not tx then return nil, "begin owner incarnation" end

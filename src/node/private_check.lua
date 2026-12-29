@@ -11,8 +11,7 @@ M.Answer = Answer
 type Mount = {source: string, target: string, read_only: boolean?}
 M.Mount = Mount
 
--- answers gives one answer per path, in order. A relative path lies below the
--- node's working folder, as a project-based directory entry does.
+-- One answer per path; relative paths lie under the node's working folder.
 function M.answers(paths: {string}, mode: Mode): ({Answer}?, string?)
     local raw, call_error = funcs.call(M.FUNCTION, {paths = paths, mode = mode})
     if call_error then return nil, "private state check failed: " .. tostring(call_error) end
@@ -42,26 +41,23 @@ local function refusal(path: string, mode: Mode): string?
     return nil
 end
 
--- ready is why the node cannot locate its private state, asked at its start.
+-- Why the node cannot locate its private state.
 function M.ready(): string?
     local _, err = M.answers({}, "inside")
     return err
 end
 
--- inside is why a folder is refused as a place to work: it is, or lies in,
--- Bee's private state.
+-- Why a folder in Bee's private state is refused as a workplace.
 function M.inside(path: string): string?
     return refusal(path, "inside")
 end
 
--- reaches is why a folder is refused where its whole tree is exposed: it is,
--- lies in or holds Bee's private state.
+-- Why a folder holding private state is refused for tree exposure.
 function M.reaches(path: string): string?
     return refusal(path, "tree")
 end
 
--- masked is the mounts that hide Bee's folders in the mounted ones: the empty
--- folder, read-only, over each. A source that is refused refuses them all.
+-- Read-only empty mounts over Bee's folders; a refused source refuses all.
 function M.masked(mounts: {Mount}, answers: {Answer}, empty: string): ({Mount}?, string?)
     local found: {Mount} = {}
     for index, mount in ipairs(mounts) do
@@ -75,8 +71,7 @@ function M.masked(mounts: {Mount}, answers: {Answer}, empty: string): ({Mount}?,
     return found, nil
 end
 
--- masks is the mask mounts for the folders a container is given. They are
--- the last mounts of the container, so none exposes a folder they cover.
+-- Masks mount last so nothing exposes covered folders.
 function M.masks(mounts: {Mount}, empty: string): ({Mount}?, string?)
     local sources: {string} = {}
     for _, mount in ipairs(mounts) do sources[#sources + 1] = mount.source end

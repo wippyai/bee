@@ -1,4 +1,4 @@
--- MIT. Overrides launch behaviour.
+-- MIT.
 local test = require("test")
 local principals = require("principals")
 local funcs = require("funcs")
@@ -49,7 +49,6 @@ local function define_tests()
             local replay = value(call("bee.tests.harness.launch:admit", {request_id = request_id, definition_ref = DEFINITION, workspace_id = workspace, brief = "ping"}))
             test.eq(principals.objects(assert(bounds.object(replay.request)).secrets)[1].source_ref, secrets[1].source_ref)
             test.eq(code(call("bee.tests.harness.launch:admit", {request_id = fresh("request"), definition_ref = DEFINITION, workspace_id = workspace, brief = "ping", thread_id = "t"})), "FORBIDDEN")
-            -- Bound to the same workspace, so the refusal is the launch policy's.
             local outsider = funcs.new():with_actor(principals.actor("bee.test.other", workspace)):with_scope(scope())
             local denied, err = outsider:call("bee.tests.harness.launch:admit", {request_id = fresh("request"), definition_ref = DEFINITION, workspace_id = workspace, brief = "ping"})
             if err then error(tostring(err)) end
@@ -77,8 +76,6 @@ local function define_tests()
             test.eq(code(call("bee.tests.harness.launch:admit", {request_id = refused_request, definition_ref = DEFINITION, workspace_id = workspace,
                 brief = "ping", thread_title = "Chosen title"})), "FORBIDDEN")
             test.eq(code(call("bee.threads.binding:get", {thread_id = "thread:" .. refused_request})), "NOT_FOUND")
-            -- The definition alone allowing an override is not enough: the
-            -- host policy must admit it as well.
             with_overrides({"brief", "workdir", "thread", "placement"}, {}, function()
                 local plan = value(call("bee.tests.harness.launch:resolve", {definition_ref = DEFINITION}))
                 test.eq(#(principals.strings(plan.overrides)), 1)
@@ -108,7 +105,6 @@ local function define_tests()
                 test.eq(admitted.thread_id, "thread:" .. request_id)
                 local created = value(call("bee.threads.binding:get", {thread_id = admitted.thread_id}))
                 test.eq((assert(bounds.object(created.summary))).title, "Chosen title")
-                -- An existing thread the requester belongs to replaces the new one.
                 local chosen = fresh("override-thread")
                 value(call("bee.threads.binding:create", {thread_id = chosen, idempotency_key = fresh("create"), title = "Existing"}))
                 local joined = value(call("bee.tests.harness.launch:admit", {request_id = fresh("override-existing"), definition_ref = DEFINITION,
@@ -245,8 +241,6 @@ local function define_tests()
             test.eq(res_a[1].subpath, subpath_a)
             test.eq(res_b[1].subpath, subpath_b)
 
-            -- A stale root-wide association (subpath "") must be refused by
-            -- admission directly and narrowed by setup with a new revision.
             local stale_ws, stale_subpath = fixture.add_workspace("stale-root")
             local seeded = value(call("bee.tests.resources:associate", {workspace_id = stale_ws, name = "project",
                 root_ref = ROOT, subpath = "", allowed_access = "write", expected_revision = 0}))
@@ -261,8 +255,6 @@ local function define_tests()
                 definition_ref = DEFINITION, workspace_id = stale_ws, brief = "ping"}))
             test.eq(principals.objects((assert(bounds.object(admitted_stale.request))).resources)[1].subpath, stale_subpath)
 
-            -- Missing or outside-root workspaces must fail closed with no
-            -- association created and no fallback to the root directory.
             local missing = workspace_id("missing-project")
             local missing_reply = call_setup({workspace_id = missing, definition_ref = DEFINITION, expected_plan_digest = plan.plan_digest})
             test.eq(missing_reply.ok, false)
@@ -275,7 +267,6 @@ local function define_tests()
                 definition_ref = DEFINITION, workspace_id = missing, brief = "ping"})
             test.eq(code(missing_admit), "NOT_FOUND")
 
-            -- Client-supplied absolute path bypasses are rejected.
             local abs_admit = call("bee.tests.harness.launch:admit", {request_id = fresh("abs-admit"),
                 definition_ref = DEFINITION, workspace_id = project_a, brief = "ping", workdir = "/etc/passwd"})
             test.eq(code(abs_admit), "INVALID")

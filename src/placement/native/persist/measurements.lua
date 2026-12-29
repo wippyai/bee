@@ -1,15 +1,10 @@
--- MIT. Measurements of host executable files: a content digest or a probe
--- output, each recorded with the identity of the file version it was taken
--- from and reused only while a fresh stat reports the same identity.
+-- MIT. Host executable measurements (content digest or probe output), recorded
+-- with the file identity and reused while a fresh stat matches.
 --
--- An identity is the device, inode, size, status change time and
--- modification time the OS reports. A write, rename or chmod changes the
--- inode or the status change time, so equal complete identities name the
--- same file version without reading it. Windows reports only the
--- modification time and a virtual filesystem reports none: such an
--- identity is incomplete and pins no content digest. Device, inode and
--- times are decimal text, since nanosecond times exceed what a JSON number
--- carries exactly.
+-- Identity is device, inode, size, change and modification time; writes, renames
+-- and chmods change it. Windows reports only modification time and virtual
+-- filesystems none, so such identities pin no digest. Fields are decimal text,
+-- since nanoseconds exceed JSON number precision.
 local sql = require("sql")
 local json = require("json")
 local time = require("time")
@@ -17,11 +12,8 @@ local bounds = require("bounds")
 local node_database = require("node_database")
 local types = require("types")
 local M = {}
--- A filesystem stamps changes with a coarse clock: a write within the same
--- tick as the stamp a measurement saw leaves the identity unchanged. A
--- measurement is recorded only for a file whose last change precedes the
--- measurement by more than the coarsest stamp granularity in use (two
--- seconds), so any later write carries a later stamp.
+-- Filesystem stamps are coarse, so only a file whose last change precedes the
+-- measurement by more than two seconds is recorded.
 M.GRANULE_NS = 2000000000
 
 type Identity = {dev: string?, ino: string?, size: integer, ctime_ns: string?, mtime_ns: string}
@@ -39,16 +31,14 @@ local function decimal(value: unknown): string?
     return string.format("%d", number)
 end
 
--- observed: the identity a stat result reports, or nil when it reports no
--- modification time.
+-- The identity a stat reports, or nil without a modification time.
 function M.observed(info: Info): Identity?
     local size, mtime_ns = bounds.integer(info.size), decimal(info.mtime_ns)
     if size == nil or size < 0 or mtime_ns == nil then return nil end
     return {dev = decimal(info.dev), ino = decimal(info.ino), size = size, ctime_ns = decimal(info.ctime_ns), mtime_ns = mtime_ns}
 end
 
--- settled: the observed identity of a file whose last change precedes
--- started_ns by more than GRANULE_NS, or nil.
+-- The identity of a file unchanged for longer than GRANULE_NS, or nil.
 function M.settled(info: Info, started_ns: integer): Identity?
     local identity = M.observed(info)
     if not identity then return nil end
@@ -57,7 +47,7 @@ function M.settled(info: Info, started_ns: integer): Identity?
     return identity
 end
 
--- pinned: the identity as a plan carries it, when it is complete.
+-- The identity a plan carries, when complete.
 function M.pinned(identity: Identity?): types.ExecutableIdentity?
     if not identity then return nil end
     local dev, ino, ctime_ns = identity.dev, identity.ino, identity.ctime_ns
@@ -76,7 +66,6 @@ local function text(value: unknown): string?
     return nil
 end
 
--- find: the measurement recorded under key for this file version.
 function M.find(db: sql.DB, key: string, identity: Identity): unknown
     local rows = db:query("SELECT dev, ino, size, ctime_ns, mtime_ns, measurement FROM bee_placement_executable_measurements WHERE key_digest = ?", {key})
     local row = rows and rows[1]
@@ -90,8 +79,7 @@ function M.find(db: sql.DB, key: string, identity: Identity): unknown
     return decoded
 end
 
--- record: the measurement of this file version under key, replacing the
--- measurement of an earlier version.
+-- Replaces the measurement of an earlier version.
 function M.record(db: sql.DB, key: string, path: string, identity: Identity, measurement: unknown): string?
     local encoded, encode_error = json.encode(measurement)
     if not encoded then return "measurement cannot be encoded: " .. tostring(encode_error) end
@@ -103,9 +91,8 @@ function M.record(db: sql.DB, key: string, path: string, identity: Identity, mea
     return nil
 end
 
--- A content-addressed subject, such as an immutable image ID, is its own
--- identity: its key names the address, so the record holds for as long as the
--- key matches. Its row carries no file stamps (size and modification time 0).
+-- A content-addressed subject such as an image ID is its own identity and its row
+-- carries no file stamps.
 function M.find_addressed(db: sql.DB, key: string): unknown
     local rows = db:query("SELECT measurement FROM bee_placement_executable_measurements WHERE key_digest = ? AND dev IS NULL AND ino IS NULL AND ctime_ns IS NULL", {key})
     local row = rows and rows[1]

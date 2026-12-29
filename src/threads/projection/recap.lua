@@ -1,7 +1,5 @@
--- MIT. The recap: a folded conversational summary. Its fold and empty
--- checkpoint live here; reading, bounded folding and the revision fence are
--- the shared projection engine. Derived, rebuildable, and never a source of
--- delivery or lifecycle state.
+-- MIT. The recap: a folded conversational summary; reading and fencing are in
+-- the projection engine.
 local sql = require("sql")
 local record_types = require("record_types")
 local transaction = require("transaction")
@@ -69,7 +67,7 @@ local function decoded(raw: Checkpoint): Folded?
     return {schema = M.SCHEMA, messages = messages, answered = answered, actions = actions,
         deliveries = deliveries, open_requests = open_requests, summary_lines = summary_lines, last_turn = last_turn}
 end
--- Folds one record into the checkpoint. Pure: no reads, no time.
+-- Pure fold of one record.
 function M.fold(raw: Checkpoint, entry: record_types.Record): Checkpoint
     local checkpoint = assert(decoded(raw), "stored checkpoint is corrupt")
     local open_requests = checkpoint.open_requests

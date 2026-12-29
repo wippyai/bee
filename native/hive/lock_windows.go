@@ -10,8 +10,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// tryLock takes an exclusive lock on file without waiting. The lock lasts
-// until the file is closed or the process ends.
+// tryLock takes a non-blocking exclusive lock held until close or exit.
 func tryLock(file *os.File) bool {
 	overlapped := &windows.Overlapped{}
 	return windows.LockFileEx(windows.Handle(file.Fd()), windows.LOCKFILE_EXCLUSIVE_LOCK|windows.LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, overlapped) == nil

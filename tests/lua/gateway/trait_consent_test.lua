@@ -1,5 +1,4 @@
--- MIT. A saved profile's consent covers its active application traits as
--- the person saw them: the same application revision and the same tools.
+-- MIT.
 local test = require("test")
 local schema = require("schema")
 local store = require("store")
@@ -54,9 +53,6 @@ local function chosen(tools: {string}): {[string]: unknown}
     for _, name in ipairs(tools) do items[#items + 1] = {tool = name, scope = {}} end
     return {mcp = items, permission_answers = "ask"}
 end
--- authorities states, for each tool of a window launch with a saved profile,
--- where per-call authority comes from: the saved consent, a runtime access
--- grant, or a refusal.
 local function authorities(tx: sql.Transaction, id: string, bee: {[string]: unknown}, base: {string}, active: {string}, now: integer): string
     local declaration = {authority_grant_id = id, profile = bee, base_tools = base, active_traits = active,
         selectable_traits = CONSENT, access = {policy = "agent-access", traits = CONSENT}}
@@ -209,9 +205,6 @@ local function run()
             record(tx, "consented", all, active, {kind = "consent"}, "active")
             record(tx, "revoked", all, active, {kind = "consent"}, "revoked")
             record(tx, "expired", all, active, {kind = "consent"}, "active", now - 1)
-            -- An agent saving a profile under the person's approval of a profile
-            -- with no active trait: the save may name active traits, which
-            -- never become the person's consent.
             record(tx, "approving", all, {}, {kind = "consent"}, "active")
             record(tx, "delegated", all, active, {kind = "delegated", approving_grant_id = "approving"}, "active")
             record(tx, "legacy", all, active, {kind = "legacy"}, "active")

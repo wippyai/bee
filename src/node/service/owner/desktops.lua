@@ -1,8 +1,5 @@
--- MIT. What displays ask the node owner about desktops and workspaces:
--- watching the node on a desktop of their own, switching desktops, adding and
--- removing workspaces, and creating, retargeting, renaming and, once the
--- person confirms, closing desktops. Each edit is validated and stored, and
--- the watching displays are told.
+-- MIT. Display requests about desktops and workspaces: watch, switch, add,
+-- remove, retarget, rename and confirmed close, each validated and announced.
 local process = require("process")
 local workspaces = require("workspaces")
 local protocol = require("protocol")
@@ -15,8 +12,7 @@ local apps = require("apps")
 local M = {}
 type State = node_state.State
 
--- node_desktops returns the node's desktops, creating the first, working
--- in the folder the node runs in, when it has none.
+-- Creates the first desktop in the node's folder when none.
 function M.node_desktops(state: State): ({workspaces.Desktop}?, string?)
     local desktops, err = workspaces.desktops()
     if not desktops then return nil, err end
@@ -26,8 +22,7 @@ function M.node_desktops(state: State): ({workspaces.Desktop}?, string?)
     return {created}, nil
 end
 
--- free_desktop returns a desktop no display shows, creating one when every
--- desktop is shown, so each new display starts on its own desktop.
+-- A desktop no display shows, created when all are shown.
 local function free_desktop(state: State): (string?, string?)
     local desktops, err = M.node_desktops(state)
     if not desktops then return nil, err end
@@ -41,10 +36,7 @@ local function free_desktop(state: State): (string?, string?)
     return created.id, nil
 end
 
--- watch starts sending node events to caller and chooses the desktop it
--- shows: the one it asks for unless another display shows that, else a
--- free one. When strict is true, desktop must exist and not be shown elsewhere.
--- sizes are the window sizes the display opens apps at.
+-- Shows the asked desktop unless shown elsewhere; strict requires it free.
 function M.watch(state: State, caller: string, desktop: unknown, strict: unknown, sizes: unknown): protocol.Reply
     if strict ~= nil and type(strict) ~= "boolean" then
         return protocol.fail("watch strict must be a boolean")
@@ -86,7 +78,6 @@ function M.watch(state: State, caller: string, desktop: unknown, strict: unknown
     return protocol.ok(value)
 end
 
--- leave forgets a display that stops watching this node.
 function M.leave(state: State, caller: string): protocol.Reply
     if state.watchers[caller] then
         state.watchers[caller], state.window_sizes[caller] = nil, nil
@@ -96,8 +87,7 @@ function M.leave(state: State, caller: string): protocol.Reply
     return protocol.ok({})
 end
 
--- show records the desktop a watching display shows and the window sizes its
--- terminal gives.
+-- Records the desktop a display shows and its window sizes.
 function M.show(state: State, caller: string, desktop: unknown, sizes: unknown): protocol.Reply
     if not state.watchers[caller] then return protocol.fail("show needs a watching display") end
     if type(desktop) ~= "string" or not workspaces.desktop(desktop) then return protocol.fail("no such desktop") end
@@ -114,8 +104,7 @@ function M.add_workspace(state: State, path: unknown, label: unknown): protocol.
     if type(path) ~= "string" or not workspaces.absolute(path) then return protocol.fail("a workspace needs an absolute path") end
     local name: string? = nil
     if type(label) == "string" and label ~= "" then name = label end
-    -- The machine reads the path through its links; the stored path is also
-    -- read lexically. Both stay clear of the private state.
+    -- The path through links and lexically must stay clear of private state.
     local private = private_check.inside(path) or private_check.inside(workspaces.normalize(path))
     if private then return protocol.fail(private) end
     local workspace, err = workspaces.ensure(path, name)
@@ -124,8 +113,7 @@ function M.add_workspace(state: State, path: unknown, label: unknown): protocol.
     return protocol.ok({workspace = workspace.id, path = workspace.path})
 end
 
--- remove_workspace forgets a workspace no desktop works in; the folder the
--- node runs in stays.
+-- The node's own folder stays.
 function M.remove_workspace(state: State, id: unknown): protocol.Reply
     if type(id) ~= "string" or not workspaces.workspace(id) then return protocol.fail("no such workspace") end
     if id == state.home_id then return protocol.fail("the node's own folder stays a workspace") end
@@ -150,8 +138,7 @@ local function scoped_desktop(id: string, scope_workspace: string?): (workspaces
     return desktop, nil
 end
 
--- create adds a desktop working in workspace_id, or in the folder the node
--- runs in; an agent's repeated request returns the desktop the first made.
+-- Repeated agent requests return the first desktop.
 function M.create(state: State, workspace_id: unknown, title: unknown, request: workspaces.Request?, scope_workspace: string?): protocol.Reply
     local folder = scope_workspace or state.home_id
     if workspace_id ~= nil then
@@ -175,8 +162,6 @@ function M.create(state: State, workspace_id: unknown, title: unknown, request: 
     return protocol.ok({desktop = desktop.id, title = desktop.title, workspace = desktop.workspace_id, existing = existing == true})
 end
 
--- use_workspace makes desktop id work in workspace_id; apps opened on it
--- from then on start there.
 function M.use_workspace(state: State, id: unknown, workspace_id: unknown, scope_workspace: string?): protocol.Reply
     if type(id) ~= "string" then return protocol.fail("no such desktop") end
     local _, desktop_error = scoped_desktop(id, scope_workspace)
@@ -204,8 +189,6 @@ function M.rename(state: State, id: unknown, title: unknown, scope_workspace: st
     return protocol.ok({desktop = id, title = title})
 end
 
--- desktop_target is what closing desktop id stops: its workspace, title and
--- the app executions running on it.
 local function desktop_target(state: State, id: string): {[string]: unknown}?
     local desktop = workspaces.desktop(id)
     if not desktop then return nil end
@@ -217,8 +200,7 @@ local function desktop_target(state: State, id: string): {[string]: unknown}?
     return {desktop_id = id, workspace_id = desktop.workspace_id, title = desktop.title, apps = apps}
 end
 
--- confirmation opens the person's confirmation that closing a desktop
--- needs on the watching display that asks, or withdraws it for that display.
+-- Opens or withdraws the close confirmation for a display.
 function M.confirmation(state: State, display: string, args: {[string]: unknown}): protocol.Reply
     local id = args.id
     if type(id) ~= "string" then return protocol.fail("confirmation needs a desktop") end
@@ -242,9 +224,7 @@ function M.confirmation(state: State, display: string, args: {[string]: unknown}
     return protocol.ok({approval_id = approval_id})
 end
 
--- close stops a desktop's apps and removes it once the person confirmed it
--- with a gesture on the display that asked, for this desktop; a desktop a
--- display shows stays.
+-- Removes a confirmed desktop not shown by any display.
 function M.close(state: State, display: string, args: {[string]: unknown}): protocol.Reply
     local id, approval_id, gesture = args.id, args.approval_id, args.gesture
     if type(id) ~= "string" or not workspaces.desktop(id) then return protocol.fail("no such desktop") end

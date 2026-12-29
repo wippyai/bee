@@ -1,7 +1,5 @@
--- MIT. The decision form for an agent's request for an application's tools its
--- profile does not list. The person picks what lasts: this session only, a
--- lasting entry in the agent's saved profile as requestable or as active, or a
--- refusal. No choice is preselected, so no single key approves the widest one.
+-- MIT. Decision form for tools outside an agent's profile: this session, saved
+-- requestable, saved active or refuse, with nothing preselected.
 local tty = require("tty")
 local funcs = require("funcs")
 local json = require("json")
@@ -21,7 +19,7 @@ type Saved = {workspace_id: string, profile_id: string, revision: integer, name:
 type State = {form: forms.Form, view: model.ApprovalView, saved: Saved?, status: string}
 type Choice = {choice: string, reason: string?}
 
--- applies is true for a request the gateway recorded as outside the profile.
+-- True for a request recorded as outside the profile.
 function M.applies(view: model.ApprovalView): boolean
     return view.request_kind == "permission" and view.proposal.ref == M.REF and view.proposal.payload.unlisted == true
 end
@@ -45,9 +43,7 @@ local function call(target: string, request: Object): (Object?, string?)
     return bounds.object(reply.value), nil
 end
 
--- locate reads the saved profile the asking session runs, as the person: the
--- session names its saved profile, the profile store holds the current
--- revision. A session without a saved profile has none to change.
+-- The saved profile of the asking session, if any.
 function M.locate(view: model.ApprovalView): Saved?
     local session = view.requesting_session
     if not session then return nil end
@@ -77,7 +73,6 @@ function M.new(view: model.ApprovalView, saved: Saved?): State
     })}
 end
 
--- answer is the person's choice and note, or the problem with the form.
 function M.answer(state: State): (Choice?, string?)
     local chosen = forms.value(state.form.fields[1])
     if chosen == "" then return nil, "Choose a decision" end
@@ -85,15 +80,13 @@ function M.answer(state: State): (Choice?, string?)
     return {choice = chosen, reason = reason ~= "" and reason or nil}, nil
 end
 
--- response is what the decision records: the choice and, for a refusal, the
--- note the agent reads.
+-- The recorded response: choice and, for refusal, the note the agent reads.
 function M.response(answer: Choice): Object
     local value: Object = {choice = answer.choice}
     if answer.reason then value.reason = answer.reason end
     return value
 end
 
--- outcome words what a recorded decision did.
 function M.outcome(choice: string): string
     if choice == "requestable" then return "Allowed for this session and added to the profile as requestable" end
     if choice == "active" then return "Allowed for this session and added to the profile as active" end
@@ -101,8 +94,7 @@ function M.outcome(choice: string): string
     return "Allowed for this session"
 end
 
--- with_traits returns a copy of the saved profile with the traits in the list
--- the choice names; a trait made active leaves the requestable list.
+-- A trait made active leaves the requestable list.
 function M.with_traits(profile: Object, choice: string, traits: {string}): (Object?, string?)
     local encoded = json.encode(profile)
     local copied = encoded and bounds.object((json.decode(encoded)))
@@ -128,8 +120,7 @@ function M.with_traits(profile: Object, choice: string, traits: {string}): (Obje
     return copied, nil
 end
 
--- persist saves the lasting choice through the profile store the Agents
--- editor writes. The save is keyed by the approval so a retry replays.
+-- Saves through the profile store, keyed by the approval.
 function M.persist(state: State, answer: Choice): string?
     if answer.choice ~= "requestable" and answer.choice ~= "active" then return nil end
     local saved = state.saved

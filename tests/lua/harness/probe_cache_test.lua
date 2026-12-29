@@ -1,6 +1,4 @@
--- MIT. Version and help probes are measured once per executable file version
--- and arguments, recorded with the file identity among the executable
--- measurements, and measured again when the file changes on disk.
+-- MIT.
 local test = require("test")
 local fs = require("fs")
 local env = require("env")
@@ -45,8 +43,6 @@ local function define_tests()
             test.eq(linked.mode, target.mode)
         end)
         test.it("reuses a measurement while the executable is unchanged and measures again after it changes", function()
-            -- Only a file whose last change precedes the stamp granularity
-            -- pins its version; the shard's fixture copy may be newer.
             local resolved = assert(probe_cache.resolve("claude"))
             local changed = assert(math.tointeger(resolved.info.ctime_ns or resolved.info.mtime_ns))
             measure_clock.instant = math.max(time.now():unix_nano(), changed + measurements.GRANULE_NS + 1)

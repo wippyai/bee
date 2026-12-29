@@ -76,8 +76,8 @@ def selection(root, directories=None):
     wippy = str(ROOT / '.wippy/bin/wippy')
     inventory = json.loads(subprocess.check_output([wippy, 'registry', 'list', '--json'], cwd=root, text=True))
     sources = lua_seed.application_sources(root, directories)
-    # Module packs can differ from both repository sources and fixture overlays.
-    # Resolve their actual installed sources instead of accepting every cached version.
+    # Module packs resolve from their installed sources, which may differ from
+    # repository sources and fixture overlays.
     missing = [row['id'] for row in inventory if row['kind'] in lua_seed.LUA_KINDS and row['id'] not in sources]
 
     def load(entry_id):

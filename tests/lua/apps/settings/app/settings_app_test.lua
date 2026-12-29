@@ -1,5 +1,4 @@
--- MIT. The Settings app opens About from its tabs and shows the live Bee
--- packs it reads through the Hub facade with its own grants.
+-- MIT.
 local test = require("test")
 local process = require("process")
 local channel = require("channel")
@@ -11,7 +10,6 @@ local function screen(view: tty.Viewport): string
     return shown and (table.concat(shown.rows, "\n"):gsub("\27%[[0-9;]*m", "")) or ""
 end
 
--- await follows the viewport's presented screens until one of needles shows.
 local function await(view: tty.Viewport, needles: {string}): string
     local updates = assert(view:updates())
     local deadline = time.after("30s")
@@ -34,7 +32,6 @@ local function define_tests()
             local pid = assert(process.with_options({terminal = grant}):spawn_monitored("bee.apps.settings.app:app", "bee:workers", {}))
             local ok, failure = pcall(function()
                 await(view, {"BEE SETTINGS · DISPLAY"})
-                -- Themes, Backgrounds, Tabs, Edit mode, then About.
                 for _ = 1, 4 do assert(view:send({type = "key", key = "", key_type = "tab", action = "press"})) end
                 await(view, {"BEE SETTINGS · ABOUT"})
                 local outcome = await(view, {"INSTALLED", "Status    unavailable"})

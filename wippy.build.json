@@ -3,8 +3,8 @@
   "name": "bee",
   "runtime": {
     "module": "github.com/wippyai/runtime",
-    "version": "566ae110ac05bf1f8128bbcfc35e82b0cb7c4b45",
-    "go": "1.27.4",
+    "version": "7019f5a9a0518382de812eb832ba509de2b0edd9",
+    "go": "1.27.5",
     "tags": [
       "fts5",
       "sqlite_vec",
@@ -31,9 +31,9 @@
       },
       {
         "module": "bee/drivers",
-        "version": "0.1.30",
-        "path": ".wippy/vendor/bee/drivers-0.1.30.wapp",
-        "sha256": "ebb933d02b01eed6d2ffbb854df1eb9da596449a0e3a4227fde1c8ea39d7188a"
+        "version": "0.1.32",
+        "path": ".wippy/vendor/bee/drivers-0.1.32.wapp",
+        "sha256": "717e075b9c7dfad9ee06c00a35a75bcb4a6df1b222b13b06746985c3c1c3c9da"
       },
       {
         "module": "wippy/bootloader",
@@ -70,7 +70,7 @@
   "native": [
     {
       "module": "github.com/wippyai/bee/native",
-      "version": "v0.0.0-20261222020929-18c77a12ca78",
+      "version": "v0.0.0-20261228173955-a9a18cdad491",
       "package": "github.com/wippyai/bee/native/hive",
       "factory": "Component",
       "private": true,
@@ -78,14 +78,14 @@
     },
     {
       "module": "github.com/wippyai/bee/native",
-      "version": "v0.0.0-20261222020929-18c77a12ca78",
+      "version": "v0.0.0-20261228173955-a9a18cdad491",
       "package": "github.com/wippyai/bee/native/host",
       "factory": "New",
       "private": true
     },
     {
       "module": "github.com/wippyai/bee/native",
-      "version": "v0.0.0-20261222020929-18c77a12ca78",
+      "version": "v0.0.0-20261228173955-a9a18cdad491",
       "package": "github.com/wippyai/bee/native/ioevents",
       "factory": "Component",
       "private": true

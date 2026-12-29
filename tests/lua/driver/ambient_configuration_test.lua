@@ -1,5 +1,4 @@
--- MIT. Bee's placement materializer composes a driver's rendered option files
--- with the retained ambient configuration they declare as their base.
+-- MIT.
 local configuration_types = require("configuration_types")
 local test = require("test")
 local render = require("render")

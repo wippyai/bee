@@ -1,5 +1,4 @@
--- MIT. Puts an attempt into a state a case starts from, whoever would have
--- brought it there. What the state machine allows is tested on the store.
+-- MIT.
 local sql = require("sql")
 local store = require("store")
 local types = require("types")
@@ -24,13 +23,11 @@ function M.put(db: sql.DB, attempt_id: string, state: State): store.Result
     if #names > 0 then assert(db:execute("UPDATE bee_attempts SET " .. table.concat(names, ", ") .. " WHERE attempt_id = ?", values)) end
     return store.transition(db, attempt_id, {change = "note", evidence = state.evidence})
 end
--- thread gives a spec's thread its head, which a start finds there.
 function M.thread(tx: sql.Transaction, spec: types.Spec)
     if threads.head(tx, spec.thread_id) then return end
     assert(not threads_transaction.insert_head(tx, {thread_id = spec.thread_id, owner_actor = spec.owner_id, title = spec.title, created_at = threads_transaction.now()}))
     assert(not threads_transaction.insert_member(tx, spec.thread_id, spec.owner_id, "owner", 1))
 end
--- intend records an attempt with the folders it holds, as a start does.
 function M.intend(db: sql.DB, spec: types.Spec, digest: string, placed: store.Placed): store.Result
     local tx = assert(db:begin())
     M.thread(tx, spec)

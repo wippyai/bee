@@ -1,4 +1,4 @@
--- MIT. Delivery method reconcile: the caller's actor, the linked store, one operation.
+-- MIT.
 local boundary = require("boundary")
 local claims = require("claims")
 local types = require("types")

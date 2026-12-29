@@ -1,6 +1,4 @@
 -- SPDX-License-Identifier: MIT
--- A process that raises the sentinels: as a runner before its claim, or when a
--- question reaches it.
 local process = require("process")
 local sentinels = require("sentinels")
 local protocol = require("protocol")

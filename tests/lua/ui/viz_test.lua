@@ -1,8 +1,4 @@
--- MIT. The visualization kit draws exact golden frames, stays inside the
--- rectangle it is given at every size, colors marks by semantic role and
--- keeps live series bounded. Each "-- example:" block below is a proven
--- example for the named kit functions: its code, its test.eq results and its
--- golden frame as a screenshot.
+-- MIT. Golden frames of the visualization kit. Each "-- example:" block is a documented example of the named functions.
 local test = require("test")
 local tty = require("tty")
 local frame = require("frame")
@@ -22,7 +18,6 @@ end
 local function rgb(hex: string): string
     return tostring(tonumber(hex:sub(2, 3), 16)) .. ";" .. tostring(tonumber(hex:sub(4, 5), 16)) .. ";" .. tostring(tonumber(hex:sub(6, 7), 16))
 end
--- The foreground and background in effect where needle starts in a styled row.
 local function style_at(row: string, needle: string): string
     local fg, bg = "", ""
     local position = 1
@@ -40,7 +35,6 @@ local function style_at(row: string, needle: string): string
     end
     return ""
 end
--- The foreground and background of every occurrence of glyph in a styled row.
 local function styles_of(row: string, glyph: string): {string}
     local found: {string} = {}
     local fg, bg = "", ""
@@ -76,7 +70,6 @@ local function wave(): {number}
     for index = 1, 60 do values[index] = 50 + 40 * math.sin(index / 6) end
     return values
 end
--- honey is the installed honey palette, the one these expected rows are drawn in.
 local function honey(): appearance.Theme
     local entry = assert(registry.get("bee.ui.themes:honey"))
     local data = entry.data :: {[string]: unknown}

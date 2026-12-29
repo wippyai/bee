@@ -17,14 +17,11 @@ import (
 	"github.com/wippyai/bee/native/hive/invite"
 )
 
-// oneWayNotice explains a machine only the other side can be dialed from: the
-// mesh carries gossip and calls over the connections the dialing side opens, so
-// the hive works; a machine others can dial directly also accepts connections.
+// oneWayNotice explains a machine only the other side can be dialed from; the
+// mesh works over dialed connections.
 const oneWayNotice = "The hive works over the connections this machine opens. To let the other machine dial this one as well, put both on a shared network or Tailscale, or under WSL2 enable mirrored networking.\n"
 
-// Join redeems the invite token for this machine. The hive is created when the
-// machine has none, and its secret is replaced by the hive's, so the machine's
-// nodes join the hive the invite names when they start.
+// Join redeems a token, creating the hive if needed and taking the hive secret.
 func Join(ctx context.Context, dir, token string, out io.Writer) error {
 	line, err := invite.Parse(token)
 	if err != nil {

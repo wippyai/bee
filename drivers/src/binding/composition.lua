@@ -1,7 +1,5 @@
--- MIT. Compose a delivered configuration file onto the base the host keeps
--- for it: copy the base, insert a TOML subtree, or patch a JSON or TOML
--- document at the paths its operations name. A home without a base composes
--- onto an empty document.
+-- MIT. Composes a delivered file onto the host's base: copy, TOML subtree insert
+-- or JSON/TOML path patch. Without a base the document starts empty.
 local json = require("json")
 local toml = require("toml")
 local bounds = require("bounds")
@@ -79,9 +77,7 @@ local function compose_toml(base: string, path: {string}, source: string, append
     return encoded, nil
 end
 
--- The driver owns each recipe's selected paths. This is deliberately not a
--- general JSON merge: it can only retain an equal default, insert a missing
--- leaf, or append one array.
+-- Recipe paths only: keep an equal default, insert a missing leaf or append an array.
 local function json_object(value: unknown, label: string): (Object?, string?)
     local object = bounds.object(value)
     if not object then return nil, label .. " must be a JSON object" end
@@ -225,7 +221,6 @@ local function compose_json_patch(base: string, source: string, operations: {con
     return encoded .. "\n", nil
 end
 
--- compose returns the file content composed onto base.
 function M.compose(composition: configuration_types.Composition, content: string, base: string): (string?, string?)
     if #base > M.MAX_BYTES then return nil, "configuration composition base exceeds byte limit" end
     local composed: string?

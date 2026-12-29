@@ -1,6 +1,4 @@
 -- SPDX-License-Identifier: MIT
--- A runner stand-in: it is adopted by the fixture runner service,
--- reports its cancellation to the test and exits when the test releases it, or fails when asked to.
 local process = require("process")
 local channel = require("channel")
 local runners = require("runners")

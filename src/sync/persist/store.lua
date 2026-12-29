@@ -1,5 +1,4 @@
--- MIT. Owner-local ordered feed and projection.  The owner is fixed when a
--- store opens; callers cannot choose another node's namespace in a request.
+-- MIT. Owner-local ordered feed and projection; the store binds its owner at open.
 local sql = require("sql")
 local json = require("json")
 local time = require("time")
@@ -80,7 +79,7 @@ local function decode_input(raw: unknown): (Input?, Result?)
     if not enc_event_id or not enc_event_type or not enc_feed or not enc_key or not enc_proj_key then
         return nil, failure("INVALID_ARGUMENT", "append request is not encodable")
     end
-    -- Keys are assembled in canonical sorted order so payload and projection_value are encoded once.
+    -- Keys are written in canonical order so values encode once.
     local parts: {string} = {
         '{"event_id":', enc_event_id,
         ',"event_type":', enc_event_type,
@@ -166,9 +165,8 @@ local function event_receipt(store: Store, tx: sql.Transaction, input: Input): (
     end
     return true, nil
 end
--- Appends inside the caller's transaction. The caller must use the same
--- opened Store; this lets an owner atomically update its own table and this
--- projection when both are deliberately hosted in the node database.
+-- Appends in the caller's transaction on the same Store, updating its table and
+-- the projection atomically.
 function M.append_in(store: Store, tx: sql.Transaction, raw: unknown): Result
     if store.closed then return failure("CLOSED", "sync store is closed") end
     local input, invalid = decode_input(raw)

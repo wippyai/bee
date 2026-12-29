@@ -1,11 +1,6 @@
 -- SPDX-License-Identifier: MIT
--- The test composition's binding of bee.process:seams. Each point resolves to
--- the function one of its areas exports under the point name; a point no area
--- names passes through as in the host.
---
--- call returns the point function's value. hold and after expect nil (pass)
--- or a Hold: the component sends report to controller from its own process
--- and waits for release from that controller.
+-- The test binding of bee.process:seams: a point runs its area function or passes through.
+-- hold and after expect nil or a Hold that reports to controller and waits for release.
 local process = require("process")
 local channel = require("channel")
 local time = require("time")

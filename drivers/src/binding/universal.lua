@@ -1,5 +1,5 @@
--- MIT. One external driver implementation; provider behavior is selected by
--- a strictly decoded registry descriptor.
+-- MIT. One external driver implementation; a decoded registry descriptor selects
+-- provider behavior.
 local configuration_types = require("configuration_types")
 local bounds = require("bounds")
 local canonical = require("canonical")
@@ -504,8 +504,7 @@ local function launch_reply(ref: string, raw: unknown, dispatch: boolean): Objec
     return {ok = true, launch = launch}
 end
 
--- launch is a descriptor's launch API for one placement, which a request
--- without its own placement is measured against.
+-- Launch API of one placement for requests without their own.
 function M.launch(ref: string, placement: Object?): LaunchAPI
     local function selected(): (Descriptor?, string?)
         local loaded, load_error = descriptor_reader.load(ref)
@@ -535,9 +534,7 @@ function M.launch(ref: string, placement: Object?): LaunchAPI
     }
 end
 
--- The shared driver methods serve every binding: the host names the
--- binding's descriptor in each request as descriptor_ref, and the method reads
--- the rest of the request against that descriptor.
+-- Shared methods: the host names the binding's descriptor_ref per request.
 local function descriptor_request(raw: unknown): (string?, Object?, string?)
     local object = bounds.object(raw)
     if not object then return nil, nil, "request must be an object" end
@@ -562,10 +559,8 @@ function M.dispatch(raw: unknown): Object
     return launch_reply(ref, request, true)
 end
 
--- The contract's configure boundary decodes once and dispatches through the
--- descriptor's renderer id. Renderers contain only the CLI-specific format
--- operation; decoding, bounds, and refusal shape stay in bee.drivers. The
--- method runs without registry authority: the host hands it the descriptor.
+-- Decodes once and dispatches to the descriptor's renderer; decoding and refusals
+-- stay in bee.drivers. Runs without registry authority on the handed descriptor.
 function M.configure(default_renderer: string, renderers: {[string]: ConfigureRenderer}): (unknown) -> Object
     if not bounds.id(default_renderer) or renderers[default_renderer] == nil then error("default configure renderer is unsupported") end
     return function(raw: unknown): Object
@@ -631,8 +626,7 @@ function M.locate(raw: unknown): (types.LocateResult?, string?)
         login_evidence = selected.login_evidence}, request)
 end
 
--- normalizer returns the codec function the descriptor at ref selects, bound
--- to its json_paths. The binding is reused until the declaration changes.
+-- The descriptor's codec bound to json_paths, reused until the declaration changes.
 local function normalizer(ref: string): () -> (unknown) -> unknown
     local declaration: string? = nil
     local cached: ((unknown) -> unknown)? = nil
@@ -667,7 +661,7 @@ function M.normalize(raw: unknown): unknown
     return selected()(request)
 end
 
--- plain_configure delivers nothing beyond what the descriptor's options render.
+-- Renders descriptor options only.
 M.plain_configure = M.configure("plain", {plain = function(_: ConfigureRequest): Object
     return {ok = true, delivery = {files = {}, arguments = {}}}
 end})

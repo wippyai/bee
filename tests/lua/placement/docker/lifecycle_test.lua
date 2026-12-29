@@ -33,10 +33,8 @@ local PROFILE = "bee.tests.placement.docker:profile"
 local REFUSED_PROFILE = "bee.tests.placement.docker:refused_profile"
 local POLICY = "bee.tests.placement.native:test_launch_policy_without_provider"
 local ROOT = "bee.tests.placement.native:project_fixture"
--- An attempt's log as rows.
 local LOG = [[(SELECT a.attempt_id, json_extract(line.value, '$.sequence') AS sequence, json_extract(line.value, '$.kind') AS kind,
     json_extract(line.value, '$.detail') AS detail FROM bee_attempt_texts a, json_each(a.body) line WHERE a.part = 'log')]]
--- What every placement does alike, one function serves both bindings.
 local SHARED: {[string]: boolean} = {start = true, attach = true, evidence = true, close_stdin = true}
 local function call(method: string, value: unknown, owner: string?, context: {[string]: unknown}?): service.Reply
     local grant = assert(security.policy("bee.tests.placement.docker:client_policy"))
@@ -73,8 +71,7 @@ local function configure()
     roots.data.roots = {{root_ref = ROOT, access = "write"}}; changes:update(roots)
     local policy = assert(registry.get(POLICY))
     policy.data.placement_profiles = {PROFILE, REFUSED_PROFILE}; changes:update(policy)
-    -- The fixture's executor stands in for the one image preparation creates,
-    -- so it runs as the user the host-user profile resolves to on this node.
+    -- The fixture executor runs as the user the host-user profile resolves to.
     local executor = assert(registry.get("bee.tests.placement.docker:executor"))
     executor.data.user = assert(spec.user("host")); changes:update(executor)
     local activation = assert(registry.get("bee.harness.launch:harness_activation"))
@@ -569,7 +566,6 @@ local function cleanup_tests()
                 assert(process.registry.register("bee.test.docker.cleanup"))
                 local exits = assert(process.events())
                 assert(process.monitor(runner))
-                -- The runner service cancels each runner it adopted.
                 assert(process.cancel(runner, "runner service stopping"))
                 owner = tostring(assert((held:receive())):from())
                 test.eq(requested(id), 0)
@@ -606,9 +602,6 @@ local function cleanup_tests()
             local ok, failure = pcall(function()
                 local found = assert(service.find(assert(service.load({attempt_id = id}, true))))
                 test.eq(found.state, "running")
-                -- A supervision pass that has seen the container alive is
-                -- held at its end; the container exits meanwhile, so exactly
-                -- one later pass observes the exit.
                 assert(process.registry.register("bee.test.docker.sweep"))
                 local runner = assert(started.runner)
                 local exits = assert(process.events())
@@ -625,8 +618,6 @@ local function cleanup_tests()
                 assert(process.registry.register("bee.test.docker.cleanup"))
                 assert(process.send(assert(sweeper), "bee.test.docker.sweep.release", {}))
                 sweeper = nil
-                -- The next pass observes the exit and removes the container
-                -- before it ends.
                 local first = channel.select({held:case_receive(), swept:case_receive()})
                 assert(first.ok)
                 if first.channel == swept then sweeper = tostring(first.value:from()) end
@@ -783,8 +774,6 @@ local function home_tests()
         end)
     end)
 end
--- A session whose agent runs in a container, stopped by the operations an
--- agent's tools and the Agents window call.
 local function session_tests()
     test.describe("Docker session control", function()
         configure()
@@ -801,7 +790,6 @@ local function session_tests()
             local fault = bounds.object(reply.error)
             test.is_true(reply.ok == true, method .. ": " .. tostring(fault and fault.message))
         end
-        -- with_turn runs a case on a session whose container works on a turn.
         local function with_turn(name: string, case: (string, string, string) -> ())
             local id = "docker-session-" .. name .. "-" .. tostring(process.pid()):gsub("[^A-Za-z0-9-]", "-")
             local binding = assert(bounds.object(assert(registry.get("bee.placement.docker.binding:binding")).data))

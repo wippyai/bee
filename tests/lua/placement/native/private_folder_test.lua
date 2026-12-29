@@ -1,5 +1,4 @@
 -- SPDX-License-Identifier: MIT
--- A placement admits no working folder and no profile file in Bee's state.
 local test = require("test")
 local env = require("env")
 local exec = require("exec")
@@ -42,7 +41,6 @@ local function request(worked: string, file: string?): types.Spec
     return spec({{name = "project", root_ref = MACHINE, subpath = (worked:gsub("^/", "")), access = "write", purpose = "project"}}, grants, "project", nil)
 end
 
--- A window's launch names the placement root as its session resource.
 local function window(session: string?, subpath: string, purpose: types.Purpose): types.Spec
     return spec({{name = "session", root_ref = ROOT, subpath = subpath, access = "write", purpose = purpose}}, {}, nil, session)
 end

@@ -16,7 +16,7 @@ entries:
 - name: docs_web_policy
   kind: security.policy.expr
   meta:
-    comment: The docs facade reads the live documentation site the corpus is selected from, and nothing else
+    comment: The docs facade reads the live documentation site the corpus is selected from
   policy:
     actions:
     - http_client.request

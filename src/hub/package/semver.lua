@@ -1,4 +1,4 @@
--- MIT. Compact strict SemVer comparison and constraint selection for Hub plans.
+-- MIT. Strict SemVer comparison and constraint selection.
 local M = {}
 type Version = {raw: string, major: string, minor: string, patch: string, prerelease: {string}}
 

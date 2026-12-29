@@ -1,4 +1,4 @@
--- MIT. Tests for Git worktree dedicated creation, status detection, and cleanup.
+-- MIT.
 local test = require("test")
 local bounds = require("bounds")
 local time = require("time")
@@ -17,8 +17,7 @@ local function unauthorized_call(target: string, request: {[string]: unknown}): 
     return assert(bounds.object(reply))
 end
 
--- Every fixture command must stop at its own failure, before a later command
--- obscures it. Predicates explicitly name their expected nonzero status.
+-- Each fixture command stops at its own failure; predicates name the expected nonzero status.
 local function checked_run(args: {string}, expected: integer?): (string?, integer?, string?)
     local output, code, cause = worktree.run_git(args)
     if output == nil or code ~= (expected or 0) then
@@ -95,7 +94,6 @@ local function define_tests()
             test.eq(state.branch, "bee-worker-" .. attempt_id)
             test.eq(state.repository, repo)
 
-            -- Cleanup when clean and no new commits -> should remove worktree
             local retained, reason, clean_err = worktree.cleanup_dedicated(state)
             if clean_err then
                 cleanup_dir(repo)
@@ -104,7 +102,6 @@ local function define_tests()
             test.is_false(retained)
             test.is_nil(reason)
 
-            -- Verify worktree directory is gone
             local out, code, _ = checked_run({"git", "-C", repo, "worktree", "list"})
             test.eq(code, 0)
             test.is_nil((out:find(wt_path, 1, true)))
@@ -124,7 +121,6 @@ local function define_tests()
                 error("create_dedicated failed: " .. tostring(err))
             end
 
-            -- Create uncommitted change in worktree
             checked_run({"sh", "-c", "echo dirty > " .. wt_path .. "/dirty.txt"})
 
             local retained, reason, clean_err = worktree.cleanup_dedicated(state)
@@ -135,7 +131,6 @@ local function define_tests()
             test.is_true(retained)
             test.eq(reason, "uncommitted changes in worktree")
 
-            -- Clean up manually
             checked_run({"git", "-C", repo, "worktree", "remove", "--force", wt_path})
             local br = tostring(state.branch)
             local del_cmd: {string} = {"git", "-C", repo, "branch", "-D", br}
@@ -155,7 +150,6 @@ local function define_tests()
                 error("create_dedicated failed: " .. tostring(err))
             end
 
-            -- Commit on worker branch
             checked_run({"sh", "-c", "echo change > " .. wt_path .. "/change.txt"})
             checked_run({"git", "-C", wt_path, "add", "change.txt"})
             checked_run({"git", "-C", wt_path, "commit", "-m", "worker commit"})
@@ -168,12 +162,10 @@ local function define_tests()
             test.is_true(retained)
             test.contains(tostring(reason), "unmerged commits")
 
-            -- Merge the worker branch into main
             local br = tostring(state.branch)
             local merge_cmd: {string} = {"git", "-C", repo, "merge", br}
             checked_run(merge_cmd)
 
-            -- Merged branches permit removal.
             local retained_after_merge, _, clean_after_err = worktree.cleanup_dedicated(state)
             if clean_after_err then
                 cleanup_dir(repo)
@@ -441,7 +433,6 @@ local function define_tests()
             test.eq(val.working_directory, repo .. "/.worktrees/" .. attempt_id)
             test.not_nil(val.state)
 
-            -- Cleanup with clean worktree
             local cleanup_res = cleanup_method.handle({
                 attempt_id = attempt_id,
                 owner_id = "test-owner",
@@ -450,7 +441,6 @@ local function define_tests()
             test.is_true(cleanup_res.ok)
             test.is_false(cleanup_res.value.retained)
 
-            -- Setup without dedicated option (plain git roots detection)
             local plain_setup = setup_method.handle({
                 attempt_id = "test-att-plain",
                 owner_id = "test-owner",

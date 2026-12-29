@@ -1,8 +1,4 @@
--- MIT. An approval binds the exact proposal it was given: a changed input
--- or a revised operation is another proposal with its own approval
--- identity, the approved decision stays as committed and authorizes
--- nothing else, and the inbox shows precisely what was approved, from the
--- owner's record, never the latest action definition.
+-- MIT.
 local shared_authority = require("shared_authority")
 local test = require("test")
 local principals = require("principals")
@@ -113,12 +109,10 @@ local function define_tests()
             refresh(state, owner)
             open(state, owner, tostring(original.approval_id))
             decide(state, owner, "approved")
-            -- The approved decision authorizes only the proposal it was given.
             local crossed = call(requester, "bee.approvals.binding:consume", {approval_id = original.approval_id, proposal_digest = changed.proposal_digest, effect_key = "e1"})
             test.eq(code(crossed), "CONFLICT")
             local undecided = call(requester, "bee.approvals.binding:consume", {approval_id = changed.approval_id, proposal_digest = changed.proposal_digest, effect_key = "e1"})
             test.is_false(undecided.ok)
-            -- The decision and its proposal stand as committed; the inbox shows them, not the changed definition.
             refresh(state, owner)
             open(state, owner, tostring(original.approval_id))
             local detail = assert(bounds.object(state.detail))
@@ -129,7 +123,6 @@ local function define_tests()
             test.is_true(lines_have(detail, "command: touch proof.txt"))
             test.is_false(lines_have(detail, "rm -rf"))
             test.eq(state.rows[tostring(changed.approval_id)].state, "pending")
-            -- The original proposal still consumes once under its own digest.
             local consumed = value(call(requester, "bee.approvals.binding:consume", {approval_id = original.approval_id, proposal_digest = original.proposal_digest, effect_key = "e1"}))
             test.eq(consumed.effect_key, "e1")
             test.eq(code(call(requester, "bee.approvals.binding:consume", {approval_id = original.approval_id, proposal_digest = original.proposal_digest, effect_key = "e2"})), "CONFLICT")

@@ -1,7 +1,5 @@
--- MIT. Terminal-window message delivery for session owners: a queued message
--- is typed into the agent's terminal once the agent has ended a turn, or is
--- the launch prompt of a window that starts. Terminal and registry work runs
--- after a transaction commits.
+-- MIT. Types queued messages into an agent's terminal after it ends a turn, or
+-- as its window's launch prompt. Terminal and registry work runs after commit.
 local sql = require("sql")
 local bounds = require("bounds")
 local hash = require("hash")
@@ -31,15 +29,13 @@ local RESUME = "bee.harness.binding:present_restore"
 local ACTIVITY = "bee.harness.binding:present_activity"
 local DELIVER = "bee.threads.sessions.binding:deliver"
 
--- marker opens the sender line Bee types above a turn's message. It names the
--- turn by a digest of its ref, which the agent's submitted prompt carries in
--- whatever form its terminal renders pasted text.
+-- The sender line above a turn's message, naming the turn by a digest of its ref
+-- that survives how a terminal renders pasted text.
 local function marker(turn: string): string
     return "[Bee message #" .. assert(hash.sha256(turn)):sub(1, 12)
 end
 
--- message_text is what a turn's message types into the agent's prompt: its
--- sender line above the message.
+-- A turn's message as typed: sender line, then the message.
 local function message_text(turn: string, input: unknown, sender: string?): string?
     local prompt = type(input) == "string" and input or (canonical.encode(input, 16384, 16))
     if not prompt then return nil end
@@ -48,8 +44,7 @@ local function message_text(turn: string, input: unknown, sender: string?): stri
     return marker(turn) .. " from " .. sender .. "]\n" .. prompt
 end
 
--- typed_for is whether the prompt the agent submitted is the message Bee typed
--- for the turn: it carries that turn's sender line.
+-- Whether the submitted prompt carries the turn's sender line.
 function M.typed_for(submitted: string, turn: string): boolean
     local start = marker(turn)
     local at = submitted:find(start, 1, true)
@@ -57,7 +52,7 @@ function M.typed_for(submitted: string, turn: string): boolean
     return after == "]" or after == " "
 end
 
--- outcome is what a harness call answered, or why it did not.
+-- What a harness call answered, or why it did not.
 function M.outcome(target: string, request: Object): (Object?, string?)
     local raw, call_error = funcs.call(target, request)
     local reply = object(raw)
@@ -66,8 +61,7 @@ function M.outcome(target: string, request: Object): (Object?, string?)
     return nil, tostring(call_error or (fault and (fault.message or fault.code)) or "no reply")
 end
 
--- type_message types a turn's message into its session's terminal. One the
--- terminal refuses settles its turn as undelivered.
+-- A message the terminal refuses settles its turn as undelivered.
 local function type_message(session: string, message: work_store.Typed): string?
     local text = message_text(message.turn, message.input, message.sender)
     if not text then return "the queued message is unreadable" end
@@ -84,7 +78,6 @@ local function type_message(session: string, message: work_store.Typed): string?
     return not settled.ok and (settled.message or "could not settle the undelivered turn") or nil
 end
 
--- session_row reads the session an operation changes, with its route.
 function M.session_row(tx: sql.Transaction, who: Principal, session: string): (journal.Session?, journal.Route?, Result?)
     local row, row_error = journal.session(tx, session, access.visible(who, session))
     if not row then return nil, nil, records.missing(row_error, "session") end
@@ -93,8 +86,8 @@ function M.session_row(tx: sql.Transaction, who: Principal, session: string): (j
     return row, route, nil
 end
 
--- start_failed settles the messages waiting for a session whose agent did not
--- start; their senders' waits answer with the reason.
+-- Settles the messages waiting for an agent that did not start; waits answer with
+-- the reason.
 function M.start_failed(session: string, attempt: string, reason: string): Reply
     local settled = replies.write(function(tx: sql.Transaction, who: Principal): Result
         local row, _, missing = M.session_row(tx, who, session)
@@ -105,8 +98,7 @@ function M.start_failed(session: string, attempt: string, reason: string): Reply
     return settled.ok and succeed({session = session, attempt_id = attempt}) or replies.answer(settled)
 end
 
--- execute does what a plan asks of the session's terminal once its
--- transaction committed.
+-- Runs what a committed plan asks of the terminal.
 function M.execute(session: string, plan: Plan): string?
     if plan.kind == "type" then return type_message(session, plan) end
     if plan.kind == "warn" then return plan.message end
@@ -123,10 +115,9 @@ function M.execute(session: string, plan: Plan): string?
 end
 
 type Attempt = {plan: Plan, undecided: string?}
--- queue_and_plan queues a message and, when the session's terminal is ready to
--- take it, reserves its turn in the same transaction. refusals holds, per
--- launch definition decided so far, why it takes no work, or "" when it does.
--- An undecided definition queues nothing: it is what the caller decides next.
+-- Queues a message and, for a ready terminal, reserves its turn in the same
+-- transaction. refusals maps a decided definition to why it takes no work, or "";
+-- an undecided definition queues nothing.
 local function queue_and_plan(session: string, operation_key: string, input: unknown, origin: work_store.Origin?, refusals: {[string]: string}): (Result, Attempt)
     local attempt: Attempt = {plan = {kind = "none"}}
     local sent = replies.write(function(tx: sql.Transaction, who: Principal): Result
@@ -154,14 +145,12 @@ local function queue_and_plan(session: string, operation_key: string, input: unk
     return sent, attempt
 end
 
--- SEND_ATTEMPTS bounds how often a session may be attached under another
--- launch definition while its last one is decided.
+-- Bound on reattachment under another definition while one is decided.
 local SEND_ATTEMPTS = 3
 
--- send queues a message under a launch definition that takes work. refusal
--- names why a definition takes none; it reads the registry and the store, so
--- it runs between transactions. The second result is why the message is not
--- delivered yet.
+-- Queues a message under a definition that takes work. refusal reads the registry
+-- and store, so it runs between transactions. The second result is why delivery
+-- waits.
 function M.send(session: string, operation_key: string, input: unknown, origin: work_store.Origin?, refusal: (string) -> string?): (Reply, string?)
     local refusals: {[string]: string} = {}
     for _ = 1, SEND_ATTEMPTS do
@@ -176,8 +165,6 @@ function M.send(session: string, operation_key: string, input: unknown, origin: 
     return unavailable("the session's launch definition keeps changing; retry with the same operation key", operation_key), nil
 end
 
--- deliver gives a session's terminal the message that waits for it, as a send
--- does.
 function M.deliver(raw_request: unknown): Reply
     local request, refused = request_input(raw_request)
     if not request then return assert(refused) end
@@ -198,10 +185,7 @@ function M.deliver(raw_request: unknown): Reply
     return succeed({session = session})
 end
 
--- deliver_waiting takes up every message the node held when it stopped, each as
--- the owner of its session. The agent that starts for one waits for what it
--- needs of the person, whether they answer later or answered while no agent
--- was there to hear it.
+-- Delivers every message the node held at stop, each as its session's owner.
 function M.deliver_waiting(): Reply
     local db, open_error = database.open()
     if not db then return unavailable(open_error or "thread database unavailable") end
@@ -216,8 +200,7 @@ function M.deliver_waiting(): Reply
     local delivered, problems: {string} = 0, {}
     for _, row in ipairs(rows) do
         local session = tostring(row.session_ref)
-        -- The runtime raises for an owner it may not act as; the other sessions
-        -- still get their messages.
+        -- The runtime raises for an owner it may not act as; other sessions continue.
         local acted, raw, call_error = pcall(function(): (unknown, unknown)
             local actor = assert(security.new_actor(tostring(row.owner_actor), {workspace_id = tostring(row.workspace_id)}))
             local raw, refused = assert(funcs.new():with_actor(actor)):call(DELIVER, {session = session})
@@ -231,7 +214,7 @@ function M.deliver_waiting(): Reply
     return succeed({delivered = delivered, problems = problems})
 end
 
--- window reads a session whose window the caller may run.
+-- Reads a session whose window the caller may run.
 local function window(raw_request: unknown, purpose: string): (session_store.Description?, Reply?)
     local request, refused = request_input(raw_request)
     if not request then return nil, refused end
@@ -246,10 +229,7 @@ local function window(raw_request: unknown, purpose: string): (session_store.Des
     return stored, nil
 end
 
--- launch_prompt hands a window that starts its agent the message waiting for
--- it: the reserved message, or the next queued one, which it reserves. The
--- agent takes it as its launch prompt, so nothing is typed into a terminal
--- that is still starting. A session with nothing waiting has no prompt.
+-- Reserves the message waiting for a starting window as its launch prompt.
 function M.launch_prompt(raw_request: unknown): Reply
     local stored, refused = window(raw_request, "a launch prompt")
     if not stored then return assert(refused) end
@@ -273,9 +253,8 @@ function M.launch_prompt(raw_request: unknown): Reply
     return succeed({prompt = text})
 end
 
--- idle_check tells a window whether it may stop its agent: no turn is in
--- flight, nothing waits, and the placement proves the agent alive with no
--- work of its own. A placement that cannot count that work keeps it running.
+-- Whether a window may stop its agent: no turn in flight, nothing waiting and
+-- placement proves the agent idle. An uncountable placement keeps it running.
 function M.idle_check(raw_request: unknown): Reply
     local stored, refused = window(raw_request, "an idle check")
     if not stored then return assert(refused) end

@@ -54,8 +54,8 @@ func assignedInterfaceAddresses() ([]interfaceAddress, error) {
 	return result, nil
 }
 
-// tailscaleIdentity returns this machine's tailnet addresses and MagicDNS name
-// when the tailscale command is installed and connected.
+// tailscaleIdentity returns tailnet addresses and MagicDNS name when tailscale
+// is connected.
 func tailscaleIdentity() ([]netip.Addr, string) {
 	command, err := exec.LookPath("tailscale")
 	if err != nil {
@@ -107,10 +107,8 @@ func virtualInterface(name string) bool {
 	return false
 }
 
-// selectJoinCandidates lists where a joiner can attempt the handshake: tailnet
-// addresses and the MagicDNS name first, then LAN interfaces, then virtual
-// ones. It is deterministic, deduplicated and bounded. A candidate says where
-// to attempt TLS; the invite's fingerprint authenticates whoever answers.
+// selectJoinCandidates orders tailnet, MagicDNS, LAN then virtual endpoints,
+// deduplicated and bounded; the fingerprint authenticates whoever answers.
 func selectJoinCandidates(port uint16, assigned []interfaceAddress, tailnet []netip.Addr, magicDNS string) []invite.Candidate {
 	result := make([]invite.Candidate, 0, invite.MaxCandidates+1)
 	seen := map[string]bool{}
@@ -149,8 +147,8 @@ func selectJoinCandidates(port uint16, assigned []interfaceAddress, tailnet []ne
 
 var wslPrivate = netip.MustParsePrefix("172.16.0.0/12")
 
-// wslNATGuest returns the address of this machine's default interface when it
-// is a WSL2 guest behind the Windows NAT, which other machines cannot reach.
+// wslNATGuest returns a WSL2 guest's address behind Windows NAT, unreachable
+// by other machines.
 func wslNATGuest(assigned []interfaceAddress) (netip.Addr, bool) {
 	release, err := os.ReadFile("/proc/sys/kernel/osrelease")
 	if err != nil || !strings.Contains(strings.ToLower(string(release)), "microsoft-standard-wsl2") {
@@ -183,8 +181,8 @@ const mirroredNetworking = `enable mirrored networking: in Windows PowerShell op
 
 then run "wsl --shutdown" and start this WSL distribution again; or connect both machines through Tailscale`
 
-// inviteNotice explains, when the invite offers no tailnet endpoint and this
-// machine is a WSL2 NAT guest, why another machine will not reach it.
+// inviteNotice explains why a WSL2 guest without a tailnet endpoint is
+// unreachable.
 func inviteNotice(candidates []invite.Candidate, assigned []interfaceAddress) string {
 	for _, candidate := range candidates {
 		if candidate.Scope == "tailnet" {

@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: MIT
--- Workspace-owned overlay authoring, deterministic snapshots, bounded workspace
--- source reading, MCP overlay/delivery schemas, and author.freeze/load_snapshot.
+-- Workspace overlay authoring: snapshots, bounded source reading, MCP schemas,
+-- freeze and load_snapshot.
 local sql = require("sql")
 local fs = require("fs")
 local funcs = require("funcs")
@@ -70,7 +70,7 @@ local function valid_path(value: unknown): string?
     return value
 end
 
--- MCP input schemas for overlay and delivery tools (keeps exact MCP tool shapes).
+-- Exact MCP tool shapes for overlay and delivery.
 function M.overlay_schema(text_bound: integer, base64_bound: integer): Object
     local identity = {type = "string", minLength = 1, maxLength = 160}
     return {
@@ -237,7 +237,7 @@ function M.decode(raw: unknown): (Request?, string?)
     return req, nil
 end
 
--- Workspace source file reading (refuses private/credential paths).
+-- Refuses private and credential paths.
 function M.source_path(folder_raw: unknown, path_raw: unknown): (string?, string?, string?)
     local folder = bounds.object(folder_raw)
     local root = folder and bounds.id(folder.root_ref) or nil
@@ -281,7 +281,7 @@ function M.source_read_with(reader: (string, string, integer, integer) -> (strin
 end
 
 function M.source_read(folder: unknown, req: Request): transaction.Result
-    -- A link inside the workspace may lead into Bee's private state.
+    -- A link in the workspace may lead into Bee's private state.
     local _, path = M.source_path(folder, req.path)
     local selected = bounds.object(folder)
     if path and selected then
@@ -302,7 +302,7 @@ function M.source_read(folder: unknown, req: Request): transaction.Result
     end, folder, req)
 end
 
--- Deterministic overlay snapshot measurement (binds overlay, revision, and files).
+-- A snapshot binds overlay, revision and files.
 local function measure_snapshot(overlay: string, revision: integer, raw_files: {StagedFile}): (Snapshot?, string?)
     if not bounds.id(overlay) or revision < 0 or revision > 9007199254740991 then
         return nil, "invalid overlay identity or revision"
@@ -495,7 +495,7 @@ local function request_fingerprint(req: Request): string
     return req.operation .. ":" .. assert(hash.sha256(assert(canonical.encode(body))))
 end
 
--- Build Artifact from staged overlay files (entries.json + optional Lua files).
+-- Artifact from staged files (entries.json and Lua).
 local function build_artifact_from_files(files: {[string]: string}, overlay: string, node: string, version: string, maker: string): (artifact.Artifact?, Refusal?)
     local entries_raw = files["entries.json"]
     if not entries_raw then return nil, refuse("MISSING_ARTIFACT", "the frozen overlay holds no entries.json", overlay, MISSING_ARTIFACT_REMEDY) end
@@ -584,8 +584,7 @@ local function has_workspace_grant(workspace_id: string): boolean
         or security.can("bee.gov.overlay.source", workspace_id)
 end
 
--- Resolve a workspace's admitted folder from the node catalog while preserving
--- the verified current principal. Never mints an actor or allows cross-workspace reads.
+-- The workspace's admitted folder under the verified principal, within its workspace.
 function M.resolve_workspace_folder(workspace_id: string): (Object?, string?, string?)
     local ws = valid_workspace_id(workspace_id)
     if not ws then return nil, "INVALID", "workspace_id must be 32 lowercase hex digits" end
@@ -649,7 +648,7 @@ function M.workspace_folder(workspace_id: string): Object?
     return folder
 end
 
--- Public contract: author.freeze(workspace, overlay, revision) -> Artifact | Refusal.
+-- Contract: freeze(workspace, overlay, revision) -> Artifact | Refusal.
 function M.freeze(workspace: string, overlay: string, revision: integer, opts: {owner_id: string?, node: string?, version: string?}?): (artifact.Artifact?, Refusal?)
     local cfg = opts or {}
     local actor = security.actor()
@@ -678,8 +677,7 @@ function M.freeze(workspace: string, overlay: string, revision: integer, opts: {
     return build_artifact_from_files(files_map(snap.files), overlay, node, cfg.version or ("0.0." .. tostring(snap.revision)), "")
 end
 
--- load_snapshot reads a frozen overlay back as the version maker made; maker
--- is a name a person knows, empty when the caller has none.
+-- Reads a frozen overlay as its maker's version; empty maker if unknown.
 function M.load_snapshot(workspace: string, owner_id: string, overlay: string, digest: string, node: string, version: string, maker: string): (artifact.Artifact?, Refusal?)
     local actor_ws, bad_ws = actor_workspace()
     if bad_ws then return nil, refuse("DENIED", "authenticated workspace identity is invalid", overlay) end
@@ -706,7 +704,6 @@ function M.load_snapshot(workspace: string, owner_id: string, overlay: string, d
     return build_artifact_from_files(files_map(snap.files), overlay, node, version, maker)
 end
 
--- Execute a decoded overlay authoring request against gov_staging_* tables.
 function M.execute(workspace: string, owner_id: string, req: Request): transaction.Result
     if req.operation == "guide" then
         return transaction.success(guide.read(req.section, req.include_example), false)
@@ -771,7 +768,6 @@ function M.execute(workspace: string, owner_id: string, req: Request): transacti
                 return transaction.success({overlay_id = overlay, revision = cur_rev, files = out_files}, false)
             end
 
-            -- read
             local off, lim = req.offset or 0, req.limit or M.MAX_READ_LIMIT
             local raw_bytes: string? = nil
             local file_digest = ""
@@ -802,7 +798,7 @@ function M.execute(workspace: string, owner_id: string, req: Request): transacti
         end))
     end
 
-    -- Write operations: create, put, append, remove, freeze (all atomic in one transaction).
+    -- Writes are atomic in one transaction.
     local fp = request_fingerprint(req)
     return transaction.release(db, "gov", transaction.write(db, "gov", function(tx: sql.Transaction): transaction.Result
         local cur_rev_opt, oerr = read_overlay_rev(tx, workspace, owner_id, overlay)
@@ -953,8 +949,8 @@ function M.decode_delivery(raw: unknown): (Object?, string?)
         snapshot_digest = v.snapshot_digest, source_node = snode, intent_id = intent}, nil
 end
 
--- Public overlay MCP facade. Overlays authored by a workspace's agents belong
--- to that authenticated workspace; unbound principals author as themselves.
+-- Workspace agents' overlays belong to the workspace; unbound principals author as
+-- themselves.
 function M.overlay_call(raw: unknown): transaction.Result
     local req, err = M.decode_overlay(raw)
     if not req then return transaction.failure("INVALID", err or "invalid overlay request") end

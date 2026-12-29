@@ -1,4 +1,4 @@
--- MIT. Installed grant records and generated policies are host output.
+-- MIT.
 local test = require("test")
 local principals = require("principals")
 local bounds = require("bounds")

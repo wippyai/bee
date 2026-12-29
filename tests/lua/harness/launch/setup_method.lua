@@ -1,4 +1,4 @@
--- MIT. The host setup of one start, by itself.
+-- MIT.
 local bounds = require("bounds")
 local resolution = require("resolution")
 local setup = require("setup")

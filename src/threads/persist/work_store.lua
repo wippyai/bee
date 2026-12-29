@@ -1,5 +1,5 @@
--- MIT. The work and turns of a session, each step inside the transaction of
--- its owner operation: queue rows are indexes of the thread's records.
+-- MIT. Work and turns of a session, each step inside its owner operation's
+-- transaction; queue rows index the thread's records.
 local sql = require("sql")
 local access = require("access")
 local journal = require("journal")
@@ -21,23 +21,21 @@ type Turn = journal.Turn
 type Evidence = {summary: string, artifacts: {string}}
 type Settled = {state: "succeeded", schema: string, value: unknown, artifacts: {string}?, usage: record_types.Usage?}
     | {state: "failed" | "cancelled" | "rejected", error: {code: string, message: string}, artifacts: {string}?}
--- Origin is the session of another bee a work request came from.
+-- The session of another bee a work request came from.
 type Origin = {session: string, thread_id: string}
 type Queued = {receipt: unknown, session: Session?}
--- Active is a turn in flight under the current owner, with its work.
+-- A turn in flight under the current owner, with its work.
 type Active = {turn: Turn, work: Work, session: Session}
--- Plan is what a session's terminal needs after a commit: nothing, an idle
--- check, a resumed agent, or a message typed into it.
+-- What a session's terminal needs after a commit: nothing, an idle check, a
+-- resumed agent or a typed message.
 type Typed = {kind: "type", turn: string, claim: string, input: unknown, sender: string?, attempt_id: string}
 type Plan = Typed | {kind: "none"} | {kind: "idle"} | {kind: "resume", await_turn: boolean?} | {kind: "warn", message: string}
 local failure = records.failure
 local storage = transaction.statement_failure
--- The result code of a message whose agent did not start.
 M.START_FAILED = "START_FAILED"
 M.OUTPUT = "bee:Text@1"
 
--- queue records a message for a session as its next work. admit refuses a
--- session that cannot take it; an identical request replays its receipt.
+-- Queues a message as the session's next work; an identical request replays.
 function M.queue(tx: sql.Transaction, who: Principal, session_ref: string, input: unknown, key: string, origin: Origin?,
     admit: ((Session, Route) -> Result?)?): (Queued?, Result?)
     local input_json, input_error = records.encode(input, records.MAX_INPUT_BYTES)
@@ -76,8 +74,8 @@ function M.queue(tx: sql.Transaction, who: Principal, session_ref: string, input
     return {receipt = stored.value, session = session}, nil
 end
 
--- reserve gives the session's oldest queued work, or the one named, its turn.
--- A session runs one turn at a time; without queued work there is no turn.
+-- Gives the oldest queued work, or the one named, its turn. A session runs one
+-- turn at a time.
 function M.reserve(tx: sql.Transaction, who: Principal, session: Session, work_ref: string?): (Active?, Result?)
     local epoch, stopped = records.current_epoch(tx)
     if not epoch then return nil, stopped end
@@ -104,8 +102,8 @@ local function with_work(tx: sql.Transaction, session: Session, turn: Turn): (Ac
     return {turn = turn, work = work, session = session}, nil
 end
 
--- in_flight is the session's turn in flight. A turn an earlier owner left is
--- taken over under a new claim, which fences the holder of the old one.
+-- The session's turn in flight; one an earlier owner left is taken over under a
+-- new claim.
 function M.in_flight(tx: sql.Transaction, who: Principal, session: Session): (Active?, Result?)
     local turn, turn_error = journal.active_turn(tx, session.session_ref)
     if turn_error then return nil, storage(turn_error) end
@@ -125,8 +123,7 @@ function M.in_flight(tx: sql.Transaction, who: Principal, session: Session): (Ac
     return with_work(tx, session, turn)
 end
 
--- claimed is the turn a holder names with its claim, fenced by the owner that
--- issued it.
+-- The turn a holder names with its claim, fenced by the issuing owner.
 function M.claimed(tx: sql.Transaction, who: Principal, turn_ref: string, claim: string): (Active?, Result?)
     local turn, turn_error = journal.turn(tx, turn_ref)
     if not turn then return nil, records.missing(turn_error, "turn") end
@@ -139,8 +136,7 @@ function M.claimed(tx: sql.Transaction, who: Principal, turn_ref: string, claim:
     return with_work(tx, session, turn)
 end
 
--- accept starts a reserved turn: the agent took its message. A prompt a hook
--- reports starts it only for the attached attempt.
+-- Starts a reserved turn. A hook-reported prompt starts it for the attached attempt.
 function M.accept(tx: sql.Transaction, who: Principal, active: Active, checkpoint: Row, key: string): Result
     local session, turn, work = active.session, active.turn, active.work
     local checkpoint_json, checkpoint_error = records.encode(checkpoint)
@@ -167,7 +163,7 @@ function M.accept(tx: sql.Transaction, who: Principal, active: Active, checkpoin
         operation = op.ref, committed_at = op.now, sequence = sequence})
 end
 
--- settle ends an accepted turn and its work with the one result it keeps.
+-- Ends an accepted turn and its work with one result.
 function M.settle(tx: sql.Transaction, who: Principal, active: Active, result: Settled, key: string): Result
     local session, turn, work = active.session, active.turn, active.work
     local result_json, result_error = records.encode(result)
@@ -190,7 +186,7 @@ function M.settle(tx: sql.Transaction, who: Principal, active: Active, result: S
         result = result, operation = op.ref, committed_at = op.now, sequence = sequence})
 end
 
--- doubt records that the outcome of an accepted turn cannot be proved.
+-- Records that an accepted turn's outcome cannot be proved.
 function M.doubt(tx: sql.Transaction, who: Principal, active: Active, evidence: Evidence, key: string): Result
     local session, turn, work = active.session, active.turn, active.work
     local evidence_json, evidence_error = records.encode(evidence)
@@ -206,7 +202,7 @@ function M.doubt(tx: sql.Transaction, who: Principal, active: Active, evidence: 
         state = "uncertain", evidence = evidence, operation = op.ref, committed_at = op.now, sequence = sequence})
 end
 
--- observe appends what an accepted turn did, with the checkpoint it reached.
+-- Appends what an accepted turn did, with its checkpoint.
 function M.observe(tx: sql.Transaction, who: Principal, active: Active, observed: record_types.Observation, checkpoint: Row?, key: string): Result
     local session, turn, work = active.session, active.turn, active.work
     local observation_json, observation_error = records.encode(observed)
@@ -240,8 +236,8 @@ function M.observe(tx: sql.Transaction, who: Principal, active: Active, observed
         event_key = observed.event_key, operation = op.ref, committed_at = op.now, sequence = sequence})
 end
 
--- cancel settles queued work at once and records the request on work an agent
--- has; its turn then settles once its process is proved stopped.
+-- Settles queued work at once; on taken work it records the request, and the turn
+-- settles once its process is proved stopped.
 function M.cancel(tx: sql.Transaction, who: Principal, work_ref: string, reason: string?, key: string): Result
     local workspace = access.reach(who, work_ref, "cancel")
     if not workspace then return failure("DENIED", "cancellation requires a host workspace grant") end
@@ -270,8 +266,7 @@ function M.cancel(tx: sql.Transaction, who: Principal, work_ref: string, reason:
     return records.finish(tx, op, work_ref, {operation = op.ref, subject = work_ref, state = "requested", effect = "cancel"})
 end
 
--- drain cancels every unsettled work of a session whose agent is proved
--- stopped; the turn in flight settles with what proved it.
+-- Cancels every unsettled work of a session whose agent is proved stopped.
 function M.drain(tx: sql.Transaction, who: Principal, session: Session, attempt: string, artifacts: {string}, key: (string, string) -> string): Result?
     local works, works_error = journal.unsettled_works(tx, session.session_ref)
     if not works then return storage(works_error or "read unsettled work") end
@@ -290,9 +285,8 @@ function M.drain(tx: sql.Transaction, who: Principal, session: Session, attempt:
     return not settled.ok and settled or nil
 end
 
--- refuse fails every message that waits for an agent that did not start, with
--- why it did not: the reserved one and each queued one. A turn an agent has
--- already taken is its own.
+-- Fails the reserved and queued messages of an agent that did not start, with
+-- the reason.
 function M.refuse(tx: sql.Transaction, who: Principal, session: Session, attempt: string, reason: string, key: (string, string) -> string): Result?
     while true do
         local active, stopped = M.in_flight(tx, who, session)
@@ -307,8 +301,8 @@ function M.refuse(tx: sql.Transaction, who: Principal, session: Session, attempt
     end
 end
 
--- typed is the message of a reserved turn as its terminal takes it, naming a
--- sender other than the session the way Sessions lists it.
+-- The reserved turn's message as the terminal takes it, naming another session
+-- as sender the way Sessions lists it.
 function M.typed(tx: sql.Transaction, who: Principal, active: Active, attempt: string): (Typed?, Result?)
     local work = active.work
     local input, input_error = records.decode_json(work.input_json)
@@ -323,11 +317,9 @@ function M.typed(tx: sql.Transaction, who: Principal, active: Active, attempt: s
     return {kind = "type", turn = active.turn.turn_ref, claim = active.turn.claim_token, input = input, sender = sender, attempt_id = attempt}, nil
 end
 
--- plan reserves the next message for a session whose terminal can take it
--- and says what its terminal needs. After a failed turn nothing is typed: the
--- queue waits until the agent takes a prompt in its terminal, or restarts.
--- Nothing is typed either while the agent reports a screen only the person
--- answers.
+-- Reserves the next message for a ready terminal and says what it needs. After a
+-- failed turn, or while the agent shows a screen only the person answers, the
+-- queue waits.
 function M.plan(tx: sql.Transaction, who: Principal, session: Session, route: Route): (Plan?, Result?)
     if session.state == "suspended" then return {kind = "resume"}, nil end
     if session.state ~= "active" then return {kind = "none"}, nil end

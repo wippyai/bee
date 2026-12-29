@@ -1,13 +1,7 @@
--- MIT. The node owner: the one process that owns this node's workspaces (the
--- folders it works in), its set of desktops, its appearance and its running
--- apps. Each desktop works in one workspace; each app runs on one desktop as a
--- producer process presenting into its own viewport, started in its desktop's
--- workspace. A display shows one desktop at a time and attaches to its apps
--- one by one, owning their placement. Operations arrive only from this node's
--- Hive supervisor, once the dispatch function found the caller holds
--- bee.hive.call.node.<op>; mounts and watches are bound to the caller's PID,
--- and a person's answer or desktop close comes from the display that watches
--- the desktop and asked the person.
+-- MIT. The node owner: workspaces, desktops, appearance and apps, one producer
+-- viewport per app. Operations arrive from this node's Hive supervisor after it
+-- checked bee.hive.call.node.<op>; mounts and watches bind to the caller's PID,
+-- and desktop answers come from the watching display.
 local worker = require("worker")
 local process = require("process")
 local channel = require("channel")
@@ -31,25 +25,20 @@ local desktops = require("desktops")
 local attention_events = require("attention_events")
 type State = node_state.State
 local NAME = "bee.node"
--- Bee components announce what needs the person on this event system: a
--- request waiting for a decision, or an application the person approved.
+-- Components announce pending requests and approved applications here.
 local ATTENTION = "bee.attention"
 
--- idle keeps a client's owner service without serving: an in-memory client
--- displays another node and has no desktops of its own.
+-- A client's owner service idles.
 local idle = worker.idle
 
 local function main(saved: unknown)
     if env.get("bee:role") == "client" then return idle() end
     local folder = assert(system.process.cwd())
-    -- A node that cannot locate its private folders, or runs inside one, does
-    -- not start: it registers nothing and serves nothing.
+    -- A node that cannot locate or runs inside its private folders does not start.
     local private = private_check.inside(folder)
     if private then error("start node in " .. folder .. ": " .. private) end
     local node = assert(system.node.id())
-    -- Apps are linked to the owner: an owner that fails takes its apps with
-    -- it, so the restarted owner reopens each kept app once. The owner traps
-    -- links, so an app that fails only ends that app.
+    -- Apps link to the owner, which traps links, so owner failure reopens them once.
     assert(process.set_options({upgradable = true, trap_links = true}))
     local registered, register_error = process.registry.register(NAME)
     if not registered and process.registry.lookup(NAME, process.registry.LOCAL) ~= process.pid() then
@@ -65,20 +54,17 @@ local function main(saved: unknown)
     if not home then error("register folder workspace: " .. tostring(home_error)) end
     local home_id = home.id
     local requests = assert(process.listen(protocol.FORWARD, {message = true}))
-    -- The bee.app messages apps send their broker, one channel per topic.
     local app_inboxes: {{topic: string, inbox: channel.Channel<process.Message>}} = {}
     for _, topic in ipairs(broker.TOPICS) do
         app_inboxes[#app_inboxes + 1] = {topic = topic, inbox = assert(process.listen(topic, {message = true}))}
     end
     local events = assert(process.events())
-    -- The installed apps and themes, refreshed when a registry change commits.
     local registry_changes = assert(eventbus.subscribe("registry", "registry.commit")):channel()
     local attention = assert(eventbus.subscribe(ATTENTION)):channel()
     local state = node_state.new(node, home_id)
     local instances, watchers = state.instances, state.watchers
 
-    -- stats reports this node's runtime numbers and what it runs, for a
-    -- hive view that samples it while it is open.
+    -- Runtime numbers for a sampling hive view.
     local function stats(): protocol.Reply
         local memory, memory_error = system.memory.stats()
         if not memory then return protocol.fail("memory statistics: " .. tostring(memory_error)) end
@@ -94,8 +80,7 @@ local function main(saved: unknown)
             goroutines = goroutines, cpu_count = cpu_count, apps = app_count, workspaces = #listed})
     end
 
-    -- resolve_command finds the installed app a `bee NAME` command opens and
-    -- the arguments it opens with.
+    -- The app a `bee NAME` command opens, with arguments.
     local function resolve_command(name: unknown, tail: unknown, caller: string): protocol.Reply
         if type(name) ~= "string" then return protocol.fail("command needs a name") end
         local words_given = arguments.decode(tail)
@@ -110,8 +95,6 @@ local function main(saved: unknown)
         return protocol.ok({app = launch.definition_id, arguments = launch.arguments, fullscreen = launch.fullscreen})
     end
 
-    -- agent_request is the request an agent's open or desktop names: the agent
-    -- (opener) and its key.
     local function agent_request(args: {[string]: unknown}): part_handover.Request?
         return part_handover.request({opener = args.opener, key = args.request})
     end

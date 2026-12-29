@@ -1,13 +1,7 @@
 -- SPDX-License-Identifier: MIT
--- A window spawned with the ctx key bee.test.inbox.review holds its first
--- detail draw for that controller and reports each decision to it. A window
--- spawned with bee.test.inbox.sync holds each sync for that controller. A window
--- spawned with bee.test.settings.area offers that one area in the edit form.
--- A window spawned with bee.test.inbox.discover holds each discovery of the
--- hive's workspaces for that controller, released per node on
--- bee.test.inbox.discovered/<node> ("*" for the whole hive). A window spawned
--- with bee.test.inbox.hive reads the cluster's members from the data of that
--- registry entry.
+-- The ctx keys bee.test.inbox.{review,sync,discover,hive} and bee.test.settings.area
+-- hold or replace a window's draws, syncs, discoveries, hive members and edit areas
+-- for the test controller.
 local ctx = require("ctx")
 local process = require("process")
 local registry = require("registry")

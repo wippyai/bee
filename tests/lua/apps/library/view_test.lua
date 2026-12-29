@@ -1,6 +1,4 @@
 -- SPDX-License-Identifier: MIT
--- Library frames stay bounded, name statuses in person words only, and keep
--- technical words in the details view.
 local test = require("test")
 local tty = require("tty")
 local model = require("model")

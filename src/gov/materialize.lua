@@ -1,7 +1,6 @@
 -- SPDX-License-Identifier: MIT
--- Overlay materialization into the Wippy registry: app entries (excluding
--- migrations), capability resources (SQLite DBs, folders, executors, policies),
--- governed application admission records, and driver admission readers.
+-- Materializes overlays into the registry: app entries without migrations,
+-- capability resources, application admission records and driver readers.
 local registry = require("registry")
 local hash = require("hash")
 local bounds = require("bounds")
@@ -51,7 +50,7 @@ end
 local BINDING_FIELDS = {"definition_id", "policies", "thread_access",
     "appearance_write", "application_stop", "scope_management", "close_grace_ms"}
 
--- Decode host bee.node.application_admission bindings (used by src/node/application.lua).
+-- Decodes host application_admission bindings, used by src/node/application.lua.
 function M.bindings(raw: unknown): ({AppBinding}?, string?)
     local rows = bounds.dense_list(raw, 64, "application admission bindings")
     if not rows then return nil, "application admission bindings must be a list" end
@@ -115,9 +114,7 @@ local function open_overlay_map(owner: string): (registry.Snapshot?, {[string]: 
     return snap, current, nil
 end
 
--- Reconcile exact entry list into registry overlay `owner`; `keep` leaves its
--- other entries in place. `resident` names the entries that stand over an
--- installed entry of the same id until the overlay is cleared.
+-- keep preserves other entries; resident entries override installed ones until cleared.
 function M.reconcile_entries(owner: string, desired: {Object}, keep: boolean?, resident: {[string]: boolean}?): (boolean, Refusal?)
     local snap, current, err = open_overlay_map(owner)
     if not snap or not current then return false, err end
@@ -174,7 +171,7 @@ function M.matches(owner: string, desired: {Object}): boolean
     return true
 end
 
--- Ensure dedicated app SQLite databases exist in the registry (survives removal & boot).
+-- Dedicated app databases exist in the registry across removal and boot.
 function M.provide_databases(owner: string, databases: {admission.Database}): (boolean, Refusal?)
     local entries: {Object} = {}
     for _, db_rec in ipairs(databases) do
@@ -189,10 +186,8 @@ function M.provide_databases(owner: string, databases: {admission.Database}): (b
     return M.reconcile_entries(owner, entries, true)
 end
 
--- provide_library_database gives a library its database as an installed entry:
--- the library's own entries are installed for good and depend on it, which an
--- overlay's entry cannot carry, and it is there when the node starts. It stays
--- after the library is removed.
+-- A library database is an installed entry, since an overlay entry cannot be a
+-- dependency; it survives removal.
 function M.provide_library_database(owner: string): (boolean, Refusal?)
     local entry, invalid = capabilities.library_database(owner)
     if not entry then return false, refuse("INVALID", invalid or "invalid database entry", owner) end
@@ -210,13 +205,12 @@ end
 
 M.private_refusal = admission.private_refusal
 
--- installed_refusal is why an installed overlay's folders may not be used as
--- they stand on this machine.
+-- Why installed folders cannot be used on this machine.
 function M.installed_refusal(owner: string): string?
     local id = capabilities.record_id(owner)
     if not id then return "installed overlay owner is invalid" end
     local record, err = registry.get(id)
-    -- An overlay without capabilities holds no grant record and no folders.
+    -- An overlay without capabilities has no grant or folders.
     if errors.is(err, errors.NOT_FOUND) then return nil end
     local data = record and bounds.object(record.data) or nil
     if not data then return "the installed grant record is unavailable: " .. tostring(err) end
@@ -226,13 +220,12 @@ function M.installed_refusal(owner: string): string?
     return admission.private_refusal(volumes, executors)
 end
 
--- Materialize an approved Artifact + Review into the slot's overlay.
 function M.apply(art: artifact.Artifact, review: admission.Review, generation: integer, approval_id: string,
     workspace_folder: Object?): (boolean, Refusal?)
     local entries, err = admission.content(art)
     if not entries then return false, err end
 
-    -- Exclude migration entries from permanent overlay so boot never runs them outside gov.
+    -- Migrations stay out of the permanent overlay so boot runs none.
     local complete: {Object} = {}
     for _, entry in ipairs(entries) do
         if M.admission_reserved(entry.id) or capabilities.reserved(entry.id) then
@@ -244,7 +237,7 @@ function M.apply(art: artifact.Artifact, review: admission.Review, generation: i
         end
     end
 
-    -- Generate capability resources, policies, and capability grant record.
+    -- Capability resources, policies and grant record.
     local app_policies: {string} = {}
     if #review.capabilities > 0 and #review.applications > 0 then
         local app_id = review.applications[1]
@@ -274,7 +267,7 @@ function M.apply(art: artifact.Artifact, review: admission.Review, generation: i
         complete[#complete + 1] = grant_rec
     end
 
-    -- Build governed application admission record so Node admits the app and its policies.
+    -- The admission record Node uses to admit the app and its policies.
     if #review.applications > 0 then
         local bindings: {AppBinding} = {}
         for _, app_id in ipairs(review.applications) do
@@ -304,7 +297,7 @@ function M.apply(art: artifact.Artifact, review: admission.Review, generation: i
     return M.reconcile_entries(review.owner, complete)
 end
 
--- Read governed application admissions for src/node/application.lua.
+-- Read by src/node/application.lua.
 type MeasuredAdmission = {id: string, record: AdmissionRecord, digest: string}
 type Selection = {governed: {MeasuredAdmission}, packages: {MeasuredAdmission}}
 
@@ -346,7 +339,7 @@ function M.catalog_revision(workspace_id: string): string
     return tostring(hash.sha256(table.concat(parts, "\n")) or "empty")
 end
 
--- Driver admission readers (for harness and credentials).
+-- Driver admission readers for harness and credentials.
 local function each_driver_overlay(fn: ({Object}) -> ())
     for _, inst in ipairs(store.list_all_installs() or {}) do
         if inst.applied_digest and inst.slot.name:sub(1, 7) == "driver." then

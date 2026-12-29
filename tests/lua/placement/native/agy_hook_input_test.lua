@@ -1,7 +1,4 @@
--- MIT. Agy's hook stdin as the Bee hook payload. Tool gates map to tool
--- fields; a turn's prompt and answer come from the conversation transcript,
--- which the session's placement reads only under the hook_files directory
--- the Agy descriptor declares in that session's own HOME.
+-- MIT.
 local test = require("test")
 local registry = require("registry")
 local fs = require("fs")
@@ -26,8 +23,6 @@ local function fixture(path: string): string
     return assert(volume:readfile(path))
 end
 
--- session records an Agy attempt with a retained private HOME, signed in
--- through account when it names one.
 local function session(binding_ref: string?, account: string?): Session
     local session_ref = native_fixture.fresh("agy-session")
     local request = native_fixture.launch({"sh", "-c", "true"}, "direct_process")
@@ -49,7 +44,6 @@ local function session(binding_ref: string?, account: string?): Session
     return {attempt_id = tostring(request.attempt_id), home = assert(homes.os_path(base)), base = base}
 end
 
--- write puts content at a path relative to the session's HOME.
 local function write(owner: Session, relative: string, content: string)
     local volume = assert(homes.private_volume())
     local path = owner.base
@@ -60,8 +54,6 @@ local function write(owner: Session, relative: string, content: string)
     assert(volume:writefile(owner.base .. "/" .. relative, content))
 end
 
--- conversation writes a transcript where Agy keeps it and returns the hook
--- fields that locate it.
 local function conversation(owner: Session, id: string, content: string): Object
     local relative = BRAIN .. "/" .. id
     write(owner, relative .. "/" .. TRANSCRIPT, content)
@@ -69,7 +61,6 @@ local function conversation(owner: Session, id: string, content: string): Object
     return {conversationId = id, artifactDirectoryPath = artifact, transcriptPath = artifact .. "/" .. TRANSCRIPT}
 end
 
--- hook_reader calls as the hook endpoint does for a hook of one attempt.
 local function hook_reader(attempt_id: string): funcs.Executor
     local lent = assert(security.policy("bee.gateway.security:hook_reader_policy"))
     return assert(assert(funcs.new():with_context({["bee.gateway.binding"] = {attempt_id = attempt_id}})):with_scope(security.new_scope({lent})))
@@ -104,16 +95,18 @@ local function define_tests()
     test.describe("Agy hook input", function()
         test.it("maps permission and tool gates to tool fields and refuses an unidentified call", function()
             local owner = session()
-            local gate = {conversationId = "fixture-session", stepIdx = 19, toolCall = {name = "run_command", args = {CommandLine = "printf x"}}}
+            local gate = assert(bounds.object(json.decode(fixture("agy/hooks-1.4.12/09-PreToolUse.json"))))
+            local conversation = "ee6a08a2-71ef-462b-99a2-81fa84aa835e"
             local permission = payload_of(read(owner, "PermissionRequest", gate))
-            test.eq(permission.session_id, "fixture-session")
+            test.eq(permission.session_id, conversation)
             test.eq(permission.tool_name, "run_command")
+            test.eq((assert(bounds.object(permission.tool_input))).CommandLine, "printf hello")
             test.eq(permission.hook_event_name, "PermissionRequest")
             test.is_nil(permission.tool_call_id)
-            test.eq(payload_of(read(owner, "PreToolUse", gate)).tool_call_id, "19")
+            test.eq(payload_of(read(owner, "PreToolUse", gate)).tool_call_id, "5")
             test.not_nil(read(owner, "PreToolUse", with(gate, {stepIdx = -1})).error)
-            test.not_nil(read(owner, "PreToolUse", {conversationId = "fixture-session", stepIdx = 1, toolCall = {name = "../x", args = {}}}).error)
-            test.not_nil(read(owner, "PreToolUse", {conversationId = ".hidden", stepIdx = 1, toolCall = {name = "x", args = {}}}).error)
+            test.not_nil(read(owner, "PreToolUse", with(gate, {toolCall = {name = "../x", args = {}}})).error)
+            test.not_nil(read(owner, "PreToolUse", with(gate, {conversationId = ".hidden"})).error)
         end)
 
         test.it("keeps of a captured status report only its state, its pending confirmation and its conversation", function()
@@ -228,7 +221,6 @@ local function define_tests()
                 return read(owner, "Stop", {conversationId = account, artifactDirectoryPath = artifact, transcriptPath = artifact .. "/" .. TRANSCRIPT, fullyIdle = true, error = ""})
             end
             local foreign, named = answer(machine), answer(owner.home .. "/" .. BRAIN .. "/" .. account)
-            -- A person may let the account share the machine's conversations.
             native_fixture.shell("rmdir '" .. cli .. "/brain' && ln -s '" .. root .. "/" .. BRAIN .. "' '" .. cli .. "/brain'")
             local shared = answer(machine)
             local restore = registry.snapshot():changes()

@@ -1,9 +1,7 @@
 -- SPDX-License-Identifier: MIT
--- Runtime capability elevation through the approval owner. An agent attempt
--- asks for one host catalog capability; the person decides on the catalog's
--- own wording bound to that thread and attempt, and the decision gives the
--- attempt a grant for the time the person read. Each call of a gateway tool
--- that exercises the capability is one use of that grant.
+-- Runtime capability elevation: the person decides on the catalog's wording for a
+-- thread and attempt, granting the attempt a time-bound capability; each tool call
+-- is one use.
 local hash = require("hash")
 local registry = require("registry")
 local uuid = require("uuid")
@@ -19,13 +17,12 @@ M.ELEVATION_CALL_POLICY = "bee.gateway.security:elevation_policy"
 M.CATALOG_ENTRY = "bee.capability:catalog"
 M.OPERATION = capability.OPERATION
 type Object = {[string]: unknown}
-type Binding = {binding_id: string, subject: string, action_id: string, attempt_id: string, thread_id: string, workspace_id: string?}
+type Binding = {binding_id: string, subject: string, action_id: string, attempt_id: string, thread_id: string, workspace_id: string}
 type Reply = {ok: boolean, value: unknown, error: {code: string, message: string}?}
 type Approvals = (string, Object) -> Reply
 type Held = capability.ElevationRequest
 local fail = subject_call.fail
--- The approval bound to this thread and attempt is the authority for every
--- effect; the scope is server-side plumbing.
+-- The thread- and attempt-bound approval authorizes every effect.
 local function approvals(binding: Binding): Approvals
     return subject_call.approvals(binding, M.ELEVATION_CALL_POLICY, {})
 end
@@ -40,13 +37,10 @@ local function measured(entry: unknown, binding: Binding, raw: unknown): (capabi
     if not request then return nil, fail("INVALID", request_error or "invalid capability request") end
     return request, nil
 end
--- request: measure the capability under the asking thread and attempt, then
--- ask for a decision on the catalog-worded proposal. The deterministic
--- request key makes a retry replay the same approval instead of asking
--- the person twice.
+-- Measures the capability and asks on the catalog-worded proposal; the request key
+-- makes retries replay.
 function M.request(binding: Binding, policy_name: string, raw: unknown): Reply
     local workspace_id = binding.workspace_id
-    if not workspace_id then return fail("DENIED", "this binding names no workspace to elevate a capability in") end
     local entry, entry_error = catalog_entry()
     if not entry then return entry_error end
     local request, measure_error = measured(entry, binding, raw)
@@ -55,8 +49,6 @@ function M.request(binding: Binding, policy_name: string, raw: unknown): Reply
         request_kind = "permission", policy = policy_name, proposal = capability.proposal(request),
         prompt = {text = capability.wording(request)}, thread_id = binding.thread_id})
 end
--- decided grants the agent the approved capability for the time the person
--- read; each call it makes is one use of that grant.
 function M.decided(issue: grants.Issue, request: ended.Ended): string?
     if request.outcome ~= "approved" then return nil end
     local ttl, decided = bounds.integer(request.payload.ttl_ms), clock.parse(request.at)
@@ -66,10 +58,8 @@ function M.decided(issue: grants.Issue, request: ended.Ended): string?
         metadata = {capability = name, attempt_id = attempt}, until_ms = math.floor(clock.epoch_seconds(decided) * 1000) + ttl})
 end
 
--- Re-read the authoritative decision; the agent never supplies parameters,
--- digests or wording. The stored proposal is re-measured against the
--- current catalog, so a narrowed template refuses before any grant row is
--- written.
+-- Re-reads the decision and re-measures the stored proposal against the current
+-- catalog before writing a grant.
 local function verified(binding: Binding, policy_name: string, entry: unknown, view: Object): (capability.ElevationRequest?, string?, Reply?)
     local stored = bounds.object(view.proposal)
     local payload = stored and bounds.object(stored.payload) or nil
@@ -103,7 +93,6 @@ local function verified(binding: Binding, policy_name: string, entry: unknown, v
     if not consistent then return nil, nil, fail("DENIED", consumption_error or "approval does not belong to this thread and attempt") end
     return request, expected, nil
 end
--- approved reads the person's decision on a request of this attempt.
 local function approved(binding: Binding, policy_name: string, approval_id_raw: unknown): (capability.ElevationRequest?, Object?, Reply?)
     local approval_id = bounds.id(approval_id_raw)
     if not approval_id then return nil, nil, fail("INVALID", "approval_id is required") end
@@ -120,7 +109,6 @@ end
 local function spend(binding: Binding, view: Object, operation: string): Reply
     return approvals(binding)("consume", {approval_id = view.approval_id, proposal_digest = view.proposal_digest, effect_key = operation})
 end
--- status reports the decision and, once approved, until when the grant stands.
 function M.status(binding: Binding, policy_name: string, approval_id_raw: unknown): Reply
     local request, view, refused = approved(binding, policy_name, approval_id_raw)
     if not request or not view then return assert(refused) end
@@ -133,8 +121,7 @@ function M.status(binding: Binding, policy_name: string, approval_id_raw: unknow
     if not expires then return checked.ok and fail("UNAVAILABLE", "the capability grant has no end") or checked end
     return {ok = true, value = {approval_id = view.approval_id, status = "granted", expires_at = clock.stamp(expires), tools = request.tools}}
 end
--- held: the approved capability one tool call exercises, re-measured against
--- the current catalog; the call is one use of its grant.
+-- The capability one tool call exercises, re-measured; the call is one use.
 function M.held(binding: Binding, policy_name: string, approval_id_raw: unknown, tool: string): (capability.ElevationRequest?, Reply?)
     local request, view, refused = approved(binding, policy_name, approval_id_raw)
     if not request or not view then return nil, refused end

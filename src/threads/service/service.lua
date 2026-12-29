@@ -1,15 +1,11 @@
--- MIT. The Threads service: one process per node that owns what must outlive
--- a call.
+-- MIT. The Threads service: one process per node.
 --
--- Incarnation: at start it advances the store's owner incarnation, which every
--- claim and subscription carries; a claim or subscription of an earlier
--- incarnation is fenced out.
+-- Incarnation: start advances the store's owner incarnation, which fences claims
+-- and subscriptions of earlier ones.
 --
--- Commits: it follows the records the store commits (the store's change
--- capture). Each commit settles the one-shot notices that watch its thread,
--- so a notice is delivered whoever committed the ending record, and is then
--- announced on the event bus for the waits blocked on that thread. A notice
--- delivered is a record on its watcher's thread and is announced the same way.
+-- Commits: it follows the store's change capture. Each commit settles the notices
+-- watching its thread and is announced on the event bus for blocked waits; a
+-- delivered notice is announced the same way.
 local process = require("process")
 local sql = require("sql")
 local channel = require("channel")
@@ -31,7 +27,7 @@ local cancellation = require("cancellation")
 local CHANGES = "bee:changes"
 local NAME = "bee.threads"
 
--- changes opens the capture of records committed to thread stores.
+-- Opens the capture of records committed to thread stores.
 local function changes()
     local stream, err = cdc.stream(CHANGES, {tables = {"bee_thread_records", "bee_thread_app_alias_retirements"}, ops = {"insert", "update"}})
     if not stream then error("capture thread commits: " .. tostring(err)) end
@@ -65,8 +61,7 @@ local store = {
     end,
 }
 
--- idle keeps a client's Threads service without serving: a client keeps no
--- thread store of its own.
+-- The client role's service idles; the node holds the thread store.
 local idle = worker.idle
 
 local function run(active: () -> boolean, stopped: channel.Channel<boolean>)

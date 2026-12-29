@@ -1,6 +1,4 @@
--- MIT. The tools a notes test application offers agents: add stores one note
--- and list reads them back, both in the application's own granted database,
--- and each reports the actor it ran as.
+-- MIT.
 local funcs = require("funcs")
 local security = require("security")
 local sql = require("sql")

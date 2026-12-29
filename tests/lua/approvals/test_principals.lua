@@ -1,4 +1,4 @@
--- MIT. Shared Approvals fixture identities and caller scopes.
+-- MIT.
 local uuid = require("uuid")
 local security = require("security")
 local funcs = require("funcs")

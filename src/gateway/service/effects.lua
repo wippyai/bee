@@ -21,7 +21,6 @@ local function executor(kind: string): (funcs.Executor, string)
     end
     error("gateway effect scope missing: " .. kind)
 end
--- pending reports approved Hub changes, of one kind or either, still to be made.
 function M.pending(kind: hub_changes.Kind?): boolean
     local changes, problem = hub_changes.pending(kind)
     if not changes then error(problem or "approved Hub changes are unreadable") end

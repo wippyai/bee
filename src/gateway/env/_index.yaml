@@ -78,7 +78,7 @@ entries:
 - name: process_executor
   kind: exec.native
   meta:
-    comment: Runs the commands agent attempts hold person-approved process elevations for; children start with the host PATH and nothing else
+    comment: Runs the commands agent attempts hold person-approved process elevations for; children start with the host PATH alone
   default_env:
     PATH: ${env:bee.capability:exec_path}
 - name: tool_read_policy_ref

@@ -1,6 +1,4 @@
--- MIT. The capability gateway serves only an authenticated application
--- principal with its own live grant; any other caller is refused before a
--- binding is opened or a request is sent.
+-- MIT.
 local funcs = require("funcs")
 local security = require("security")
 local app_scope = require("app_scope")

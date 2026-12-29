@@ -1,8 +1,4 @@
--- MIT. Codex launch argv: a named config profile is a top-level option that
--- Codex layers on top of the base user configuration. The installed binary
--- accepts `-p/--profile` before `exec` and before its subcommand, rejects a
--- duplicate flag, and lets a later `-c` override win, so Bee's own session
--- arguments still land on top of the named profile.
+-- MIT. `-p/--profile` precedes `exec`, a duplicate flag is rejected and a later `-c` wins, so session arguments land on top of the profile.
 local test = require("test")
 local launch = require("launch")
 local quote = require("quote")

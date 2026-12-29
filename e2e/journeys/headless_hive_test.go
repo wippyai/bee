@@ -8,9 +8,8 @@ import (
 	"github.com/wippyai/bee/e2e/term"
 )
 
-// A headless node outside a hive has no transport a display reaches it by. Its
-// announcement says so and names the step that lets displays attach, and
-// following that step works.
+// Displays attach to a headless node over a hive. A standalone node announces
+// bee hive init, and running it lets a display attach.
 func TestHeadlessNodeWithoutHive(t *testing.T) {
 	j := start(t, "node-without-hive")
 	ctx := deadline(t)

@@ -1,6 +1,4 @@
--- MIT. The protected kernel's exact entry list as the host trust map named it
--- before components declared their own protection, without those retired since.
--- Each stays shipped and protected.
+-- MIT. The protected kernel's entry list, each still shipped and protected.
 return {
     "bee.app.threads.types:protocol",
     "bee.app.threads:client",
@@ -906,7 +904,6 @@ return {
     "bee.drivers.records:app_identity",
     "bee.drivers.records:approval",
     "bee.drivers.records:bounds",
-    "bee.drivers.records:budgets",
     "bee.drivers.records:delivery",
     "bee.drivers.records:lifecycle",
     "bee.drivers.records:message",

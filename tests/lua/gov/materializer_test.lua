@@ -1,7 +1,4 @@
 -- SPDX-License-Identifier: MIT
--- Owner-local overlay materialization: exact entry replacement, excluding
--- migrations, attaching generated grants and governed application admission,
--- and clean removal.
 local test = require("test")
 local registry = require("registry")
 local bounds = require("bounds")

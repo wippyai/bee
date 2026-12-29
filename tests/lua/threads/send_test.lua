@@ -1,9 +1,4 @@
--- MIT. Owner-qualified send: the destination owner commits a forwarded
--- message under the caller node and idempotency key with the payload
--- digest the sender computed; the same identity replays the same record,
--- a different payload under it conflicts, a wrong digest is refused, a
--- non-member is denied, and status answers a sender that lost the reply
--- without a fresh send.
+-- MIT.
 local test = require("test")
 local harness = require("harness")
 local sends = require("sends")

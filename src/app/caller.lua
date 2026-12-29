@@ -1,8 +1,6 @@
--- MIT. An application's caller toward an owner service: a typed reply or,
--- when the transport gives no usable answer, nothing at all, which the
--- caller's model treats as an unknown outcome to recover by reading. The
--- caller runs under the process's own actor; it selects no identity and
--- holds no authority of its own.
+-- MIT. An application's caller to owner services: a typed reply, or nothing
+-- when transport fails, an unknown outcome to recover by reading. It runs under
+-- the process's own actor.
 local M = {}
 type Fault = {code: string, message: string, retryable: boolean?}
 type Reply = {ok: true, error: nil, value: unknown, replayed: boolean?}
@@ -13,8 +11,7 @@ type Call = (string, unknown) -> (unknown, string?)
 type Client = {invoke: (Client, string, unknown) -> Reply?}
 local reply = require("reply")
 
--- The common owner envelope permits a failure value only for callers that
--- decode an operation-specific error projection themselves.
+-- Failure values are for callers decoding their own error projections.
 function M.envelope(raw: unknown): Envelope?
     local decoded = reply.decode(raw)
     if not decoded then return nil end
@@ -47,8 +44,7 @@ function M.new(call: Call): Client
     end
     return {invoke = invoke}
 end
--- An answer the transport never delivered: unknown, never a refusal of
--- the owner's own.
+-- An undelivered answer is unknown.
 function M.unknown(): Reply
     local unknown: Reply = {ok = false, error = {code = "UNAVAILABLE", message = "no answer from the owner"}, value = nil, replayed = false}
     return unknown

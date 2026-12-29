@@ -1,7 +1,4 @@
 -- SPDX-License-Identifier: MIT
--- Deterministic boundary regressions for listener epoch and drain enforcement
--- after transport authentication, covering call admission, grant consumption,
--- dispatch, and session management side effects.
 local test = require("test")
 local registry = require("registry")
 local funcs = require("funcs")
@@ -59,7 +56,6 @@ local function grant_used(grant_id: string): integer
     if not grant or read_error then error(tostring(read_error or "missing grant " .. grant_id)) end
     return grant.used
 end
--- binding_grant gives a grant that lasts as long as one connection.
 local function binding_grant(binding_id: string): string
     local db = assert(node_database.open())
     local grant: grant_store.Grant = {grant_id = "guard-grant-" .. binding_id, domain = "gateway_access", owner_node = "node", workspace_id = WORKSPACE,
@@ -83,8 +79,6 @@ local function tool_call(id: integer, name: string): () -> (mcp.Call?, number?, 
         return {id = id, method = "tools/call", params = {name = name, arguments = {content = "probe"}}, notification = false}, nil, nil, nil
     end
 end
--- admit_fenced admits a binding of a prepared attempt under the current
--- listener epoch and gives it one granted trait.
 local function admit_fenced(ttl_ms: integer?, workspace_name: string?): (gateway.Binding, string, string, string, string)
     local endpoint = assert(gateway.endpoint())
     local profile, profile_error = external_profile.current()
@@ -183,7 +177,6 @@ local function define_tests()
                 test.is_nil(binding.expires_at)
                 test.is_true(value(gateway.check({binding_id = binding.binding_id})).valid == true)
                 local db = assert(node_database.open())
-                -- A stop that is asked for ends it at once, before the child is gone.
                 assert(db:execute("UPDATE bee_attempts SET execution_state = 'stopping' WHERE attempt_id = ?", {binding.attempt_id}))
                 test.eq(value(gateway.check({binding_id = binding.binding_id})).valid, false)
                 test.eq(error_code(select(2, gateway.authenticate(token, action_id, "tool"))), "UNAUTHENTICATED")
@@ -318,15 +311,12 @@ local function define_tests()
                     binding_id = binding.binding_id, materialization_key = assert(bounds.id(authorized.materialization_key))}))
                 test.eq(error_code(gateway.admit_call(binding, surface, "thread_message")), "DENIED")
                 test.eq(error_code(gateway.select_surface(binding, surface.revision, {}, {})), "DENIED")
-                -- The hook client authenticates and reads what it sent; it sends
-                -- nothing new.
                 local client = assert((gateway.authenticate(assert(bounds.text(minted.hook_token, 128)), action_id, "hook")))
                 local status = value(gateway.hook_status(client, assert(bounds.id(queued.event_id))))
                 test.eq(status.event_id, queued.event_id)
                 local refused = gateway.submit_hook(client, read_hook("after-seal"), "hook")
                 test.eq(error_code(refused), "DENIED")
                 test.contains(tostring(assert(bounds.object(refused.error)).message), "intake is sealed")
-                -- A sealed binding opens nothing, so its name is free.
                 local second = admit_fenced(nil, name)
                 test.eq(second.workspace_name, name)
             end)

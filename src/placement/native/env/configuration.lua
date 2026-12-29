@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: MIT
--- Fill admitted JSON credential fields only at native materialization. The
--- frozen delivery remains a token-free template; errors never contain values.
+-- Fills admitted JSON credential fields at materialization; the stored delivery
+-- stays token-free and errors omit values.
 local json = require("json")
 local bounds = require("bounds")
 local canonical = require("canonical")

@@ -1,8 +1,6 @@
--- MIT. Approval-transition hints: a durable subscription to the thread whose
--- pages are only reasons to read the approval owner. The projected decision
--- never authorizes consumption or a write, a lost subscription is reopened at
--- a doubling delay, and a page is acknowledged only after its hints were
--- processed, which certifies nothing about consumption or child input.
+-- MIT. Approval-transition hints: a durable thread subscription whose pages
+-- prompt a read of the approval owner, which alone authorizes. A lost
+-- subscription reopens with doubling delay.
 local bounds = require("bounds")
 local service_reply = require("service_reply")
 local part_output = require("part_output")
@@ -10,8 +8,7 @@ type Object = part_output.Object
 type IO = part_output.IO
 type Session = part_output.Session
 local M = {}
--- ask is one operation of the attempt's subscription: its value, which names
--- that subscription, or the owner's code and message.
+-- One subscription operation: its value, or the owner's code and message.
 local function ask(io: IO, session: Session, operation: string, fields: Object): (Object?, string?, string?)
     fields.thread_id = session.spec.thread_id
     local raw, call_error = io.call(part_output.THREADS .. ":" .. operation, fields)
@@ -25,8 +22,7 @@ local function ask(io: IO, session: Session, operation: string, fields: Object):
     if fields.subscription_id ~= nil and subscription_id ~= fields.subscription_id then return nil, "INTERNAL", operation .. " answered for another subscription" end
     return value, nil, nil
 end
--- open_hints: resume the checkpointed subscription under this carrier's
--- lease, or subscribe afresh.
+-- Resumes the checkpointed subscription under this lease, or subscribes.
 function M.open_hints(io: IO, session: Session): string?
     local spec, point = session.spec, session.checkpoint
     if not spec.exchange then return nil end
@@ -34,15 +30,12 @@ function M.open_hints(io: IO, session: Session): string?
     local existing = point.hint_subscription
     if existing then
         if ask(io, session, "resume", {idempotency_key = key, subscription_id = existing}) then return nil end
-        -- A subscription that cannot be resumed is closed before another is
-        -- opened, so superseded rows never accumulate.
+        -- Closes an unresumable subscription first, so rows stay bounded.
         local closed, code, message = ask(io, session, "unsubscribe", {idempotency_key = key .. ":close", subscription_id = existing})
         if not closed and code ~= "NOT_FOUND" and code ~= "INVALID_STATE" and code ~= "CONFLICT" then return "delivery unsubscribe: " .. tostring(code) .. ": " .. tostring(message) end
         point.hint_subscription = nil
     end
-    -- One consumer identity per attempt: a second open subscription under it
-    -- is refused by the owner, and the carrier reopens the subscription at a
-    -- doubling delay.
+    -- One consumer identity per attempt.
     local created, code, message = ask(io, session, "subscribe", {idempotency_key = key, consumer_id = "carrier:" .. spec.attempt_id,
         after_sequence = 0, filter = {kinds = {"approval.transition"}}, durability = "durable"})
     if not created then return code ~= "CONFLICT" and tostring(code) .. ": " .. tostring(message) or nil end
@@ -52,9 +45,7 @@ function M.open_hints(io: IO, session: Session): string?
     part_output.step(io, "hints_opened")
     return nil
 end
--- take_hints: the outstanding or next page; true when it carries any
--- transition, which is the one reason to read the owner. A lost
--- subscription is reopened by the carrier's next read of the owner.
+-- True when the page carries a transition.
 function M.take_hints(io: IO, session: Session): (boolean, string?)
     local subscription = session.checkpoint.hint_subscription
     if not subscription then return false, nil end
@@ -68,14 +59,12 @@ function M.take_hints(io: IO, session: Session): (boolean, string?)
     if not identified then return false, "delivery page is malformed: page_id is not an identifier" end
     if not from or not scanned or scanned < from then return false, "delivery page is malformed: its cursors are invalid" end
     if not found then return false, "delivery page is malformed: its records are no list" end
-    -- Without an id nothing can be acknowledged, so such a page moves nothing.
+    -- A page without an id cannot be acknowledged, so the cursor stays.
     if not page_id and (#found > 0 or scanned ~= from) then return false, "delivery page is malformed: it moves the cursor without an id" end
     if page_id then session.pending_hint = {page_id = page_id, scanned_through = scanned} end
     return #found > 0, nil
 end
--- acknowledge_hints: after the hints were processed; an acknowledgment the
--- owner refuses for an earlier incarnation is answered by resuming the
--- subscription under a new lease.
+-- An acknowledgment refused for an earlier incarnation resumes under a new lease.
 function M.acknowledge_hints(io: IO, session: Session): (boolean, string?)
     local pending, subscription = session.pending_hint, session.checkpoint.hint_subscription
     session.pending_hint = nil

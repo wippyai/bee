@@ -1,6 +1,5 @@
--- MIT. Muse CLI exec --json (protocol revision msp-exec-1) into thread
--- observations. The run.terminal envelopes report the turn; the answer
--- accumulates from run.output.delta text, and the exit code never decides.
+-- MIT. Muse exec --json (msp-exec-1) into thread observations; run.terminal
+-- reports the turn and output deltas form the answer.
 local json = require("json")
 local events = require("events")
 local types = require("types")
@@ -71,8 +70,7 @@ local function decode_terminal(value: unknown): (types.Terminal?, string?)
     return {outcome = terminal_outcome, answer = answer, resume_ref = resume_ref, usage = usage, error = fault, rate_limits = rate_limits}, nil
 end
 
--- Normalizer state is persisted by the carrier and returns as untrusted input.
--- Decode the complete, bounded schema rather than casting it back to State.
+-- Persisted state returns as untrusted input and is decoded whole.
 function M.decode_state(value: unknown): (State?, string?)
     local object = bounds.object(value)
     if not object then return nil, "state must be an object" end
@@ -257,9 +255,8 @@ function M.normalize(state: State, index: integer, envelope: {[string]: unknown}
     elseif kind == "tool.result" then
         if not tool_result(state, index, payload, out) then extension(state, index, tostring(kind), envelope, out) end
     elseif kind == "task.lifecycle.failed" then
-        -- Muse tasks also represent model and reminder work. A lifecycle task
-        -- has no proved tool-call identity, so keep it provider-specific; only
-        -- explicit tool.result envelopes become shared tool observations.
+        -- Lifecycle tasks have no tool-call identity and stay provider-specific; only
+        -- tool.result becomes a tool observation.
         extension(state, index, tostring(kind), envelope, out)
     elseif kind == "run.terminal.completed" or kind == "run.terminal.failed" or kind == "run.terminal.cancelled" then
         local terminal: unknown = payload.terminal
@@ -281,7 +278,7 @@ function M.normalize(state: State, index: integer, envelope: {[string]: unknown}
             outcome = "uncertain"
             fault = events.fault("run_terminal_unknown", "muse reported an unknown terminal: " .. tostring(terminal), false)
         end
-        -- payload.text is a run summary repeating output deltas, not a new message.
+        -- payload.text summarizes the output deltas.
         local answer: string? = nil
         if outcome == "succeeded" then answer = retained_answer(state) end
         out[#out + 1] = events.turn(key(index, "turn"), "ended", outcome, nil)

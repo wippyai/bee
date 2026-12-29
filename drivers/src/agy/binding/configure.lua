@@ -26,8 +26,7 @@ local function handle(request: configure_protocol.Request): {[string]: unknown}
             files[#files + 1] = mcp_file
         end
     end
-    -- Agy reads its configuration from HOME; the private HOME holds the
-    -- user-level files agy always loads.
+    -- Agy reads configuration from HOME; the private HOME holds its user-level files.
     return {ok = true, delivery = {arguments = {}, files = files}}
 end
 

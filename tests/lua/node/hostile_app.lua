@@ -1,15 +1,4 @@
--- MIT. An ordinary installed app that tries the node owner's operations with
--- nothing but the messaging every app holds: it resolves this node's Hive
--- supervisor by its local name, sends it the operation the test asks for and
--- reports the reply. On a viewport it is handed, it reads the rows and either
--- sends a key or plays a script of keys, each after the screen shows its
--- text, and reports what the runtime allowed. Asked to spawn, it starts
--- another process of its own entry on the host named and reports whether
--- that was allowed; asked to dispatch, it calls the Hive dispatch function
--- itself; asked to forward, it hands the node owner an operation as if the
--- supervisor had; asked to demand, it sends the supervisor a demand signal
--- and reports any reply. A request naming its own reply topic waits on that
--- topic.
+-- MIT.
 local process = require("process")
 local channel = require("channel")
 local tty = require("tty")

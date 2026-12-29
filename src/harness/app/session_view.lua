@@ -1,5 +1,4 @@
--- MIT. One open Agent session: its activity, the work given to it and each
--- result, with a line to give it more work. Text is bounded to the display.
+-- MIT. One open Agent session: activity, work, results and an input line.
 local machines = require("machines")
 local registry = require("registry")
 local descriptor = require("descriptor")
@@ -14,8 +13,7 @@ local directory_view = require("directory_view")
 local protocol = require("protocol")
 local message_draft = require("message_draft")
 local M = {}
--- The footer names only keys the buttons above it do not show; help lists
--- them all.
+-- The footer names keys the buttons above omit; help lists all.
 local HINTS = frame.hints({{key = "Ctrl+D", verb = "details"}})
 function M.permission_status(snapshot: protocol.SessionSnapshot): string
     local profile = snapshot.effective_profile
@@ -39,10 +37,9 @@ local MORE = frame.hints({{key = "Enter", verb = "send"}, {key = "Ctrl+K", verb 
     {key = "Ctrl+X", verb = "close session"}, {key = "Ctrl+R", verb = "delete session"}, {key = "Ctrl+E", verb = "rename session"}, {key = "Esc", verb = "sessions"}})
 local CLOSED = frame.hints({{key = "Enter", verb = "start agent"}, {key = "Ctrl+R", verb = "delete session"}, {key = "Ctrl+E", verb = "rename session"}, {key = "Esc", verb = "sessions"}})
 local ACTIVITY_ROLE = {idle = "muted", working = "accent", blocked = "warn", stalled = "warn"}
-local STATE_ROLE = {starting = "muted", queued = "muted", working = "muted", ready = "text", failed = "error", blocked = "warn", uncertain = "warn", budget_exceeded = "error"}
-local STATE_LABEL = {starting = "starting", queued = "queued", working = "working", ready = "", failed = "", blocked = "blocked", uncertain = "uncertain", budget_exceeded = "budget exceeded"}
+local STATE_ROLE = {starting = "muted", queued = "muted", working = "muted", ready = "text", failed = "error", blocked = "warn", uncertain = "warn"}
+local STATE_LABEL = {starting = "starting", queued = "queued", working = "working", ready = "", failed = "", blocked = "blocked", uncertain = "uncertain"}
 
--- Transcript rows: each input, then its state or result.
 function M.lines(conv: agents.Conversation, room: integer): {frame.LogLine}
     local lines: {frame.LogLine} = {}
     local function add(value: string, role: string, first: string, narrower: integer?)
@@ -69,7 +66,6 @@ function M.lines(conv: agents.Conversation, room: integer): {frame.LogLine}
     end
     return lines
 end
--- detail_lines are the session's identity, permissions, access and work.
 local function detail_lines(conv: agents.Conversation, room: integer): {frame.LogLine}
     local snapshot = conv.session.snapshot
     local lines: {frame.LogLine} = {}
@@ -84,8 +80,6 @@ local function detail_lines(conv: agents.Conversation, room: integer): {frame.Lo
     end
     return lines
 end
--- with_rail draws the sessions beside the open one, marked where the person
--- selected another.
 local RAIL = 26
 local function with_rail(height: integer, preferences: appearance.Preferences, sidebar: {protocol.SessionSnapshot}, waits: agents.Waits?, mark: string, body: frame.View): frame.View
     local rail = frame.new(RAIL, height, preferences)
@@ -128,8 +122,6 @@ function M.draw(width: integer, height: integer, preferences: appearance.Prefere
         if snapshot.lifecycle ~= "active" then frame.put(painter, #badge + 5, 2, snapshot.lifecycle, width - #badge - 6, theme.muted) end
     end
     if height >= 7 then frame.line(painter, 3, shown and message_draft.describe(shown) .. " · read-only" or "Conversation · " .. (snapshot.provider or "Agent"), theme.muted) end
-    -- An opened chip shows its pasted text, read-only, in place of the
-    -- conversation.
     local lines: {frame.LogLine} = {}
     if shown then for _, row in ipairs(wrap.lines((shown.text:gsub("\n$", "")), width - 2)) do lines[#lines + 1] = {text = row} end
     elseif conv.details then lines = detail_lines(conv, width - 4)

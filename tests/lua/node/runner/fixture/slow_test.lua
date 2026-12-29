@@ -1,4 +1,4 @@
--- MIT. Outlasts its own meta.timeout, which the run reports as the test's error.
+-- MIT.
 local test = require("test")
 local process = require("process")
 

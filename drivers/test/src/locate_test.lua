@@ -1,10 +1,9 @@
--- MIT. Locate keeps executable and login evidence separate from driver policy.
+-- MIT.
 local login_evidence_types = require("login_evidence_types")
 local test = require("test")
 local locate = require("locate")
 local methods = require("methods")
 
--- The shared locate method, called as a host calls it for one shipped binding.
 local function bound(provider: string)
     return {handle = function(input: {[string]: unknown})
         local request: {[string]: unknown} = {descriptor_ref = "bee.drivers." .. provider .. ".descriptor:cli"}

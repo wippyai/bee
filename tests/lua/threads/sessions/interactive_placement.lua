@@ -1,4 +1,4 @@
--- MIT. Placement evidence fixtures for interactive lifecycle authorization.
+-- MIT.
 local security = require("security")
 local funcs = require("funcs")
 local sql = require("sql")
@@ -19,16 +19,12 @@ end
 function M.owner_stop(request: {[string]: unknown}): unknown
     return M.owner_running(request)
 end
--- An agent process alive with no work of its own, and one still running a
--- background command.
 function M.quiet(request: {[string]: unknown}): unknown
     return {ok = true, value = {attempt_id = request.attempt_id, alive = true, descendants = 0}}
 end
 function M.background(request: {[string]: unknown}): unknown
     return {ok = true, value = {attempt_id = request.attempt_id, alive = true, descendants = 1}}
 end
--- An agent that ends its turn while Bee stops its process: it runs until the
--- turn of its attempt settled.
 function M.racing(request: {[string]: unknown}): unknown
     local db = assert(sql.get("bee:db"))
     local rows, err = db:query("SELECT 1 FROM bee_session_turns WHERE phase = 'accepted' AND json_extract(checkpoint_json, '$.attempt_id') = ?", {request.attempt_id})

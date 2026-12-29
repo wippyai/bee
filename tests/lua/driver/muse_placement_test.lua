@@ -1,5 +1,4 @@
--- MIT. Muse on Bee: the shipped routes bind Bee's hook executable, and Bee's
--- placement composes the driver's settings and hook credential files.
+-- MIT.
 local test = require("test")
 local bounds = require("bounds")
 local json = require("json")

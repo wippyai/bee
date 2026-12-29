@@ -1,15 +1,9 @@
--- MIT. Machine-level official provider account homes and scoped single-conversation
--- adoption for isolated providers (Antigravity / agy).
+-- MIT. Provider account homes and one-conversation adoption for isolated
+-- providers (agy): existing host agy profiles, and Bee-managed accounts under
+-- ~/.config/bee/accounts/agy/<name>/ signed in by `bee account login agy NAME`.
 --
--- Supports both:
---   1. Existing official host agy accounts without re-authentication:
---      - ~/.agy-profiles/<name>/.gemini/antigravity-cli (e.g. b, c, zen)
---      - ~/.gemini/antigravity-cli (for account "a" when no ~/.agy-profiles/a exists)
---   2. Bee-managed isolated accounts under ~/.config/bee/accounts/agy/<name>/
---      signed in via `bee account login agy NAME`.
---
--- Bee never proxies, pools, rotates, or copies live OAuth refresh tokens.
--- A session's home stays its own, settings and configuration included; only the
+-- Live OAuth refresh tokens stay in place: a session home links only the login
+-- and conversation paths the driver declares.
 -- login and conversation paths the driver's descriptor declares are links to
 -- the selected account.
 local env = require("env")
@@ -87,11 +81,9 @@ local function ensure_parents(vol: fs.FS, path: string): string?
     return nil
 end
 
--- Resolve an agy account name without copying tokens:
--- 1. Already signed-in Bee-managed account (~/.config/bee/accounts/agy/<name>)
--- 2. Existing host ~/.agy-profiles/<name>/.gemini/antigravity-cli (zero re-auth)
--- 3. Existing host ~/.gemini/antigravity-cli for "a" (zero re-auth)
--- 4. Unsigned Bee-managed account directory (prompts `bee account login agy <name>`)
+-- Resolves an agy account in order: signed-in Bee account, host
+-- ~/.agy-profiles/<name>, host ~/.gemini/antigravity-cli for "a", then an unsigned
+-- Bee account that prompts login.
 function M.resolve(provider: string, name: string): (ResolvedAccount?, string?)
     if provider ~= "agy" then return nil, "named accounts are supported for agy only" end
     if not M.validate_name(name) then return nil, "invalid account name" end
@@ -204,8 +196,7 @@ local function run_sh(executor_ref: string, script: string, arguments: {string})
     return true, nil
 end
 
--- shared reads what a driver's CLI declares that the sessions of one named
--- account share.
+-- What a CLI declares that sessions of one named account share.
 type Shared = {path: string, kind: string}
 function M.shared(descriptor: {provider_home: {[string]: unknown}}?): ({Shared}?, string?)
     local declared = descriptor and bounds.array(descriptor.provider_home.shared, 16)
@@ -220,11 +211,9 @@ function M.shared(descriptor: {provider_home: {[string]: unknown}}?): ({Shared}?
     return found, nil
 end
 
--- attach links each declared path of the account into the session's home, and
--- nothing else of it. A login file the CLI replaced with one of its own is
--- the account's newer login: it goes back to the account first, when it is a
--- plain file of the user Bee runs as, held under no other name, and neither it
--- nor its directories lead anywhere else.
+-- Links the declared paths into the session home. A login file the CLI replaced
+-- returns to the account first, if a plain single-linked file of Bee's user with
+-- no outward links.
 function M.attach(provider: string, name: string, session_home_os: string, executor_ref: string, shared: {Shared}): string?
     if session_home_os:sub(1, 1) ~= "/" or session_home_os:find("[%c]") then return "invalid session home path" end
     local target, target_error = account_cli_os_path(provider, name)
@@ -266,8 +255,7 @@ done
     return nil
 end
 
--- detach removes the links of a session's home, so removing the session never
--- touches its account.
+-- Removes a session home's links, leaving the account intact.
 function M.detach(session_home_os: string, executor_ref: string): string?
     if session_home_os:sub(1, 1) ~= "/" or session_home_os:find("[%c]") then return "invalid session home path" end
     local ok, err = run_sh(executor_ref, 'set -eu; if [ -d "$1" ]; then find "$1" -maxdepth 2 -type l -exec rm -f -- {} +; fi', {session_home_os .. "/" .. M.AGY_CLI_DIR})
@@ -353,11 +341,8 @@ local function copy_tree(src_vol: fs.FS, src_dir: string, dst_vol: fs.FS, dst_di
     return nil
 end
 
--- Scoped single-conversation adoption for agy:
--- For host-attached accounts (~/.agy-profiles/<name> or ~/.gemini/antigravity-cli),
--- conversations are already live in place (zero copy) — just verify the DB exists.
--- For Bee-managed or isolated session homes, copy only the requested conversation
--- once from the host ~/.gemini/antigravity-cli without overwriting existing copies.
+-- Adopts one agy conversation: host accounts verify the DB in place; Bee-managed
+-- or isolated homes copy it once from the host without overwriting.
 function M.adopt_conversation(provider: string, account_ref: string?, session_home_path: string, resume_ref: string): (AdoptResult?, string?)
     if provider ~= "agy" then return {adopted = false, retained = false, files = 0, bytes = 0}, nil end
     local id = M.validate_resume_id(resume_ref)

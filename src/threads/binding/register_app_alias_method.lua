@@ -1,5 +1,5 @@
--- MIT. Authority method register_app_alias: the broker attests an app instance
--- opened for the stable app and backfills retained instances at startup.
+-- MIT. The broker attests an app instance for its stable app and backfills
+-- retained instances at startup.
 local boundary = require("boundary")
 local app_alias = require("app_alias")
 local types = require("types")

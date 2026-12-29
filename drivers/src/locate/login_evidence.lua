@@ -1,4 +1,4 @@
--- MIT. Bounded declarations and observations of alternative login sources.
+-- MIT. Declarations and observations of alternative login sources.
 local vocabulary = require("vocabulary")
 local bounds = require("bounds")
 local M = {}
@@ -91,9 +91,7 @@ function M.decode(raw: unknown): (vocabulary.Declaration?, string?)
     return {command = command, any_of = decoded}, nil
 end
 
--- probe observes the alternatives in order until one proves the login; the
--- alternatives after it are left unobserved, so a signed-in CLI starts no
--- status command.
+-- Stops at the first proof, so signed-in CLIs run no status command.
 function M.probe(declaration: vocabulary.Declaration, probe: vocabulary.Probe): {vocabulary.Check}
     local checks: {vocabulary.Check} = {}
     local proven = false
@@ -108,7 +106,6 @@ function M.probe(declaration: vocabulary.Declaration, probe: vocabulary.Probe): 
     return checks
 end
 
--- observe checks one alternative.
 function M.observe(evidence: vocabulary.Evidence, probe: vocabulary.Probe): vocabulary.Check
     local present: boolean? = false
     local code: integer? = nil

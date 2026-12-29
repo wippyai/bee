@@ -1,6 +1,5 @@
--- MIT. The Library navigation and Hub package flow: tab loading, package
--- details, requirements, the review and confirmation of a plan, and the
--- editor behind search, keyword and parameter fields.
+-- MIT. Library navigation and Hub package flow: tabs, details, requirements,
+-- plan review and the input editor.
 local json = require("json")
 local confirmation = require("confirmation")
 local model = require("model")
@@ -23,7 +22,6 @@ function M.new(ctx: session.Session, base: session.Base, actions: delivery_actio
     local changed, invalidate, perform = base.changed, base.invalidate, base.perform
     local begin, begin_apply = feed.begin, feed.begin_apply
     local refresh_governed = actions.refresh_governed
-    -- tab_phase is the Hub phase a tab's list stands on.
     local function tab_phase(tab: model.Tab): hub.Phase
         if tab == "installed" then return "installed" end
         if tab == "shared" then return "catalog" end
@@ -107,7 +105,6 @@ function M.new(ctx: session.Session, base: session.Base, actions: delivery_actio
         invalidate()
         plan()
     end
-    -- update_package reviews the newer version of an installed Hub package.
     local function update_package(component: string, target: string)
         if component == "bee/bee" then
             hub.select(hubs, component)
@@ -139,8 +136,8 @@ function M.new(ctx: session.Session, base: session.Base, actions: delivery_actio
         begin({intent})
         changed()
     end
-    -- Reaching confirm only changes presentation state. Dispatching apply is
-    -- a separate, explicit event and is never retried by this client.
+    -- Reaching confirm only changes presentation; apply is a separate explicit event
+    -- sent once.
     local function hub_target(): {[string]: unknown}?
         local intent = hub.confirm_intent(hubs)
         if not intent then return nil end

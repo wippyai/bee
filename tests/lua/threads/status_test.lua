@@ -1,8 +1,4 @@
--- MIT. The status projection: neutral work facts folded from records, its
--- own cursor and revision, a rebuild equal to the incremental fold, the
--- caller's waiting relationship derived per read and never persisted, a
--- pending approval counted without a decide claim, and staleness reported
--- rather than certainty. It never asserts process liveness.
+-- MIT.
 local test = require("test")
 local harness = require("harness")
 local status = require("status")
@@ -20,8 +16,6 @@ local function define_tests()
             test.eq(empty.revision, 0)
             test.eq(empty.status.activity, "idle")
             test.is_false(empty.status.stale)
-            -- A request addressed to bob is a neutral waiting fact; each reader
-            -- derives its own relationship to it.
             harness.value(alice:call("record", {thread_id = thread_id, idempotency_key = harness.key(), kind = "message", body = harness.request("q1", "please review", {"bob"})}))
             test.eq(harness.value(bob:call("status_update", {thread_id = thread_id})).revision, 1)
             local waiting = harness.value(bob:call("status_read", {thread_id = thread_id}))
@@ -30,13 +24,10 @@ local function define_tests()
             test.eq(waiting.status.open_requests, 1)
             test.is_true(waiting.status.waiting_on_you)
             test.eq(waiting.status.waiting_message_ids[1], "q1")
-            -- Alice, not a recipient, gets the same neutral facts but no
-            -- waiting-on-you: one viewer's relationship is never thread-wide.
             local alice_view = harness.value(alice:call("status_read", {thread_id = thread_id}))
             test.eq(alice_view.status.open_requests, 1)
             test.is_false(alice_view.status.waiting_on_you)
             test.eq(#alice_view.status.waiting_message_ids, 0)
-            -- A started attempt is recorded activity, not liveness.
             harness.value(alice:call("admit_action", {thread_id = thread_id, idempotency_key = harness.key(), action_id = "act", admitted = harness.admitted()}))
             harness.value(alice:call("prepare_attempt", {thread_id = thread_id, idempotency_key = harness.key(), action_id = "act", attempt_id = harness.attempt(thread_id, "att"), prepared = harness.prepared()}))
             harness.value(alice:call("start_attempt", {thread_id = thread_id, idempotency_key = harness.key(), action_id = "act", attempt_id = harness.attempt(thread_id, "att"), started = started(1)}))
@@ -59,7 +50,6 @@ local function define_tests()
             test.eq(answered.status.open_requests, 0)
             test.eq(answered.status.activity, "idle")
             test.is_false(answered.status.waiting_on_you)
-            -- The engine derivation is pure over the checkpoint and the caller.
             local pending = status.derive({schema = status.SCHEMA, messages = 0, actions = {}, open_requests = {},
                 pending_approvals = {["ap1"] = {requester_id = "bee.claude"}}, last_outcome = {kind = "turn", outcome = "succeeded", at_sequence = 4}, uncertain = false, last_activity_sequence = 4}, "bob", 4, 4)
             test.eq(pending.activity, "waiting")
@@ -70,8 +60,6 @@ local function define_tests()
             test.eq(uncertain.activity, "uncertain")
             test.eq(uncertain.uncertain_actions, 1)
             test.is_true(uncertain.stale)
-            -- A later unrelated request does not clear an unresolved uncertain
-            -- action; only that action's own lifecycle does.
             local still = status.derive({schema = status.SCHEMA, messages = 1, actions = {["a1"] = "uncertain"}, open_requests = {["q9"] = {sender_id = "a", targets = {["bob"] = true}, remaining = 1}},
                 pending_approvals = {}, last_outcome = {kind = "receipt", outcome = "uncertain", at_sequence = 4}, last_activity_sequence = 6}, "bob", 6, 6)
             test.eq(still.activity, "uncertain")
@@ -115,7 +103,6 @@ local function define_tests()
             settle("B", "succeeded", nil)
             harness.value(alice:call("status_update", {thread_id = thread_id}))
             local after_b = harness.value(alice:call("status_read", {thread_id = thread_id}))
-            -- B's success clears nothing for A; the thread stays uncertain.
             test.eq(after_b.status.activity, "uncertain")
             test.eq(after_b.status.uncertain_actions, 1)
             test.eq(after_b.status.running_actions, 0)

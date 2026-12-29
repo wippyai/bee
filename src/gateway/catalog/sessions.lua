@@ -1,4 +1,4 @@
--- MIT. Workspace catalog rows project the public durable Sessions directory.
+-- MIT. Workspace catalog rows of the durable Sessions directory.
 local protocol = require("protocol")
 local M = {}
 type Object = {[string]: unknown}

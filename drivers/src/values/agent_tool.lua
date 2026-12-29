@@ -1,25 +1,18 @@
--- MIT. A function tool an agent may call: a function.lua entry whose meta
--- declares type tool, an llm_alias, an llm_description, a JSON input schema,
--- an optional output schema and MCP annotations. Framework agents and
--- workspace applications declare tools in this one shape; this module is the
--- single decoder for it and for the JSON Schema subset Bee advertises.
+-- MIT. The one decoder of agent function tools (meta type tool) and the JSON
+-- Schema subset Bee advertises.
 local json = require("json")
 local bounds = require("bounds")
 local canonical = require("canonical")
 local M = {}
 M.TYPE = "tool"
--- A tool without owner-declared annotations is presented as side-effecting,
--- non-idempotent and open-world: the conservative reading until its owner
--- says otherwise.
+-- Unannotated tools are conservatively side-effecting, non-idempotent, open-world.
 M.DEFAULT_ANNOTATIONS = {readOnlyHint = false, destructiveHint = false, idempotentHint = false, openWorldHint = true}
 type Object = {[string]: unknown}
 type Tool = {ref: string, digest: string, alias: string, description: string, input_schema: Object,
     output_schema: Object?, scopes: {string}, annotations: {[string]: boolean}}
 
--- The supported JSON Schema subset an advertised tool may use: object
--- schemas with typed properties, required names, enums and constants, string,
--- integer and array bounds, formats, nested objects and arrays, and the
--- oneOf/allOf/if/then/else/not applicators over the same subset.
+-- Supported schema subset: typed objects, enums, constants, bounds, formats,
+-- nesting and oneOf/allOf/if/not.
 local SCHEMA_KEYS: {[string]: boolean} = {type = true, properties = true, required = true, items = true,
     enum = true, const = true, default = true, format = true, minimum = true, maximum = true, exclusiveMinimum = true, exclusiveMaximum = true, minProperties = true, maxProperties = true, minLength = true,
     maxLength = true, minItems = true, maxItems = true, uniqueItems = true, pattern = true, description = true,
@@ -45,7 +38,7 @@ local function valid_schema(value: unknown, depth: integer, applicator: boolean)
     if schema.required ~= nil then
         local required, required_error = bounds.ids(schema.required, true)
         if not required or required_error then return false end
-        -- An applicator branch may require names its parent declares.
+        -- Applicator branches may require parent names.
         if not applicator then
             local properties = schema.properties ~= nil and bounds.object(schema.properties) or nil
             for _, name in ipairs(required) do
@@ -98,13 +91,12 @@ function M.valid_definition(value: unknown): boolean
     return valid_schema(value, 0, false)
 end
 
--- Whether value is an object schema in the advertised subset.
 function M.valid_schema(value: unknown): boolean
     local schema = bounds.object(value)
     return schema ~= nil and schema.type == "object" and M.valid_definition(schema)
 end
 
--- MCP annotations are four booleans from a closed set.
+-- Four booleans.
 function M.valid_annotations(value: unknown): boolean
     local annotations = bounds.object(value)
     if not annotations then return false end
@@ -114,8 +106,7 @@ function M.valid_annotations(value: unknown): boolean
     return true
 end
 
--- Whether a name may be an MCP tool name Bee admits; session and call_tool
--- belong to the gateway.
+-- session and call_tool belong to the gateway.
 function M.name(raw: unknown): string?
     local name = bounds.line(raw, 64)
     if not name or name == "" or not name:match("^[%w_.%-]+$") or name == "session" or name == "call_tool" then return nil end
@@ -124,7 +115,6 @@ end
 
 local digest_of = canonical.digest
 
--- decode reads the tool entry ref names.
 function M.decode(ref: string, entry: Object): (Tool?, string?)
     if entry.kind ~= "function.lua" then return nil, ref .. " is not a function tool" end
     local meta = bounds.object(entry.meta)
@@ -166,9 +156,8 @@ function M.decode(ref: string, entry: Object): (Tool?, string?)
         output_schema = output_schema, scopes = scopes, annotations = annotations}, nil
 end
 
--- application reads a tool an application offers agents: a tool whose
--- schemas Bee advertises and that declares no security of its own, so it
--- runs only with the application's scope.
+-- An application tool: advertised schemas and no security of its own, so it runs
+-- with the app's scope.
 function M.application(ref: string, entry: Object): (Tool?, string?)
     local tool, tool_error = M.decode(ref, entry)
     if not tool then return nil, tool_error end

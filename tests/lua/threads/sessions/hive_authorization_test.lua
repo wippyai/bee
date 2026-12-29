@@ -44,7 +44,6 @@ local function authority(method: string, request: {[string]: unknown}): {[string
     assert(reply.ok == true, assert(json.encode(reply)))
     return assert(bounds.object(reply.value))
 end
--- held lists the live access of one peer in the common grants.
 local function held(peer: string): {Object}
     local rows: {Object} = {}
     local listed = authority("grant", {operation = "list", workspace_id = WORKSPACE})

@@ -1,7 +1,4 @@
--- MIT. OpenCode run-json normalization against captured opencode 1.18.32
--- fixtures: every observation decodes, the answer accumulates from text
--- frames, tool frames become tool call/result pairs, an error frame fails
--- the turn, and only the stream end reports terminally.
+-- MIT.
 local test = require("test")
 local bounds = require("bounds")
 local fs = require("fs")

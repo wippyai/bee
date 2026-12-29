@@ -1,7 +1,4 @@
--- MIT. A saved Codex config profile is only usable where the host offers the
--- field AND the launch can see the inherited Codex home. This pins the shipped
--- policy wiring (the reachability gap a rendering assertion cannot see) and
--- the refusals that must hold without a provider.
+-- MIT.
 local test = require("test")
 local spec_fixture = require("spec_fixture")
 local principals = require("principals")
@@ -59,11 +56,8 @@ local function define_tests()
         test.it("offers the field only on Codex policies and keeps the window's inherited home", function()
             test.eq(assert(preferences.decode_profile_restrictions(raw_policy(CODEX_WINDOW).profile_restrictions))["provider.options.config_profile"].kind, "text")
             test.eq(assert(preferences.decode_profile_restrictions(raw_policy(CODEX_NAMED_BATCH).profile_restrictions))["provider.options.config_profile"].kind, "text")
-            -- A Claude policy must never advertise a Codex-only field.
             test.is_nil(assert(preferences.decode_profile_restrictions(raw_policy(CLAUDE_WINDOW).profile_restrictions))["provider.options.config_profile"])
             test.is_nil(assert(preferences.decode_profile_restrictions(raw_policy(CLAUDE_BATCH).profile_restrictions))["provider.options.config_profile"])
-            -- The Codex window profile inherits the host home, so the named
-            -- file it declares can resolve there.
             local codex, codex_error = registry.get("bee.drivers.codex.profiles:profiles")
             if not codex then error(tostring(codex_error)) end
             local driver = assert(bounds.object((assert(bounds.object(codex.data))).driver))
@@ -88,16 +82,11 @@ local function define_tests()
             local named, named_error = preferences.apply(raw_policy(CODEX_NAMED_BATCH), selected())
             if not named then error("codex named batch refused the named profile: " .. tostring(named_error)) end
             test.eq((assert(bounds.object(named.prepare_options))).config_profile, PROFILE)
-            -- A non-Codex driver refuses the field: its policy never enables
-            -- it, and its driver has no such launch field.
             test.is_nil(preferences.apply(raw_policy(CLAUDE_WINDOW), selected()))
             test.is_nil(preferences.apply(raw_policy(CLAUDE_BATCH), selected()))
             local claude, claude_error = claude_launch.decode({profile_id = "window", brief = "", permission_mode = "manual", config_profile = PROFILE})
             test.is_nil(claude)
             test.is_true(tostring(claude_error):find("config_profile", 1, true) ~= nil)
-            -- Even if a host accidentally offers the generic text option on a
-            -- Claude policy, Claude's own decoder refuses the Codex-only
-            -- launch field before it can become a command-line argument.
             local offered_policy: {[string]: unknown} = {}
             for key, item in pairs(raw_policy(CLAUDE_WINDOW)) do offered_policy[key] = item end
             offered_policy.profile_restrictions = {["provider.options.config_profile"] = {kind = "text", max_bytes = 64}}
@@ -157,17 +146,12 @@ local function define_tests()
             test.is_nil(spec.required_files)
             test.is_true((spec.provider_home).private)
             test.is_nil(planning.required_file_refusal(spec, true))
-            -- A launch with no named profile is never refused for one.
             local plain = launch.specification(assert(launch.decode({profile_id = "named_batch", brief = "work", sandbox = "read-only"})))
             test.is_nil(planning.required_file_refusal(plain, true))
         end)
 
         test.it("binds every shipped window policy executable through the host environment resolver", function()
-            -- The shipped window policies name their executable through
-            -- executable_env, which the host environment resolves (a bare name
-            -- is a PATH lookup, native/launch/environment.go). A runner without
-            -- the CLI therefore makes the route unavailable; this pins that the
-            -- resolution happens through that resolver and not a literal path.
+            -- executable_env resolves through the host environment (PATH lookup), so a runner without the CLI makes the route unavailable.
             local windows: {{policy_ref: string, executable: string, variable: string}} = {
                 {policy_ref = "bee.driver.claude.security:launch_policy_claude_window", executable = "claude", variable = "bee.drivers.claude.env:executable"},
                 {policy_ref = "bee.driver.codex.security:launch_policy_codex_window", executable = "codex", variable = "bee.drivers.codex.env:executable"},
@@ -181,14 +165,10 @@ local function define_tests()
                 local resolved, resolve_error = policy.decode(window.policy_ref, entry,
                     function(ref: string): (string?, string?)
                         if ref == window.variable then return "/opt/host/" .. window.executable, nil end
-                        -- The companions (config home, host environment) are
-                        -- optional; an empty value leaves them absent.
                         return "", nil
                     end)
                 if not resolved then error(tostring(resolve_error)) end
                 test.eq((resolved.executables)[window.executable], "/opt/host/" .. window.executable)
-                -- An unavailable host executable leaves the declaration
-                -- unavailable rather than binding a relative or empty name.
                 local absent, absent_error = policy.decode(window.policy_ref, entry,
                     function(ref: string): (string?, string?)
                         if ref == window.variable then return nil, "environment variable not found" end
@@ -200,9 +180,7 @@ local function define_tests()
         end)
 
         test.it("wires every shipped window executable to a live host environment variable", function()
-            -- The executable_env reference must name a real env.variable served
-            -- by the host environment storage; a rename on either side would
-            -- otherwise only surface as a route that silently goes unavailable.
+            -- The reference must name a real env.variable, else the route silently becomes unavailable.
             local bindings: {{policy_ref: string, executable: string, variable: string}} = {
                 {policy_ref = "bee.driver.claude.security:launch_policy_claude_window", executable = "claude", variable = "bee.drivers.claude.env:executable"},
                 {policy_ref = "bee.driver.codex.security:launch_policy_codex_window", executable = "codex", variable = "bee.drivers.codex.env:executable"},
@@ -223,10 +201,6 @@ local function define_tests()
         end)
 
         test.it("checks the committed CODEX_HOME rather than the inherited home", function()
-            -- Placement must read the home the policy committed, not the process
-            -- HOME. A runner whose own ~/.codex lacks the file still admits a
-            -- launch whose committed home carries it, and names the committed
-            -- home when it does not.
             local installed: {driver_types.RequiredFile} = {{variable = "CODEX_HOME", path = "hostname"}}
             local admitted = launch_checks.required_file_missing(launch_request(installed, {CODEX_HOME = "/etc", HOME = "/definitely-missing-bee-home"}))
             test.is_nil(admitted)
@@ -246,14 +220,11 @@ local function define_tests()
 
         test.it("refuses a named profile that is not installed, naming it", function()
             local declared: {driver_types.RequiredFile} = {{variable = "CODEX_HOME", path = PROFILE .. ".config.toml", default_directory = ".codex"}}
-            -- /etc exists and carries no such profile, so the refusal is about
-            -- the missing name rather than an unavailable home.
+            -- /etc exists without the profile, so the refusal is about the name.
             local missing = launch_checks.required_file_missing(launch_request(declared, {CODEX_HOME = "/etc"}))
             test.not_nil(missing)
             test.is_true(missing:find(PROFILE, 1, true) ~= nil)
             test.is_true(missing:find("not installed", 1, true) ~= nil)
-            -- A profile name that could escape the home never reaches the
-            -- driver, so placement never opens a path outside it.
             for _, name in ipairs({"a.b", "a/b", "..", "-x", "a b", "x;rm", ""}) do
                 test.is_nil(launch.decode({profile_id = "named_batch", brief = "", sandbox = "read-only", config_profile = name}))
             end

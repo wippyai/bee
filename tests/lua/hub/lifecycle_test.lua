@@ -1,5 +1,4 @@
--- MIT. The service transitions a Hub change makes, captured from the registry
--- before it and the complete entries after it.
+-- MIT.
 local test = require("test")
 local json = require("json")
 local lifecycle = require("lifecycle")
@@ -10,7 +9,6 @@ local WORKER, SERVICE = "demo.service:worker", "host:worker"
 local function entry(id: string, kind: string, data: Object, owner: string?): lifecycle.Entry
     return {id = id, kind = kind, meta = {}, data = data, owner = owner or ""}
 end
--- installed is a component's process and the host-selected service running it.
 local function installed(source: string): {lifecycle.Entry}
     return {
         entry(WORKER, "process.lua", {source = source}, "demo/component"),

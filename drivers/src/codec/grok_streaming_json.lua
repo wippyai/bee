@@ -1,6 +1,5 @@
--- MIT. Grok CLI streaming-json into thread observations.
--- The only terminal report is the end envelope; a stream
--- that ends without one is uncertain, whatever the process exit says.
+-- MIT. Grok streaming-json into thread observations; only the end envelope ends a
+-- turn.
 local events_types = require("events_types")
 local json = require("json")
 local events = require("events")
@@ -80,8 +79,7 @@ local function decode_terminal(value: unknown): types.Terminal?
     return {outcome = terminal_outcome, answer = answer, resume_ref = resume_ref, usage = usage, error = fault, rate_limits = rate_limits}
 end
 
--- Normalizer state is persisted by the carrier and returns as untrusted input.
--- Decode the complete, bounded schema rather than casting it back to State.
+-- Persisted state returns as untrusted input and is decoded whole.
 function M.decode_state(value: unknown): (State?, string?)
     local object = bounds.object(value)
     if not object then return nil, "state must be an object" end
@@ -227,8 +225,7 @@ function M.normalize(state: State, index: integer, envelope: {[string]: unknown}
             local err_msg = output_text ~= "" and output_text or tostring(envelope.error or "tool error")
             out[#out + 1] = events.tool_result(key(index, "tool_result"), call_id, "failed", output_text, events.fault("tool_error", err_msg, false))
         else
-            -- The streaming schema carries progress updates under this type.
-            -- Unknown statuses are evidence only, never a completed tool result.
+            -- Progress updates; unknown statuses are evidence only.
             local encoded, err = json.encode(envelope)
             out[#out + 1] = events.extension(key(index, "tool_update"), "grok.tool_call_update", M.PROTOCOL_REVISION, (not err and encoded) or "{}")
         end

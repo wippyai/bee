@@ -1,4 +1,4 @@
--- Shared decoder for Bee service reply envelopes.
+-- Decoder of service reply envelopes.
 local bounds = require("bounds")
 local M = {}
 

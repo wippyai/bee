@@ -1,4 +1,4 @@
--- MIT. A driver's hook semantics come from its registry declaration.
+-- MIT.
 local test = require("test")
 local registry = require("registry")
 local capabilities = require("capabilities")

@@ -1,4 +1,4 @@
--- MIT. Catalog conversions are pure and never contact a Hub registry in tests.
+-- MIT.
 local test = require("test")
 local root_pack = require("root_pack")
 local catalog = require("catalog")

@@ -1,5 +1,4 @@
--- MIT. Grok launch tests: decode validation, argument construction,
--- quoting and flag semantics across session, batch, and window profiles.
+-- MIT.
 local test = require("test")
 local launch = require("launch")
 local prepare = require("host_methods").prepare("grok")
@@ -136,34 +135,27 @@ local function define_tests()
             test.is_nil(launch.decode(nil))
             test.is_nil(launch.decode("not an object"))
 
-            -- invalid profile
             local _, err_prof = launch.decode({profile_id = "other", brief = "hi"})
             test.eq(err_prof, "profile_id is not one Bee admits")
 
-            -- empty brief on non-window
             local _, err_brief = launch.decode({profile_id = "session", brief = ""})
             test.eq(err_brief, "brief must be nonempty bounded text")
 
             local _, removed_budget_error = launch.decode({profile_id = "session", brief = "hi", turn_budget = 5})
             test.eq(removed_budget_error, "launch request: unknown field turn_budget")
 
-            -- invalid permission_mode
             local _, err_perm = launch.decode({profile_id = "session", brief = "hi", permission_mode = "yolo"})
             test.eq(err_perm, "permission_mode is not one Bee admits")
 
-            -- invalid effort
             local _, err_eff = launch.decode({profile_id = "session", brief = "hi", effort = "extreme"})
             test.eq(err_eff, "effort is not one Bee admits")
 
-            -- invalid resume_ref (starts with dash)
             local _, err_dash_res = launch.decode({profile_id = "session", brief = "hi", resume_ref = "--resume"})
             test.eq(err_dash_res, "resume_ref must not be a command-line option")
 
-            -- invalid gateway tool
             local _, err_tool = launch.decode({profile_id = "session", brief = "hi", gateway_tools = {"bad-tool!"}})
             test.eq(err_tool, "gateway_tools names a tool that is not a plain identifier")
 
-            -- unknown field
             local _, err_unk = launch.decode({profile_id = "session", brief = "hi", bogus = 123})
             test.eq(err_unk, "launch request: unknown field bogus")
         end)
@@ -177,7 +169,6 @@ local function define_tests()
             test.is_false(prep_bad.ok)
             test.not_nil(prep_bad.error)
 
-            -- Dispatch requires resume_ref
             local disp_missing = dispatch.handle({profile_id = "session", brief = "dispatch test"})
             test.is_false(disp_missing.ok)
             test.eq(disp_missing.error, "a dispatched turn needs resume_ref")

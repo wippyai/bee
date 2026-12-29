@@ -1,60 +1,45 @@
--- MIT. Calling a node: its operations over the Hive and the events it sends
--- to the displays that watch it.
+-- MIT. Calling a node over Hive and receiving its events.
 local protocol = require("protocol")
 local system = require("system")
 local process = require("process")
 local appearance = require("appearance")
 local bounds = require("bounds")
 
--- pid is the app's process on its node.
+-- The app's process on its node.
 type Review = {title: string, approval_id: string}
 type Instance = {review: Review?, id: string, app: string, title: string, desktop: string, pid: string, execution_id: string?}
--- A dialog an app asks the person: id is the app instance it belongs to;
--- the answer names request_id.
+-- id is the app instance; answers name request_id.
 type Dialog = {id: string, request_id: string, kind: "confirm" | "text", title: string, message: string, accept: string, initial: string}
--- A menu places apps: in the Start panel or the desktop's context menu, by order.
+-- Placement of apps in the Start panel or desktop context menu.
 type Menu = {id: string, title: string, location: "start" | "desktop", order: integer}
--- drags says the app takes left drags inside its window.
+-- The app takes left drags in its window.
 type App = {id: string, title: string, menus: {Menu}, drags: boolean}
--- A workspace is a folder; a desktop works in one workspace and is shown on
--- at most one display.
+-- A desktop works in one workspace on at most one display.
 type Workspace = {id: string, path: string, label: string}
 type Desktop = {id: string, title: string, workspace: string, shown: boolean}
--- An event: "opened" and "moved" carry the instance, "closed" carries id and, when an app failed, its problem, "appearance"
--- carries the node's appearance and "workspaces" its workspaces and desktops.
--- revision orders events after the snapshot a display applied.
--- "catalog" carries the installed apps, "title" an app's new title with its
--- id, "dialog" a dialog an app asks, "dialog_closed" the id of the app
--- whose dialog is gone, problem on "catalog" and in a snapshot the reason the
--- app list could not be refreshed and is out of date, and "attention" the id of an app that needs the
--- person, which a display brings forward; with focus it is the window the person asked for, which a
--- display gives the keyboard.
+-- revision orders events after the applied snapshot. opened and moved carry the
+-- instance; closed id and problem; appearance, workspaces, catalog, title, dialog,
+-- dialog_closed, attention (focus: give it the keyboard). problem on catalog or
+-- snapshot: the app list is stale.
 type Alert = {id: string, count: integer, title: string, approval_id: string, failed: boolean?, installed: boolean?, app: string?, desktop: string?, workspace: string?}
 type Event = {review: Review?, changed: boolean?, alert: Alert?, kind: string, revision: integer, instance: Instance?, id: string?, appearance: appearance.Preferences?,
     workspaces: {Workspace}?, desktops: {Desktop}?, apps: {App}?, title: string?, dialog: Dialog?, attention: boolean?, problem: string?, focus: boolean?}
--- What a node reports to list and watch; owner is the PID of the node's
--- owner process, which a watcher monitors to learn that the node stopped,
--- supervisor is the node's Hive supervisor, whose exit means the node
--- stopped; desktop is the desktop a watch chose for the display, and revision
--- is the last event the snapshot includes.
+-- owner is the node owner PID; supervisor's exit means the node stopped; desktop
+-- is the watch's choice; revision is the last included event.
 type State = {alerts: {Alert}?, node: string, owner: string, supervisor: string, revision: integer, home: string, desktop: string?, appearance: appearance.Preferences,
     apps: {App}, running: {Instance}, workspaces: {Workspace}, desktops: {Desktop}, dialogs: {Dialog}, problem: string?}
 
--- The sizes a display gives an app's content in a window it opens: in a framed
--- window and in the full pane. The node starts an app at the size of the
--- display showing its desktop.
+-- Content sizes of a window a display opens: framed and full pane.
 type Size = {width: integer, height: integer}
 type WindowSizes = {window: Size, pane: Size}
 
 local M = {}
 M.EVENTS = "bee.node.event"
 M.TIMEOUT = "10s"
--- DIRECTORY prefixes the hive-wide name each node's owner holds, so a display
--- finds the nodes that serve desktops.
+-- Hive-wide name prefix of node owners.
 M.DIRECTORY = "bee.node/"
 
--- nodes lists the hive's nodes whose owner serves desktops, the local node
--- first.
+-- Hive nodes serving desktops, local first.
 function M.nodes(): {string}
     local found: {string} = {}
     for _, member in ipairs(system.cluster.members() or {}) do
@@ -65,20 +50,16 @@ function M.nodes(): {string}
     return found
 end
 
--- member is the node a cluster membership event names.
 function M.member(event: unknown): string?
     local path = type(event) == "table" and event.path or nil
     return bounds.id(path)
 end
 
--- serving reports whether node's owner holds its directory name, waiting up
--- to TIMEOUT for an owner to take it. An owner's name is released when it
--- exits, so a name bound again means an owner is serving.
+-- Whether the node's owner holds its name, waiting up to TIMEOUT.
 function M.serving(node: string): boolean
     return process.registry.lookup(M.DIRECTORY .. node, process.registry.EVENTUAL, {timeout = M.TIMEOUT}) ~= nil
 end
 
--- call runs node operation op on node and returns its value.
 function M.call(node: string, op: string, args: {[string]: unknown}): ({[string]: unknown}?, string?)
     local reply, call_error = protocol.call(node, "node." .. op, args, M.TIMEOUT)
     if not reply then return nil, call_error end
@@ -100,7 +81,6 @@ local function instance(value: unknown): Instance?
     return {review = M.review(value.review), id = value.id, app = value.app, title = value.title, desktop = value.desktop, pid = value.pid, execution_id = type(value.execution_id) == "string" and value.execution_id or nil}
 end
 
--- dialog decodes a dialog an app asks.
 function M.dialog(value: unknown): Dialog?
     if type(value) ~= "table" or type(value.id) ~= "string" or type(value.request_id) ~= "string"
         or (value.kind ~= "confirm" and value.kind ~= "text") or type(value.title) ~= "string"
@@ -111,7 +91,6 @@ function M.dialog(value: unknown): Dialog?
         accept = value.accept, initial = value.initial}
 end
 
--- workspaces decodes a list of workspaces.
 function M.workspaces(value: unknown): {Workspace}
     local found: {Workspace} = {}
     if type(value) ~= "table" then return found end
@@ -123,7 +102,6 @@ function M.workspaces(value: unknown): {Workspace}
     return found
 end
 
--- desktops decodes a list of desktops.
 function M.desktops(value: unknown): {Desktop}
     local found: {Desktop} = {}
     if type(value) ~= "table" then return found end
@@ -135,7 +113,6 @@ function M.desktops(value: unknown): {Desktop}
     return found
 end
 
--- menus decodes the menus an app is placed in.
 local function menus(value: unknown): {Menu}
     local found: {Menu} = {}
     if type(value) ~= "table" then return found end
@@ -148,7 +125,6 @@ local function menus(value: unknown): {Menu}
     return found
 end
 
--- apps decodes an app catalog.
 function M.apps(value: unknown): {App}
     local apps: {App} = {}
     if type(value) ~= "table" then return apps end
@@ -181,7 +157,6 @@ local function size(value: unknown): Size?
     return {width = width, height = height}
 end
 
--- window_sizes decodes the sizes a watching display reports.
 function M.window_sizes(value: unknown): WindowSizes?
     if type(value) ~= "table" then return nil end
     local window, pane = size(value.window), size(value.pane)
@@ -189,7 +164,6 @@ function M.window_sizes(value: unknown): WindowSizes?
     return {window = window, pane = pane}
 end
 
--- state decodes a list or watch reply.
 function M.state(value: {[string]: unknown}): State?
     if type(value.node) ~= "string" or type(value.owner) ~= "string" or type(value.supervisor) ~= "string" or type(value.home) ~= "string"
         or type(value.revision) ~= "number" then
@@ -227,7 +201,6 @@ function M.state(value: {[string]: unknown}): State?
         dialogs = dialogs, alerts = alerts, problem = type(value.problem) == "string" and value.problem or nil}
 end
 
--- event decodes a message received on EVENTS.
 function M.event(data: unknown): Event?
     if type(data) ~= "table" or type(data.kind) ~= "string" or type(data.revision) ~= "number" then return nil end
     local event: Event = {kind = data.kind, revision = math.floor(data.revision), instance = nil, id = nil, appearance = nil,

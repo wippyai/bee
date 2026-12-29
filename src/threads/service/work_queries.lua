@@ -1,4 +1,3 @@
--- MIT. What a principal reads of works and operations.
 local sql = require("sql")
 local access = require("access")
 local journal = require("journal")
@@ -24,7 +23,7 @@ local storage = transaction.statement_failure
 M.MAX_AWAITED_WORKS = 64
 M.MAX_HISTORY = 64
 
--- stored_result reads the result a work settled with, its usage counted.
+-- The result a work settled with, usage counted.
 local function stored_result(encoded: string): (work_store.Settled?, string?)
     local decoded, corrupt = records.decode_json(encoded)
     if corrupt then return nil, corrupt end
@@ -67,15 +66,13 @@ function M.describe(tx: sql.Transaction, who: Principal, work_ref: string): (Des
     return value, nil
 end
 
--- Blocking is what a caller records while a read blocks: called with the time
--- it may block, it returns what releases the record, or why it was not made.
+-- Called with the time a read may block; returns what releases the record, or why
+-- it was not made.
 type Blocking = (integer) -> (() -> (), Result?)
 
--- await reports the listed works once any of them has a result or evidence
--- that its outcome is uncertain, or when the wait ends with timed_out. Every
--- change to a work commits a record on its session's thread, so the wait
--- wakes on those threads' commits and reads again. It changes nothing, and
--- its end cancels no work.
+-- Reports listed works once any has a result or uncertainty, or timed_out. Every
+-- work change commits a record on its session's thread, which wakes the wait.
+-- It is read-only and the works continue.
 function M.await(db: sql.DB, who: Principal, works: {string}, wait_ms: integer, blocking: Blocking?): Result
     local threads: {string} = {}
     local reached = false
@@ -132,7 +129,7 @@ function M.history(tx: sql.Transaction, who: Principal, session_ref: string, cur
     return page, nil
 end
 
--- operation is the receipt of one of the principal's own keyed operations.
+-- The receipt of one of the principal's keyed operations.
 function M.operation(tx: sql.Transaction, who: Principal, by: "operation_ref" | "operation_key", value: string): (Operation?, Result?)
     local row, query_error = journal.operation(tx, who.workspace, who.id, by, value)
     if query_error then return nil, storage(query_error) end

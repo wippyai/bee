@@ -1,7 +1,5 @@
--- MIT. The inbox frame: rows of requests, the selected request's proposed
--- effect first with technical details behind a toggle, explicit actions
--- and the status line. Every text comes through the model's bounding; the
--- view interprets nothing.
+-- MIT. The inbox frame: request rows, the proposed effect with details behind a
+-- toggle, actions and status.
 local appearance = require("appearance")
 local frame = require("frame")
 local model = require("model")
@@ -16,8 +14,7 @@ local windows = require("windows")
 local clock = require("clock")
 local time = require("time")
 local M = {}
--- The time fact of a request: its deadline while it waits for the person,
--- afterwards who settled it and when.
+-- Deadline while pending, else who settled it and when.
 local function timing(view: model.ApprovalView, state: model.State): string
     if view.state == "pending" then return "Decide by: " .. clock.local_deadline(view.expires_at) end
     local settled = view.decided_at
@@ -96,8 +93,6 @@ local function draw_windows(width: integer, height: integer, preferences: appear
     frame.footer(painter, status, frame.hints({{key = "↑↓", verb = "select"}, {key = "X", verb = "revoke"}, {key = "U", verb = "requests"}}), nil, footer_buttons)
     return {rows = frame.rows(painter), hits = painter.hits, controls = frame.controls(painter), capacity = window.capacity, offset = window.offset}
 end
--- The install card as lines: the title, who made it, each fact once and the
--- scope.
 local function card_lines(card: review_lines.Card): {string}
     local lines: {string} = {card.glyph .. " " .. card.title}
     if card.maker then lines[#lines + 1] = "  " .. card.maker end
@@ -110,10 +105,9 @@ local function card_lines(card: review_lines.Card): {string}
     lines[#lines + 1] = "  " .. card.scope
     return lines
 end
--- A pending permission leads with the question and what it lets the agent
--- do; who asks and the exact capability are details (T). An exact version to
--- install is approved once or denied; a repeatable permission may also be
--- allowed for a while.
+-- A pending permission leads with the question and effect; requester and
+-- capability are details (T). Exact versions approve once or deny; repeatable
+-- permissions may be allowed for a while.
 local function draw_prompt(width: integer, height: integer, preferences: appearance.Preferences, state: model.State, detail: model.ApprovalView, offset: integer, status: string): Frame
     local painter = frame.new(width, height, preferences)
     local group: {model.ApprovalView} = {detail}
@@ -196,7 +190,7 @@ function M.quick_decidable(row: model.Row?, displays: {[string]: model.Display}?
     if not row or row.state ~= "pending" then return false end
     if model.answered_where_asked(row.view, displays) then return false end
     if row.view.proposal.ref == model.ACTIVATION then return false end
-    -- A list row cuts long lines, so broad authority is decided on the opened card.
+    -- Rows cut long lines, so broad authority is decided on the card.
     local broad = broad_authority.items(row.view.proposal.payload.broad)
     return broad ~= nil and #broad == 0
 end

@@ -1,5 +1,4 @@
--- MIT. The recap is folded from records only, advances with its cursor
--- under a revision check, and a rebuild equals the incremental fold.
+-- MIT.
 local test = require("test")
 local harness = require("harness")
 local recap = require("recap")

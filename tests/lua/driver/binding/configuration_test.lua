@@ -1,4 +1,4 @@
--- MIT. Provider-independent configuration delivery boundaries.
+-- MIT.
 local configuration_types = require("configuration_types")
 local test = require("test")
 local hash = require("hash")
@@ -340,31 +340,26 @@ local function define_tests()
             test.eq(decoded.instruction_builder and decoded.instruction_builder.func_id, "bee.tests.driver.binding:fixture_builder_ok")
             test.eq(decoded.instruction_builder and decoded.instruction_builder.args.tag, "unit")
 
-            -- Digest measurement
             local digest1 = measured_digest(request, "bee.drivers.claude.binding:configure")
-            -- Key ordering in args should produce the same canonical digest
             local reordered = {fixture = false, instruction_builder = {func_id = "bee.tests.driver.binding:fixture_builder_ok", args = {count = 1, tag = "unit"}}}
             local digest_reordered = measured_digest(reordered, "bee.drivers.claude.binding:configure")
             test.eq(digest1, digest_reordered)
 
-            -- Changing func_id changes digest
             local diff_func = {fixture = false, instruction_builder = {func_id = "bee.tests.driver.binding:fixture_builder_bad_output", args = {tag = "unit", count = 1}}}
             test.neq(digest1, measured_digest(diff_func, "bee.drivers.claude.binding:configure"))
 
-            -- Changing args changes digest
             local diff_args = {fixture = false, instruction_builder = {func_id = "bee.tests.driver.binding:fixture_builder_ok", args = {tag = "different", count = 1}}}
             test.neq(digest1, measured_digest(diff_args, "bee.drivers.claude.binding:configure"))
 
-            -- Malformed args / builder validation
             for _, invalid in ipairs({
                 "not_an_object",
-                {args = {}}, -- missing func_id
-                {func_id = "", args = {}}, -- empty func_id
-                {func_id = "bad\0func", args = {}}, -- non-identifier func_id
-                {func_id = "bee.driver:builder"}, -- missing args
-                {func_id = "bee.driver:builder", args = "not_an_object"}, -- non-object args
-                {func_id = "bee.driver:builder", args = {large = string.rep("x", 4097)}}, -- oversized args
-                {func_id = "bee.driver:builder", args = {}, extra_field = "invalid"}, -- unexpected fields
+                {args = {}},
+                {func_id = "", args = {}},
+                {func_id = "bad\0func", args = {}},
+                {func_id = "bee.driver:builder"},
+                {func_id = "bee.driver:builder", args = "not_an_object"},
+                {func_id = "bee.driver:builder", args = {large = string.rep("x", 4097)}},
+                {func_id = "bee.driver:builder", args = {}, extra_field = "invalid"},
             }) do
                 test.is_nil(configuration.decode_request({fixture = false, instruction_builder = invalid}))
             end
@@ -422,7 +417,6 @@ local function define_tests()
                 instruction_builder = {func_id = builder_target, args = {tag = "custom_test"}},
             }
 
-            -- Static + Dynamic append for Claude
             local claude_delivery, claude_err = configuration.call("bee.drivers.claude.binding:binding", "bee.drivers.claude.binding:configure", request)
             if not claude_delivery then error(tostring(claude_err)) end
             local expected_combined = "Static profile guidance.\n\nDynamic memory rules from custom_test"
@@ -430,14 +424,12 @@ local function define_tests()
             test.eq(claude_delivery.arguments[#claude_delivery.arguments], "/private/agy-session/.bee/system-prompt-append.txt")
             test.eq(claude_delivery.files[1].content, expected_combined)
 
-            -- Static + Dynamic append for Agy
             local agy_delivery, agy_err = configuration.call("bee.drivers.agy.binding:binding", "bee.drivers.agy.binding:configure", request)
             if not agy_delivery then error(tostring(agy_err)) end
             test.eq(#agy_delivery.arguments, 0)
             test.eq(agy_delivery.files[1].path, ".agents/AGENTS.md")
             test.eq(agy_delivery.files[1].content, expected_combined)
 
-            -- Dynamic only (no static instructions)
             local dynamic_only_request = {
                 fixture = false,
                 home_directory = "/private/agy-session",
@@ -447,25 +439,21 @@ local function define_tests()
             if not dyn_delivery then error(tostring(dyn_err)) end
             test.eq(dyn_delivery.files[1].content, "Dynamic memory rules from standalone")
 
-            -- Malformed output: non-string
             local bad_output_req = {fixture = false, instruction_builder = {func_id = "bee.tests.driver.binding:fixture_builder_bad_output", args = {}}}
             local res1, err1 = configuration.call("bee.drivers.agy.binding:binding", "bee.drivers.agy.binding:configure", bad_output_req)
             test.is_nil(res1)
             test.is_true(err1 ~= nil and tostring(err1):find("output must be a plain string", 1, true) ~= nil)
 
-            -- Malformed output: control bytes
             local control_req = {fixture = false, instruction_builder = {func_id = "bee.tests.driver.binding:fixture_builder_control_chars", args = {}}}
             local res2, err2 = configuration.call("bee.drivers.agy.binding:binding", "bee.drivers.agy.binding:configure", control_req)
             test.is_nil(res2)
             test.is_true(err2 ~= nil and tostring(err2):find("unsupported control bytes", 1, true) ~= nil)
 
-            -- Malformed output: oversized builder output
             local oversized_req = {fixture = false, instruction_builder = {func_id = "bee.tests.driver.binding:fixture_builder_oversized", args = {}}}
             local res3, err3 = configuration.call("bee.drivers.agy.binding:binding", "bee.drivers.agy.binding:configure", oversized_req)
             test.is_nil(res3)
             test.is_true(err3 ~= nil and tostring(err3):find("up to 4096 bytes", 1, true) ~= nil)
 
-            -- Malformed output: combined oversized (static + dynamic > 4096 bytes)
             local large_static = string.rep("A", 3000)
             local combined_oversized_req = {
                 fixture = false,
@@ -476,13 +464,11 @@ local function define_tests()
             test.is_nil(res4)
             test.is_true(err4 ~= nil and tostring(err4):find("combined instructions must be nonempty text up to 4096 bytes", 1, true) ~= nil)
 
-            -- Builder runtime error
             local error_req = {fixture = false, instruction_builder = {func_id = "bee.tests.driver.binding:fixture_builder_error", args = {}}}
             local res5, err5 = configuration.call("bee.drivers.agy.binding:binding", "bee.drivers.agy.binding:configure", error_req)
             test.is_nil(res5)
             test.is_true(err5 ~= nil and tostring(err5):find("intentional builder failure", 1, true) ~= nil)
 
-            -- Nonexistent builder
             local missing_req = {fixture = false, instruction_builder = {func_id = "bee.driver:nonexistent_builder_target", args = {}}}
             local res6, err6 = configuration.call("bee.drivers.agy.binding:binding", "bee.drivers.agy.binding:configure", missing_req)
             test.is_nil(res6)

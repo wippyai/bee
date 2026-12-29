@@ -49,9 +49,8 @@ function M.new(current_target: () -> string, results: channel.Channel<Result>)
         return {kind = "done"}
     end
 
-    -- watch_job watches target once its owner serves. A node without a
-    -- serving owner reports "away", and the display waits for it again.
-    -- When strict is true, the node must show the exact requested desktop.
+    -- Watches once the owner serves, reporting "away" otherwise; strict requires the
+    -- exact desktop.
     local function watch_job(node: string, requested: string, stamp: integer, sizes: client.WindowSizes, strict: boolean?): Result
         local holder = process.registry.lookup(client.DIRECTORY .. node, process.registry.EVENTUAL, {timeout = client.TIMEOUT})
         if not holder then seam.call("bee.shell.jobs.away"); return {kind = "away", desktop = requested} end

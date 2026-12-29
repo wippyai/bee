@@ -1,6 +1,5 @@
--- MIT. The Library frame: three tabs of applications and packages in one
--- table each, a version screen for what other bees and agents shared, and the
--- Hub package screens. Technical words appear only in the details view.
+-- MIT. The Library frame: three tab tables, a version screen and the Hub package
+-- screens. Technical words stay in details.
 local tty = require("tty")
 local appearance = require("appearance")
 local glyphs = require("glyphs")
@@ -14,8 +13,7 @@ local text = require("text")
 
 type Editor = {field: string, buffer: string, name: string?}
 type Frame = {rows: {string}, hits: {frame.Hit}, controls: frame.Controls?, capacity: integer, offset: integer, operation_detail_offset: integer}
--- What the application keeps besides the model: scroll offset, the status it
--- owns, the Hub reading mode, an open editor and the package contents browser.
+-- Scroll, status, Hub reading mode, open editor and contents browser.
 type Ui = {offset: integer, status: string, reading: boolean, editor: Editor?, content: contents.State}
 local M = {}
 
@@ -28,7 +26,6 @@ local TECHNICAL_HINTS = frame.hints({{key = "T", verb = "details"}, {key = "R", 
 local PACKAGE_PHASES: {[string]: boolean} = {details = true, plan = true, confirm = true, result = true}
 
 
--- The tab a tab hit selects, or nil for any other hit kind.
 function M.tab_of(kind: string): model.Tab?
     if kind == "tab_installed" then return "installed" end
     if kind == "tab_shared" then return "shared" end
@@ -36,8 +33,7 @@ function M.tab_of(kind: string): model.Tab?
     return nil
 end
 
--- Which screen shows: the Hub package screens while the Hub model holds one of
--- their phases, the version screen while one is open, else the tab's list.
+-- Hub screens while the Hub model holds a phase, else version, else the list.
 function M.screen(state: model.State): string
     if PACKAGE_PHASES[state.hub.phase] then return "package" end
     return state.screen
@@ -45,8 +41,7 @@ end
 
 type Button = frame.Button
 
--- The Hub filters of the Shared tab: search text, keyword and whether
--- developer packages show.
+-- Search, keyword and developer filters of the Shared tab.
 local function filters(state: model.State): {Button}
     local found: {Button} = {{kind = "hub_catalog", key = "H", label = glyphs.package .. " Hub catalog", enabled = true, active = state.hub_open}}
     do
@@ -58,7 +53,6 @@ local function filters(state: model.State): {Button}
     return found
 end
 
--- The buttons for the chosen row: its primary move first, then the rest.
 function M.actions(state: model.State, row: model.Row?, with_filters: boolean?): {Button}
     local buttons: {Button} = {}
     if M.screen(state) == "version" then
@@ -164,8 +158,6 @@ local function lines_of(state: model.State, row: model.Row): {string}
     return lines
 end
 
--- The row's cells: name, version, status with the newer version it offers,
--- and where it came from.
 local function cells(row: model.Row): {string}
     local status = row.kind == "section" and "" or (model.status_glyph(row.status) .. " " .. row.status .. (row.update and (" " .. row.update) or "") .. (row.replaced_by and (" by " .. row.replaced_by) or ""))
     local source = row.source
@@ -238,7 +230,6 @@ local function draw_list(width: integer, height: integer, preferences: appearanc
         capacity = window.capacity, offset = window.offset, operation_detail_offset = detail_offset}
 end
 
--- draw_platform lists the packages the one Bee row stands for.
 local function draw_platform(width: integer, height: integer, preferences: appearance.Preferences, state: model.State, ui: Ui): Frame
     local painter = frame.new(width, height, preferences)
     local footer_buttons: {frame.Button} = {}
@@ -337,8 +328,7 @@ local function draw_version(width: integer, height: integer, preferences: appear
         capacity = room, offset = offset, operation_detail_offset = 0}
 end
 
--- draw_removal floats the removal's confirmation above a drawn screen and
--- takes every click for itself.
+-- The confirmation takes every click.
 local function draw_removal(base: Frame, width: integer, height: integer, preferences: appearance.Preferences, removal: model.Removal): Frame
     local painter = frame.new(width, height, preferences)
     for y, row in ipairs(base.rows) do painter.canvas:put(1, y, row, width) end
@@ -357,7 +347,6 @@ local function draw_removal(base: Frame, width: integer, height: integer, prefer
         offset = base.offset, operation_detail_offset = base.operation_detail_offset}
 end
 
--- draw paints the screen the model is on, with an open editor floating above it.
 function M.draw(width: integer, height: integer, preferences: appearance.Preferences, state: model.State, ui: Ui): Frame
     local screen = M.screen(state)
     local base: Frame

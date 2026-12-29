@@ -1,8 +1,6 @@
 -- SPDX-License-Identifier: MIT
--- A Hub change an agent asks for and the person approves: an installation or a
--- publication. Asking files one request for an exact plan digest; the decision
--- records the change as the gateway's work; its worker makes the change under
--- the asking binding and records the outcome. Polling only reads.
+-- A person-approved Hub change (install or publish) with a plan digest; the
+-- gateway worker applies it under the asking binding and records the outcome.
 local registry = require("registry")
 local funcs = require("funcs")
 local bounds = require("bounds")
@@ -13,14 +11,12 @@ local subject_call = require("subject_call")
 local M = {}
 M.HUB = "bee.hub.binding:call"
 type Object = {[string]: unknown}
-type Binding = {binding_id: string, subject: string, action_id: string, attempt_id: string, thread_id: string, workspace_id: string?}
+type Binding = {binding_id: string, subject: string, action_id: string, attempt_id: string, thread_id: string, workspace_id: string}
 type Reply = {ok: boolean, value: unknown, error: {code: string, message: string}?}
--- The effects one request reaches: the approval owner, and the Hub facade
--- for reads (manage false) or for the approved change (manage true).
+-- Approvals, and the Hub facade for reads or, with manage, the approved change.
 type Port = {approvals: (string, Object) -> Reply, hub: (Object, boolean) -> Object, governed: ((Object) -> Reply)?}
 type Status = {status: string, code: string?, message: string?, state: string?, replayed: boolean?}
 type Verified = {request: {action: string, component: string, version: string}, digest: string}
--- Kind is what tells one kind of Hub change from the other.
 type Kind = {
     name: hub_changes.Kind, noun: string, ref: string, configuration: string, override: string, tool: string,
     call_policy: string, read_policy: string, apply_policy: string,
@@ -29,8 +25,7 @@ type Kind = {
     apply: (Port, Binding, unknown, Object) -> Object,
 }
 local fail = subject_call.fail
--- policy is the host-selected approval policy requests of the kind are filed
--- under; an absent link fails closed.
+-- The host-selected approval policy; a missing link fails closed.
 function M.policy(kind: Kind): (string?, Reply?)
     local reference = registry.get(kind.configuration)
     local link = reference and bounds.object(reference.data) or nil
@@ -61,13 +56,12 @@ function M.file(port: Port, binding: Binding, policy: string, key: string, propo
         component = payload.component, version = payload.version, visibility = payload.visibility, digest = payload.digest,
         plan_digest = payload.plan_digest, expires_at = approval.expires_at}}
 end
--- recorded reads the request and proves it is this binding's.
+-- Reads the request and proves it is this binding's.
 local function recorded(kind: Kind, port: Port, binding: Binding, policy: string, raw: unknown): (Object?, Verified?, Reply?)
     local value = bounds.object(raw)
     local request_id = value and bounds.id(value.request_id) or nil
     if not request_id then return nil, nil, fail("INVALID", "request_id is required") end
     local workspace_id = binding.workspace_id
-    if not workspace_id then return nil, nil, fail("DENIED", "this binding names no workspace") end
     local read = port.approvals("read", {approval_id = request_id})
     if not read.ok then return nil, nil, read end
     local view = bounds.object(read.value)
@@ -80,16 +74,14 @@ local function reply(request_id: unknown, verified: Verified, outcome: Status): 
         version = verified.request.version, plan_digest = verified.digest, status = outcome.status, code = outcome.code,
         message = outcome.message, state = outcome.state, replayed = outcome.replayed}}
 end
--- status is the person's decision or, once the worker made the change, its
--- outcome; an approved request without one is still being carried out.
+-- The decision or outcome; approved without one is in progress.
 function M.status(kind: Kind, port: Port, binding: Binding, policy: string, raw: unknown): Reply
     local view, verified, refused = recorded(kind, port, binding, policy, raw)
     if not view or not verified then return refused or fail("UNAVAILABLE", "request is unavailable") end
     local outcome = view.effect_result ~= nil and kind.status(view.effect_result) or kind.decision(view)
     return reply((bounds.object(raw) or {}).request_id, verified, outcome)
 end
--- apply makes one approved change. A change whose outcome is uncertain stays
--- approved, and the worker repeats it under the same plan digest.
+-- An uncertain outcome stays approved and is repeated under the same digest.
 function M.apply(kind: Kind, port: Port, binding: Binding, policy: string, raw: unknown): Reply
     local view, verified, refused = recorded(kind, port, binding, policy, raw)
     if not view or not verified then return refused or fail("UNAVAILABLE", "request is unavailable") end
@@ -105,17 +97,17 @@ function M.apply(kind: Kind, port: Port, binding: Binding, policy: string, raw: 
     end
     return reply(request_id, verified, outcome)
 end
--- binding_of resolves the binding that asked from the gateway's own records.
 local function binding_of(kind: Kind, binding_id: string): (Binding?, string?)
     local raw, call_error = funcs.new():call("bee.gateway.binding:effect_binding", {binding_id = binding_id, tools = {kind.tool}})
     local resolved = bounds.object(raw)
     local value = resolved and resolved.ok == true and bounds.object(resolved.value) or nil
     if call_error or not value then return nil, tostring(call_error or "approved " .. kind.noun .. " binding is not available") end
+    local workspace_id = bounds.id(value.workspace_id)
+    if not workspace_id then return nil, "approved " .. kind.noun .. " binding names no workspace" end
     return {binding_id = tostring(value.binding_id), subject = tostring(value.subject), action_id = tostring(value.action_id),
-        attempt_id = tostring(value.attempt_id), thread_id = tostring(value.thread_id), workspace_id = bounds.id(value.workspace_id)}, nil
+        attempt_id = tostring(value.attempt_id), thread_id = tostring(value.thread_id), workspace_id = workspace_id}, nil
 end
--- drain makes every approved change of the kind and reports how many it made
--- and why one of them stays.
+-- Returns the number made and why one remains.
 function M.drain(kind: Kind, port_of: (Binding) -> Port): (integer, string?)
     local policy, policy_error = M.policy(kind)
     if not policy then return 0, policy_error and policy_error.error and policy_error.error.message or kind.noun .. " policy unavailable" end
@@ -135,7 +127,6 @@ function M.drain(kind: Kind, port_of: (Binding) -> Port): (integer, string?)
     end
     return count, retry_error
 end
--- decided records an approved change as the gateway's work.
 function M.decided(rows: hub_changes.Rows, name: hub_changes.Kind, request: ended.Ended): string?
     if request.outcome ~= "approved" then return nil end
     local binding = bounds.id(request.payload.binding_id)

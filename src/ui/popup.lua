@@ -1,7 +1,5 @@
--- MIT. A popup menu anchored at a cell: the shell's Start, window and
--- desktop menus and the row menus applications declare through the frame.
--- A rule separates a group from the items above it; an item with children
--- opens a submenu. The layout is used unchanged by drawing and input.
+-- MIT. A popup menu anchored at a cell, shared by shell menus and row menus, with
+-- group rules and submenus.
 local tty = require("tty")
 local appearance = require("appearance")
 local M = {}
@@ -16,8 +14,7 @@ type Response = {state: State, action: string, close: boolean}
 local function maximum(a: integer, b: integer): integer if a > b then return a end; return b end
 local function minimum(a: integer, b: integer): integer if a < b then return a end; return b end
 
--- lines lays items out as drawn rows: each item's index, with 0 for
--- the rule before an item that starts a group.
+-- Item indexes, 0 for a rule.
 local function lines(items: {Item}): {integer}
     local laid: {integer} = {}
     for index, item in ipairs(items) do
@@ -36,9 +33,7 @@ local function state_of(state: State, selected: integer, offset: integer, path: 
     return {selected = selected, offset = offset, kind = state.kind, target = state.target, x = state.x, y = state.y, path = path}
 end
 
--- The panel for items at the state's anchor cell (x, y), kept on the
--- canvas at or below row top (default 1). size is the panel's width; by
--- default it fits the widest item.
+-- At the anchor, kept below top; width fits the widest item by default.
 function M.panel(width: integer, height: integer, items: {Item}, state: State, size: integer?, top: integer?): Panel
     local first = maximum(1, minimum(top or 1, height))
     local inset = state.path and #state.path > 0 and 1 or 0
@@ -54,8 +49,7 @@ function M.panel(width: integer, height: integer, items: {Item}, state: State, s
     return {x = x, y = y, width = w, height = h, capacity = maximum(0, h - 2 - inset), inset = inset}
 end
 
--- fit clamps the selection to items and scrolls the drawn rows
--- (offset) to keep it in view.
+-- Clamps selection and scroll.
 function M.fit(state: State, panel: Panel, items: {Item}): State
     local laid = lines(items)
     local selected = maximum(1, minimum(#items, state.selected))
@@ -66,7 +60,7 @@ function M.fit(state: State, panel: Panel, items: {Item}): State
     return state_of(state, selected, offset, state.path)
 end
 
--- move steps the selection to the next enabled item, wrapping.
+-- Next enabled item with wrap.
 function M.move(state: State, step: integer, items: {Item}, panel: Panel): State
     if #items == 0 then return state end
     local index = state.selected
@@ -77,7 +71,6 @@ function M.move(state: State, step: integer, items: {Item}, panel: Panel): State
     return M.fit(state_of(state, index, state.offset, state.path), panel, items)
 end
 
--- The item drawn at the cell (x, y), if any.
 function M.hit(panel: Panel, state: State, x: integer, y: integer, items: {Item}): integer?
     if x <= panel.x or x >= panel.x + panel.width - 1 or y < panel.y + 1 + panel.inset or y >= panel.y + panel.height - 1 then return nil end
     local index = lines(items)[state.offset + y - panel.y - panel.inset]
@@ -85,9 +78,7 @@ function M.hit(panel: Panel, state: State, x: integer, y: integer, items: {Item}
     return nil
 end
 
--- respond answers one input event: navigation keys, the pointer,
--- Enter on an item (its action), a submenu's Back, and Esc or a click outside
--- the panel (close).
+-- Navigation, pointer, action, Back and close.
 function M.respond(state: State, panel: Panel, items: {Item}, event: unknown): Response
     local next_state = M.fit(state, panel, items)
     local action, close = "", false
@@ -146,10 +137,7 @@ function M.respond(state: State, panel: Panel, items: {Item}, event: unknown): R
     return {state = next_state, action = action, close = close}
 end
 
--- Draws the panel: a rounded border, a submenu's Back row, rules between
--- groups, and each item's label with its shortcut, or "›" for a submenu,
--- aligned right. The selected enabled item takes the selection pair and
--- disabled items are muted.
+-- Rounded border, Back row, group rules, shortcuts or ›.
 function M.draw(canvas: tty.Canvas, panel: Panel, state: State, items: {Item}, theme: appearance.Theme)
     local normal = appearance.style(theme.text, theme.surface)
     local border = appearance.style(theme.border, theme.surface)

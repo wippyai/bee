@@ -1,5 +1,4 @@
--- MIT. The credential host admits an approved overlay driver's own login
--- beside the providers it serves itself, and only through its admission reader.
+-- MIT.
 local test = require("test")
 local registry = require("registry")
 local bounds = require("bounds")

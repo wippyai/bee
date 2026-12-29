@@ -1,4 +1,4 @@
--- MIT. Exercise form input, confirmation and bounded hit regions.
+-- MIT.
 local test = require("test")
 local view = require("view")
 local editor = require("editor")
@@ -12,7 +12,6 @@ type Object = {[string]: unknown}
 local function ok(value: unknown): caller.Reply
     return {ok = true, error = nil, value = value, replayed = false}
 end
--- The owner calls the folder and thread choosers make, answered in place.
 local calls: {string} = {}
 local function ask(target: string, request: Object): caller.Reply
     local approval = confirmation_fixture.ask(confirmations, target, request)
@@ -58,7 +57,6 @@ end
 local function plain(state: view.State): string
     return (table.concat(view.draw(120, 45, appearance.defaults(), state).rows, "\n"):gsub("\27%[[0-9;]*m", ""))
 end
--- typed is the text a person typed into a form row.
 local function typed(value: string) return {value = value, cursor = #value, selected = false, placeholder = "", max_length = 65536, masked = false} end
 local function key(name: string, rune: string?)
     return {type = "key", action = "press", key = rune or "", key_type = name, ctrl = false, alt = false, shift = false}

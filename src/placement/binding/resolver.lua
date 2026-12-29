@@ -1,6 +1,5 @@
--- MIT. Resolve one host-selected implementation of the placement contract
--- from a caller-owned registry snapshot. This module only measures registry
--- metadata and method targets; it does not grant execution authority.
+-- MIT. Resolves the host-selected placement implementation from a registry
+-- snapshot; measures metadata and method targets and grants nothing.
 local hash = require("hash")
 local registry = require("registry")
 local bounds = require("bounds")
@@ -10,10 +9,8 @@ local M = {}
 M.CONTRACT = "bee.placement:placement"
 M.TYPE = "placement"
 M.DEFAULT = "bee.placement.native.binding:binding"
--- The lifecycle methods are the public placement contract. The last four
--- serve the carrier's measured capability and session-end paths and the idle
--- check, and therefore must be selected by the same binding rather than
--- falling back to native targets.
+-- The placement contract's lifecycle methods. The same binding selects the last
+-- four, serving capability, session-end and idle checks.
 M.METHODS = {"start", "status", "stop", "reconcile", "cleanup", "evidence", "attach", "capabilities", "measure_executable", "close_stdin", "activity"}
 type Entry = {[string]: unknown}
 local function digest(value: unknown): (string?, string?)

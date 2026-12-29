@@ -1,5 +1,5 @@
--- MIT. Creates the fresh baseline Hive mutation receipt store; refuses any
--- pre-existing Hive tables plainly without modifying or deleting files.
+-- MIT. Creates the baseline mutation receipt store; pre-existing Hive tables are
+-- refused and left intact.
 local schema = require("schema")
 
 return require("migration").define(function()

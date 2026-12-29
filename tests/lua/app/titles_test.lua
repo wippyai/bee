@@ -1,4 +1,4 @@
--- MIT. The label builder: parts joined by a separator, none blank, no separator left dangling.
+-- MIT.
 local test = require("test")
 local titles = require("titles")
 

@@ -1,5 +1,5 @@
--- MIT. Creates the fresh baseline sync store; refuses any
--- pre-existing sync tables plainly without modifying or deleting files.
+-- MIT. Creates the baseline sync store; pre-existing sync tables are refused and
+-- left intact.
 local schema = require("schema")
 
 return require("migration").define(function()

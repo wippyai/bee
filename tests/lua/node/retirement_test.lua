@@ -29,7 +29,6 @@ local function service(updates: events.Subscription, id: string, target: string)
         assert(selected.channel ~= deadline and selected.ok, "service did not become " .. target)
     end
 end
--- running lists the services the supervisor reports as running.
 local function running(): {string}
     local ids: {string} = {}
     for _, state in ipairs(assert(system.supervisor.states())) do
@@ -37,7 +36,6 @@ local function running(): {string}
     end
     return ids
 end
--- resume starts the alias owner and every service that stopped with it.
 local function resume(updates: events.Subscription, services: {string})
     assert(events.send("supervisor", "service.start", THREADS))
     service(updates, THREADS, "running")

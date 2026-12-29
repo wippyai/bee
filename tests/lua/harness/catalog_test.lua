@@ -1,7 +1,4 @@
--- MIT. The catalog reads one pinned generation: shipped bindings are
--- compatible and activated, fixture bindings are discovered but not
--- activated or not usable, and a replaced declaration moves the next
--- generation without touching the snapshot already taken.
+-- MIT.
 local shared_fixtures = require("shared_fixtures")
 local test = require("test")
 local principals = require("principals")
@@ -209,8 +206,6 @@ local function define_tests()
             local applied, apply_error = changes:apply()
             if not applied then error(tostring(apply_error)) end
             local snapshot, read_error = catalog.snapshot()
-            -- Restore shared fixture state before any assertion can fail. The
-            -- captured catalog remains the malformed generation's value.
             local restore = registry.snapshot():changes()
             restore:update(registry_input(original))
             local restored, restore_error = restore:apply()

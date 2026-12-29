@@ -1,11 +1,6 @@
--- MIT. The public sessions client for Lua applications and tools. It calls the
--- bee.sessions owner contracts as the calling process's own actor and returns
--- typed values or a typed Fault; it grants no authority and selects no identity.
--- The owner validates every request; a peer bee's answer is checked where it
--- enters this one.
---
--- Every mutation carries a caller-owned operation key. Bee does not expose a
--- durable application event identity to this client, so keys are explicit.
+-- MIT. The public sessions client for Lua apps and tools. It calls the
+-- bee.sessions contracts as the calling actor and returns
+-- typed values or a typed Fault. Every mutation takes a caller-owned operation key.
 local contract = require("contract")
 local bounds = require("bounds")
 local protocol = require("protocol")
@@ -93,11 +88,11 @@ local function call_owner(id: string, method: string, request: Request): (unknow
     return raw, nil
 end
 
--- ask reads: the owner's value, its Fault, or an owner that cannot be reached.
+-- Reads: the owner's value or Fault, or an unreachable owner.
 local function ask(id: string, method: string, request: Request, key: string?): (unknown, Fault?)
     local raw, transport = call_owner(id, method, request)
     if transport then
-        -- A mutation whose reply is lost has an unknown outcome to recover by key.
+        -- A mutation whose reply is lost is recovered by its key.
         if key then return nil, protocol.fault("UNKNOWN_OUTCOME", transport, "same_key", key) end
         return nil, protocol.fault("UNAVAILABLE", transport, "refresh", nil)
     end
@@ -106,7 +101,6 @@ local function ask(id: string, method: string, request: Request, key: string?): 
     return reply.value, nil
 end
 
--- ref_of is the ref of a string or handle argument.
 local function ref_of(value: unknown): unknown
     if type(value) ~= "table" or type(value.ref) ~= "function" then return value end
     return value.ref(value)
@@ -123,7 +117,7 @@ local function new_client(node: string?): Client
         request.node = selected or node
         return ask(id, method, request, nil)
     end
-    -- change sends one mutation under the key its caller owns.
+    -- Sends one mutation under its caller's key.
     local function change(method: string, request: Request, key: string?, selected: string?): (unknown, Fault?)
         if key == nil then return nil, protocol.fault("KEY_REQUIRED", "pass an explicit operation_key for every mutation", "never", nil) end
         request.operation_key, request.node = key, selected or node
@@ -197,7 +191,7 @@ local function new_client(node: string?): Client
             local value, failure = change("open", {spec = spec_of(options)}, options.operation_key, options.node)
             if failure then return nil, failure end
             local receipt = value :: protocol.OpenReceipt
-            -- Resuming a conversation answers the approval it waits for instead.
+            -- Resuming a conversation answers the approval it waits for.
             if not receipt.snapshot then
                 return nil, protocol.fault("APPROVAL_REQUIRED", "resuming this conversation waits for approval in Needs you", "never", options.operation_key)
             end

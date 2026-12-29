@@ -1,4 +1,4 @@
--- MIT. Saved effort is a bounded native Codex option, never prompt content.
+-- MIT.
 local test = require("test")
 local launch = require("launch")
 local function define_tests()

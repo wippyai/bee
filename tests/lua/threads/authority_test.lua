@@ -1,5 +1,4 @@
--- MIT. Thread authority: membership roles, idempotent commands, producer
--- dedupe, bounded reads and rollback on storage failure.
+-- MIT.
 local test = require("test")
 local harness = require("harness")
 local record_bounds = require("record_bounds")

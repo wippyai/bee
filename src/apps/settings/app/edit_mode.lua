@@ -10,10 +10,9 @@ type Area = {id: string, title: string}
 type Grant = {area: string, expires_at: string}
 type State = {areas: {Area}, grants: {Grant}, form: forms.Form?, problem: string}
 function M.new(): State return {areas = {}, grants = {}, form = nil, problem = ""} end
--- load: the editable areas are the installed applications' namespaces and
--- the declared edit areas whose listed namespaces, with their child
--- namespaces, hold an entry the host opens to editing; no listed namespace
--- may sit in the protected kernel. An area's id is the namespaces it lists.
+-- Editable areas: installed app namespaces and declared edit areas holding an
+-- entry open to editing, outside the protected kernel. An area's id lists its
+-- namespaces.
 function M.load(state: State, workspace: string, apps: unknown, configuration: unknown, protection: unknown, declared: unknown): string?
     local manifest, manifest_error = admission.protected_kernel_decode(protection)
     local decoded, decode_error = super_edit.decode_profiles(configuration)

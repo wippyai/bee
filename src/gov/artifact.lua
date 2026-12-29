@@ -1,7 +1,6 @@
 -- SPDX-License-Identifier: MIT
--- Immutable artifact owner: canonical bytes, SHA-256 digest, Origin, Artifact,
--- and bounded entry decoding. Only artifact bytes and approved Review bytes
--- receive canonical encodings.
+-- Immutable artifacts: canonical bytes, digest, Origin and bounded entry decoding.
+-- Only artifact and approved Review bytes are canonical.
 local canonical = require("canonical")
 local bounds = require("bounds")
 local hash = require("hash")
@@ -197,7 +196,7 @@ local function reaching_shape(item: unknown): string
     return "object"
 end
 
--- config_shapes names the fields holding a list and those holding nothing.
+-- Fields holding lists and empty fields.
 function M.config_shapes(value: unknown): ({string}?, {string}?, string?)
     local lists: {string}, empty: {string} = {}, {}
     if value ~= nil then

@@ -1,8 +1,4 @@
--- MIT. A test app: presents the theme and the label it was opened with, the
--- workspace it runs in, the principal it runs as and whether its launch is a
--- bee.app launch, which owner authority it holds, the workspace its host
--- context names, the last key and mouse press it received and the appearance
--- changes it receives, until cancelled.
+-- MIT.
 local tty = require("tty")
 local process = require("process")
 local channel = require("channel")

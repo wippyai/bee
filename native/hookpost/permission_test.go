@@ -48,8 +48,8 @@ func TestPermissionHookWithoutHostExchangeRetainsProviderDecision(t *testing.T) 
 	}
 }
 
-// A driver-qualified permission gate reaches the gateway as the CLI wrote it
-// and waits as long as any permission; the gateway reads and answers it.
+// A driver-qualified permission gate passes as written and waits like any
+// permission.
 func TestQualifiedPermissionGateReachesTheGatewayUnchanged(t *testing.T) {
 	t.Setenv("BEE_TOKEN", "fixture-hook-token")
 	input := `{"conversationId":"fixture-session","stepIdx":19,"toolCall":{"name":"run_command","args":{"CommandLine":"printf fixture-tool"}}}`
@@ -106,8 +106,7 @@ func TestPermissionHookCancellationInterruptsDecisionWait(t *testing.T) {
 	}
 }
 
-// A host answers a permission within ten minutes, an expired request
-// included; the hook waits past that so the answer reaches the agent.
+// The hook waits past the host's ten-minute answer window.
 func TestPermissionHookWaitsPastTheHostAnswerWindow(t *testing.T) {
 	if requestTimeout("PermissionRequest") <= 10*time.Minute {
 		t.Fatalf("permission hook gives up after %s", requestTimeout("PermissionRequest"))

@@ -1,10 +1,8 @@
 -- SPDX-License-Identifier: MIT
--- The gateway tools through which an agent attempt exercises a held
--- elevation. process_run runs the approved command, followed by the
--- agent's own arguments, in the approved folder of the bound workspace
--- through the host process executor, with no environment beyond the host
--- PATH; http_request sends one request under the approved origin, methods
--- and path prefix. The elevation is checked before either is called.
+-- Gateway tools exercising a held elevation: process_run runs the approved command
+-- plus the agent's arguments in the approved workspace folder with only PATH;
+-- http_request sends under the approved origin, methods and path prefix. The
+-- elevation is checked first.
 local exec = require("exec")
 local bounds = require("bounds")
 local quote = require("quote")
@@ -27,8 +25,7 @@ type Binding = {binding_id: string, subject: string, action_id: string, attempt_
 type Reply = {ok: boolean, value: unknown, error: {code: string, message: string}?}
 local fail = subject_call.fail
 
--- The approved folder: the bound workspace's folder as the node catalog
--- records it, resolved on this host, and the verified subroot under it.
+-- The workspace's catalog folder and verified subroot.
 local function folder(binding: Binding, subpath: unknown): (string?, Reply?)
     local workspace_id = binding.workspace_id
     local read_id, read_error = subject_call.linked(M.FOLDER_READ_REF, "workspace folder read")
@@ -61,8 +58,6 @@ local function folder(binding: Binding, subpath: unknown): (string?, Reply?)
     return path, nil
 end
 
--- process: {approval_id, arguments?, timeout_ms?}. The reply carries the
--- exit code and the combined output.
 function M.process(binding: Binding, request: capabilities.ElevationRequest, raw: unknown): Reply
     local object = bounds.object(raw)
     if not object or bounds.fields(object, {"binding_id", "approval_id", "arguments", "timeout_ms"}) then
@@ -132,7 +127,6 @@ function M.process(binding: Binding, request: capabilities.ElevationRequest, raw
     return {ok = true, value = {exit_code = code, output = output}}
 end
 
--- http: {approval_id, method, url, headers?, body?, timeout?}.
 function M.http(request: capabilities.ElevationRequest, raw: unknown): Reply
     local object = bounds.object(raw)
     if not object then return fail("INVALID", "HTTP request is malformed") end

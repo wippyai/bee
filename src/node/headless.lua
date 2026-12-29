@@ -1,5 +1,4 @@
 -- MIT. bee node: runs this folder's node without a display until cancelled.
--- Displays reach it with bee or bee client from the same folder.
 local io = require("io")
 local system = require("system")
 local process = require("process")

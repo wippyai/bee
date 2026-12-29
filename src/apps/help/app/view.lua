@@ -1,12 +1,10 @@
--- MIT. The keyboard and mouse guide: each tab lists its bindings in titled
--- groups. No processes or node authority.
+-- MIT. The keyboard and mouse guide; holds no processes or node authority.
 local appearance = require("appearance")
 local frame = require("frame")
 local manuals = require("manuals")
 local markdown = require("markdown")
 local text = require("text")
 type Pane = "desktop" | "windows" | "workspaces" | "mouse" | "copy" | "manuals"
--- A binding belongs to a group, the section it is listed under.
 type Binding = {key: string, action: string, group: string}
 type Frame = {rows: {string}, hits: {frame.Hit}, controls: frame.Controls?}
 type Manuals = {documents: {manuals.Document}, selected: integer, query: string, searching: boolean, opened: manuals.Document?, status: string}
@@ -81,8 +79,7 @@ function M.bindings(pane: Pane): {Binding}
     return BINDINGS.desktop
 end
 
--- lines lays pane's bindings out under a heading per group, a gap between
--- groups; each binding is its key, then its action.
+-- A heading per group with a gap between groups.
 function M.lines(pane: Pane): {frame.Line}
     local laid: {frame.Line} = {}
     local group = ""
@@ -97,7 +94,6 @@ function M.lines(pane: Pane): {frame.Line}
     return laid
 end
 
--- capacity is the number of lines the work area shows.
 function M.capacity(width: integer, height: integer): integer
     local painter = frame.new(width, height, appearance.defaults())
     local layout = frame.layout(painter, true, false)

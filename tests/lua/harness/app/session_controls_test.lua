@@ -1,10 +1,4 @@
 -- SPDX-License-Identifier: MIT
--- Deleting a session from Agents asks once and deletes it with its history,
--- which stays when its thread is shared, and a deleted session's windows close
--- so the node never reopens them. Renaming a session from Agents names it.
--- A session row's actions open from a right click on it or Shift+F10.
--- A reload of the session list keeps the selection on the selected session
--- and never discards a key pressed while it runs.
 local test = require("test")
 local tty = require("tty")
 local system = require("system")
@@ -36,7 +30,6 @@ end
 local function key(viewport: tty.Viewport, kind: string, value: string?)
     assert(viewport:send({type = "key", action = "press", key_type = kind, key = value or ""}))
 end
--- click presses and releases button on the cell where text starts.
 local function click(viewport: tty.Viewport, text: string, button: string)
     local snapshot = assert(viewport:snapshot())
     for y, row in ipairs(snapshot.rows) do
@@ -51,8 +44,6 @@ local function click(viewport: tty.Viewport, text: string, button: string)
     end
     error("the screen does not show " .. text)
 end
--- event waits for the kind of event about the instance id; events about
--- other instances, such as an earlier case's closing window, pass by.
 local function event(events: channel.Channel<process.Message>, kind: string, id: string): {[string]: unknown}
     local deadline = time.after("10s")
     while true do
@@ -62,8 +53,6 @@ local function event(events: channel.Channel<process.Message>, kind: string, id:
         if data and data.kind == kind and data.id == id then return data end
     end
 end
--- swap makes the node's sessions owner binding the default for body, listing
--- and removing through the removable owner.
 local function swap(body: () -> ())
     local originals: {registry.Entry} = {}
     local changes = assert(registry.snapshot()):changes()
@@ -94,8 +83,6 @@ local function swap(body: () -> ())
     if not ok then error(tostring(failure)) end
 end
 local WAITING = "bee.test.harness.app.waiting"
--- settled sends a barrier through the window's own loop and returns once the
--- window has handled it and every read it started has completed.
 local function settled(waiting: channel.Channel<process.Message>, token: string)
     assert(events.send("bee.sessions.peers", "barrier", token))
     while true do
@@ -103,8 +90,6 @@ local function settled(waiting: channel.Channel<process.Message>, token: string)
         if state and state.barrier == token and state.loading == false and state.busy == false then return end
     end
 end
--- counted returns the notices that reached the inbox since the last count; a
--- marker sent last follows every earlier notice.
 local function counted(inbox: channel.Channel<process.Message>, topic: string): integer
     assert(process.send(tostring(process.pid()), topic, {marker = true}))
     local seen = 0
@@ -114,8 +99,6 @@ local function counted(inbox: channel.Channel<process.Message>, topic: string): 
         seen = seen + 1
     end
 end
--- marked waits until the session row under the selection marker shows title
--- and returns the plain rows of that frame and the marked row.
 local function marked(viewport: tty.Viewport, title: string): ({string}, string)
     local updates = assert(viewport:updates())
     local deadline = time.after("10s")
@@ -132,8 +115,6 @@ local function marked(viewport: tty.Viewport, title: string): ({string}, string)
         assert(selected.channel ~= deadline, "the selection is not on " .. title .. ": " .. row .. "\n" .. table.concat(rows, "\n"))
     end
 end
--- listed_order returns the owner's session titles in the order the frame
--- shows them.
 local function listed_order(rows: {string}): {string}
     local order: {string} = {}
     for _, row in ipairs(rows) do
@@ -143,8 +124,6 @@ local function listed_order(rows: {string}): {string}
     end
     return order
 end
--- opened waits for the session read that opening a session makes and
--- returns the session it read.
 local function opened_session(reads: channel.Channel<process.Message>): string
     local read = channel.select({reads:case_receive(), time.after("10s"):case_receive()})
     assert(read.channel == reads, "Enter did not open a session")
@@ -297,8 +276,6 @@ local function define_tests()
                     await(viewport, "Doomed agent")
                     key(viewport, "runes", "d")
                     await(viewport, "Delete Doomed agent and its history?")
-                    -- A session change announced while the prompt shows
-                    -- reloads the list; the first list is the window's own.
                     local first = channel.select({listed:case_receive(), time.after("20s"):case_receive()})
                     assert(first.channel == listed, "the session list did not load")
                     assert(events.send("bee.sessions.peers", "local", "node"))
@@ -603,9 +580,6 @@ local function define_tests()
         end)
     end)
     test.describe("Agents session list reloads", function()
-        -- reloading opens a window on the node's sessions with the test
-        -- receiving session reads and the window's waiting states, runs body,
-        -- and releases a list still held.
         local function reloading(body: (tty.Viewport, channel.Channel<process.Message>, channel.Channel<process.Message>, channel.Channel<process.Message>) -> ())
             assert(process.registry.register(owner.READER))
             assert(process.registry.register(WAITING))
@@ -642,8 +616,6 @@ local function define_tests()
             process.registry.unregister(WAITING)
             process.registry.unregister(owner.READER)
         end
-        -- hold makes the window reload while its session list is held and
-        -- returns the held list's process.
         local function hold(held: channel.Channel<process.Message>): string
             assert(process.registry.register(owner.HOLDER))
             assert(events.send("bee.sessions.peers", "local", "node"))

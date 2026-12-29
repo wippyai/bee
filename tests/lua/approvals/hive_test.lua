@@ -28,8 +28,6 @@ local function direct(method: string, value: unknown): Object
     return assert(bounds.object(typed.value))
 end
 
--- relayed is op as this node's supervisor hands it over when the supervisor
--- of node relays it.
 local function relayed(op: string, args: Object, node: string): protocol.Forwarded
     return {op = op, args = args, caller = tostring(process.pid()), reply_topic = "bee.tests.approvals.relayed", expires = 0, peer = node}
 end

@@ -1,7 +1,5 @@
--- MIT. Durable identity for an interactive Agent continuation.
---
--- This value is application data. It contains no grant, process, mount or
--- provider secret; the launch owner validates it again through admission.
+-- MIT. Durable identity of an interactive Agent continuation: application data
+-- without grants or secrets, revalidated through admission.
 local profiles = require("profiles")
 local bounds = require("bounds")
 local json = require("json")
@@ -31,8 +29,7 @@ function M.encode(saved: Saved): (string?, string?)
     return encoded, nil
 end
 
--- Only the broker's authenticated, correlated success is an application
--- checkpoint acknowledgement. Everything else is ignored by the caller.
+-- Only the broker's correlated success acknowledges a checkpoint.
 function M.acknowledged(launch: Launch, sender: string, value: unknown, request_id: string): (boolean, string?)
     if sender ~= launch.broker_pid or type(value) ~= "table" then return false, nil end
     local result = value

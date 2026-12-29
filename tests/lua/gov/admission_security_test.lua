@@ -1,7 +1,4 @@
 -- SPDX-License-Identifier: MIT
--- Security attack tests for unified admission: policy groups, contract
--- bindings, requirement targets, roles, platform types, terminal commands,
--- application_ref, security actor/groups, protected kernel, and boot refusal.
 local test = require("test")
 local fixtures = require("fixtures")
 local registry = require("registry")
@@ -74,7 +71,6 @@ local function define_tests()
                 return p
             end
 
-            -- Default binding attack.
             local rev1, ref1 = admit(workspace, name, {
                 base_app(ns),
                 {id = ns .. ":fn", kind = "function.lua", meta = {}, data = {source = "return {call = function() end}", method = "call"}},
@@ -86,7 +82,6 @@ local function define_tests()
             test.is_nil(rev1)
             test.eq(assert(ref1).code, "BINDING_DENIED")
 
-            -- Routing to a foreign function attack.
             local rev2, ref2 = admit(workspace, name, {
                 base_app(ns),
                 {
@@ -215,7 +210,6 @@ local function define_tests()
             test.eq(settled.phase, "installed")
             test.not_nil((registry.get(ns .. ":app")))
 
-            -- Narrow ceiling so boot recovery refuses this app.
             local entry = assert(registry.get("bee.gov:activation_profiles"))
             local orig_data = entry.data
             local narrowed = {
@@ -241,7 +235,6 @@ local function define_tests()
                 test.is_true(booted, tostring(boot_err))
                 test.not_nil(refused)
                 test.is_true(#assert(refused) >= 1)
-                -- Offending overlay was removed and problem persisted.
                 test.is_nil((registry.get(ns .. ":app")))
                 local row = assert((install.get(slot)))
                 test.not_nil(row.problem)

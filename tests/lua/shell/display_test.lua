@@ -1,8 +1,4 @@
--- MIT. Displays run as ordinary terminal producers. Each new display starts
--- on its own desktop and no two displays show the same desktop; a display
--- opens apps from the Start menu into windows, switches to another desktop
--- from the workspace menu and then shows that desktop's apps, keeps its windows across an upgrade of its own code, closes
--- the focused app on Ctrl+W and exits when cancelled.
+-- MIT.
 local test = require("test")
 local process = require("process")
 local channel = require("channel")
@@ -28,7 +24,6 @@ local function screen(view: tty.Viewport): string
     return (table.concat(snapshot.rows, "\n"):gsub("\27%[[0-9;]*m", ""))
 end
 
--- shows waits until the viewport shows text, or until the viewport is empty.
 local function shows(view: tty.Viewport, text: string, present: boolean): boolean
     local updates = assert(view:updates())
     local deadline = time.after("8s")
@@ -40,8 +35,6 @@ local function shows(view: tty.Viewport, text: string, present: boolean): boolea
     end
 end
 
--- expect fails the test with step and the screen unless the viewport comes to
--- show text (present) or stops showing it.
 local function expect(view: tty.Viewport, step: string, text: string, present: boolean)
     if not shows(view, text, present) then
         local supervisor = assert(system.supervisor.state("bee.hive.service:supervisor_service"))
@@ -130,7 +123,6 @@ local function bar(view: tty.Viewport): string
     return (snapshot.rows[1]:gsub("\27%[[0-9;]*m", ""))
 end
 
--- cell is the one-based column and row where text starts on the screen.
 local function cell(view: tty.Viewport, text: string): (integer, integer)
     local snapshot = assert(view:snapshot())
     for y, row in ipairs(snapshot.rows) do
@@ -490,8 +482,6 @@ local function define_tests()
             for _, instance in ipairs(assert(client.state(assert(client.call(assert(system.node.id()), "list", {})))).running) do
                 if instance.app == "bee.tests.node:probe_app" then shown_on = instance.desktop end
             end
-            -- An app another display opens on this desktop joins the bar; the
-            -- full-pane probe keeps the pane and the keyboard.
             assert(client.call(assert(system.node.id()), "open", {app = "bee.tests.node:probe_single", desktop = shown_on}))
             expect(view, "the other app joins the bar", "Single probe", true)
             local after = assert(view:snapshot())
@@ -916,7 +906,6 @@ local function define_recovery_tests()
             assert(process.registry.register("bee.test.shell.away"))
             local view, pid = fixture:start()
             expect(view, "the display shows the loader while its node is away", "Connecting to", true)
-            -- The owner stays away past the time one request waits for it.
             assert((away:receive()))
             process.registry.unregister("bee.test.shell.away")
             process.unlisten(away)
@@ -971,7 +960,6 @@ local function define_recovery_tests()
             local missing_id = "missing-" .. tostring(uuid.v7())
             local count = #node_state().desktops
 
-            -- Direct strict watch checks: no desktop created, no PID leaked.
             local missing_reply, missing_err = client.call(node, "watch", {desktop = missing_id, strict = true})
             test.is_nil(missing_reply)
             test.eq(missing_err, "no such desktop")
@@ -983,14 +971,12 @@ local function define_recovery_tests()
             test.eq(bad_strict_err, "watch strict must be a boolean")
             test.eq(#node_state().desktops, count)
 
-            -- Missing desktop via client CLI exits 1 without creating a desktop.
             local missing_view = fixture:viewport()
             local missing_pid = tostring(assert(process.with_options({terminal = assert(missing_view:grant())})
                 :spawn_monitored(DISPLAY, "bee:workers", node, "--desktop", missing_id)))
             test.eq(wait_exit_code(missing_pid), 1)
             test.eq(#node_state().desktops, count)
 
-            -- First display claims target_id; second strict display exits 1 without stealing it.
             local owner_view = fixture:viewport()
             local owner_pid = tostring(assert(process.with_options({terminal = assert(owner_view:grant())})
                 :spawn_monitored(DISPLAY, "bee:workers", node, "--desktop", target_id)))
@@ -1006,7 +992,6 @@ local function define_recovery_tests()
                 :spawn_monitored(DISPLAY, "bee:workers", node, "--desktop", target_id)))
             test.eq(wait_exit_code(busy_pid), 1)
             test.eq(#node_state().desktops, count)
-            -- An empty desktop opens the Start panel itself, and F1 toggles it.
             expect(owner_view, "the empty desktop opens the Start panel", "Bees", true)
             key(owner_view, "f1")
             expect(owner_view, "the existing display closes the Start panel", "Bees", false)
@@ -1015,7 +1000,6 @@ local function define_recovery_tests()
             key(owner_view, "esc")
             expect(owner_view, "the existing display still shows its desktop title", "Busy Target", true)
 
-            -- Non-strict watch keeps its existing fallback behavior.
             local fallback = assert(client.state(assert(client.call(node, "watch", {desktop = target_id}))))
             test.neq(fallback.desktop, target_id)
             assert(client.call(node, "leave", {}))

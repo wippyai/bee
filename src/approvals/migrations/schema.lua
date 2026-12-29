@@ -1,8 +1,6 @@
--- MIT. Schema of the approval owner store: requests with their embedded
--- immutable decisions, grants and their uses. seq orders every change of a
--- request; announced_seq is the last of them this node was told of, and
--- notice_revision the change its asking session has yet to hear.
--- TABLES lists them in drop order.
+-- MIT. Approval owner store schema. seq orders request changes, announced_seq is
+-- the last told to this node and notice_revision what its session has yet to
+-- hear. TABLES lists them in drop order.
 local grant_schema = require("grant_schema")
 local M = {}
 local STATEMENTS: {string} = {

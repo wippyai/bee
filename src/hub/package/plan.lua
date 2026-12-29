@@ -1,5 +1,5 @@
--- MIT. Hub plans describe a dependency-root change against a captured
--- registry revision. Confirmation covers the request and measured artifacts.
+-- MIT. A dependency-root change against a captured registry revision; the
+-- confirmation covers request and artifacts.
 local bounds = require("bounds")
 local canonical = require("canonical")
 local hash = require("hash")
@@ -17,11 +17,9 @@ type Request = {action: string, component: string, version: string, parameters: 
 type Module = {component: string, version: string, previous_version: string, digest: string,
     change: string, reason: string?, entries: integer, requirements: requirements.Result}
 type Migration = {id: string, component: string, target_db: string, timestamp: string}
--- Database is the one a package of the plan keeps its data in, which the host
--- provides for it alone, with the migrations it runs there.
+-- A package's own database with its migrations.
 type Database = {component: string, id: string, migrations: {string}}
--- One security policy the plan adds, replaces with a new package version, or
--- removes with its departing package, summarized from the policy definition.
+-- A policy the plan adds, replaces or removes.
 type PolicyChange = {id: string, component: string, change: string, actions: {string}, resources: {string},
     groups: {string}, expression: boolean}
 type Plan = {request: Request, base_revision: integer, root_id: string, root_operation: string, digest: string,
@@ -107,7 +105,7 @@ local function installer_error(packages: {{component: string, entries: {{id: str
     return nil
 end
 
--- seal measures the plan the person confirms, once it is complete.
+-- Digest of the completed plan.
 function M.seal(plan: Plan): string?
     plan.digest = ""
     local encoded, encode_error = canonical.encode(plan, 1048576)
@@ -118,14 +116,12 @@ function M.seal(plan: Plan): string?
     return nil
 end
 
--- kept says whether an entry keeps data in a database: a migration that
--- changes it or a store over it.
+-- Whether an entry keeps data: a migration or store on a database.
 local function kept(kind: string, meta: {[string]: unknown}, data: unknown, database: string): boolean
     if meta.type == "migration" then return meta.target_db == database end
     return kind == "store.sql" and (bounds.object(data) or {}).database == database
 end
 
--- keep records that an entry of a component uses the component's database.
 local function keep(databases: {Database}, component: string, id: string, entry: string, migration: boolean)
     local found: Database? = nil
     for _, item in ipairs(databases) do if item.component == component then found = item end end
@@ -136,7 +132,6 @@ local function keep(databases: {Database}, component: string, id: string, entry:
     if migration then found.migrations[#found.migrations + 1] = entry end
 end
 
--- reached lists the components a root brings in, itself included.
 local function reached(packages: {graph.Package}, root: string): {[string]: boolean}
     local by_name: {[string]: graph.Package}, found: {[string]: boolean}, pending: {string} = {}, {}, {root}
     for _, item in ipairs(packages) do by_name[item.component] = item end
@@ -151,8 +146,7 @@ local function reached(packages: {graph.Package}, root: string): {[string]: bool
     return found
 end
 
--- prepare plans a change of the dependency roots. host_database names the
--- database the host keeps for a package; without it no package gets one.
+-- Plans a root change; without host_database no package gets one.
 function M.prepare(state: unknown, revision: integer, request: Request, source: graph.Source,
     baked_identity: binary_identity.Baked?, host_database: graph.Bind?): (Prepared?, string?)
     local installed, inventory_error = inventory.decode(state, revision)
@@ -235,9 +229,7 @@ function M.prepare(state: unknown, revision: integer, request: Request, source: 
     else
         roots[#roots + 1] = {component = request.component, version = request.version, parameters = request.parameters}
     end
-    -- Resident modules can reference a root controlled by this installer.
-    -- Their constraints remain part of the plan even though their owners are
-    -- not themselves candidates for replacement.
+    -- Resident constraints on an installer-controlled root stay in the plan.
     for _, raw_entry in ipairs(raw_state.entries) do
         local entry = bounds.object(raw_entry)
         local owned = entry and bounds.object(entry.registry)
@@ -342,15 +334,14 @@ function M.prepare(state: unknown, revision: integer, request: Request, source: 
                         else allowed[#allowed + 1] = version end
                     end
                 end
-                -- The captured installed artifact remains available even if its
-                -- release is absent from the Hub listing.
+                -- The installed artifact stays usable if the Hub listing drops it.
                 if page == 1 then allowed[#allowed + 1] = current end
                 return allowed, more, nil
             end,
         }
         for component in pairs(component_roots) do newest[component] = true end
     end
-    -- A package the host brought keeps its data where the host said.
+    -- A host-brought package keeps data where the host said.
     local hosted: {[string]: boolean} = {}
     for _, item in ipairs(installed.modules) do hosted[item.component] = not controlled[item.component] end
     local function database(component: string): string?
@@ -523,7 +514,7 @@ function M.prepare(state: unknown, revision: integer, request: Request, source: 
             local owner = id and owners[id] or nil
             local own = owner and removed[owner] and database(owner) or nil
             if entry and id and owner and own and kept(tostring(entry.kind), meta or {}, entry.data, own) then
-                -- What a removed package keeps in its own database stays there.
+                -- A removed package's database data stays.
                 keep(databases, owner, own, id, meta ~= nil and meta.type == "migration")
             elseif entry and id and meta and meta.type == "migration" and owner and removed[owner] then
                 local target, timestamp = bounds.id(meta.target_db), bounds.line(meta.timestamp, 160)
@@ -539,8 +530,8 @@ function M.prepare(state: unknown, revision: integer, request: Request, source: 
     table.sort(missing)
     table.sort(databases, function(a: Database, b: Database): boolean return a.component < b.component end)
     for _, item in ipairs(databases) do table.sort(item.migrations) end
-    -- The root carries the host's values of every package it brings in, so each
-    -- keeps its database whichever root goes first.
+    -- The root carries host values of every brought package, so databases survive
+    -- any root removal order.
     local bound: {requirements.Parameter} = {}
     if request.action ~= "uninstall" then
         local members = reached(resolved.packages, request.component)

@@ -7,13 +7,11 @@ local canonical = require("canonical")
 local resources = require("resources")
 local M = {}
 M.VERSION = 2
--- RELAY is the permission to ask on behalf of the session a request names
--- as its origin; that session then hears the request's outcome.
+-- Permission to ask on behalf of the origin session, which hears the outcome.
 M.RELAY = "bee.approvals.relay_session"
 type Object = {[string]: unknown}
 type Contract = {value: Object, encoded: string, reviewed_digest: string, requesting_session: string?}
--- requesting_session: the agent session a request speaks for, the requester
--- itself when it is a session, or the origin session a permitted relay names.
+-- The requester when a session, else a permitted relay's origin.
 local function requesting_session(actor: string, origin: Object): string?
     if actor:match("^bs:") then return actor end
     local session = bounds.id(origin.session_id)
@@ -69,9 +67,7 @@ function M.prepare(actor: string, request: Object, proposal: Object, proposal_di
     return {value = value, encoded = encoded, reviewed_digest = reviewed,
         requesting_session = requesting_session(actor, origin)}, nil
 end
--- Fetched holds what several requests are decoded with: their grants, read in
--- one query, and the host's policies once a request needs them, so a listing
--- neither queries nor scans the registry per request.
+-- Grants and policies fetched once for several requests.
 type Fetched = {grants: {[string]: {unknown}}, policies: {[string]: resources.Policy}?}
 function M.fetch(tx: sql.Transaction, ids: {string}): (Fetched?, string?)
     local fetched: Fetched = {grants = {}}
@@ -91,9 +87,8 @@ function M.grants(tx: sql.Transaction, approval_id: string, fetched: Fetched?): 
     if not rows or grant_error then return nil, "read lifecycle records" end
     return rows, nil
 end
--- decide writes the immutable decision of a request being decided and, for an
--- approved permission no owner's rows carry, the grant its requester may use
--- once, unless a window grant already covers it.
+-- Writes the immutable decision and, for a permission without owner rows or window
+-- grant, a one-use grant.
 type Decided = {approval_id: string, revision: integer, decision: string, actor: string, reason: string, at: string,
     owned: boolean, window_id: string?, assurance: Object?, once_until_ms: integer}
 function M.decide(tx: sql.Transaction, row: Object, decided: Decided): (string?, string?)

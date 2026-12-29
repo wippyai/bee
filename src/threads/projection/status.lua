@@ -1,12 +1,7 @@
--- MIT. The status projection: neutral, recorded work facts folded from
--- committed records for a thread's presentation surface (bar button, title,
--- collapsed recap). It is independent of the recap: its own schema, cursor
--- and revision, folded through the shared engine. It records state, never
--- liveness: "running" means a started attempt with no recorded end, not a
--- live process. Waiting facts are stored neutrally with their target
--- identities; the caller's relationship to them is derived per read and
--- never persisted as thread-wide status. Pending approvals are counted
--- neutrally; nothing here establishes who may decide one.
+-- MIT. Status projection of a thread's work facts for its presentation surface.
+-- "running" means a started attempt with no recorded end; liveness is unknown.
+-- Waiting facts keep their target identities and the caller's relation is derived
+-- per read.
 local sql = require("sql")
 local record_types = require("record_types")
 local transaction = require("transaction")
@@ -77,8 +72,7 @@ local function decoded(raw: Checkpoint): Folded?
     return {schema = M.SCHEMA, messages = messages, actions = actions, open_requests = open_requests,
         pending_approvals = pending_approvals, last_outcome = last_outcome, last_activity_sequence = last_activity_sequence}
 end
--- Folds one record into the checkpoint. Pure: no reads, no time. It keeps
--- only what a status surface needs, as the record committed it.
+-- Pure fold of one record.
 function M.fold(raw: Checkpoint, entry: record_types.Record): Checkpoint
     local checkpoint = assert(decoded(raw), "stored checkpoint is corrupt")
     local actions = checkpoint.actions
@@ -105,14 +99,12 @@ function M.fold(raw: Checkpoint, entry: record_types.Record): Checkpoint
     elseif entry.kind == "action.admitted" and entry.action_id then
         actions[entry.action_id] = "admitted"
     elseif entry.kind == "attempt.started" and entry.action_id then
-        -- A new attempt of this action is relevant lifecycle evidence: it
-        -- supersedes an earlier uncertain outcome of the same action only.
+        -- A new attempt supersedes an earlier uncertain outcome of the same action.
         actions[entry.action_id] = "running"
     elseif entry.kind == "turn.end" and entry.turn_id then
         local body = entry.body
         checkpoint.last_outcome = {kind = "turn", outcome = body.outcome, at_sequence = entry.sequence}
-        -- Uncertainty is per action: this turn's outcome touches only its own
-        -- action, never another's. A different action succeeding cannot clear it.
+        -- Uncertainty is per action.
         if entry.action_id then
             if body.outcome == "uncertain" then actions[entry.action_id] = "uncertain"
             elseif actions[entry.action_id] == "uncertain" then actions[entry.action_id] = "running" end
@@ -133,10 +125,8 @@ function M.fold(raw: Checkpoint, entry: record_types.Record): Checkpoint
     return checkpoint
 end
 local SPEC: engine.Spec = {schema = M.SCHEMA, kind = M.KIND, empty = M.empty, fold = M.fold}
--- Derives the presentation facts a reader needs from the folded checkpoint
--- and the caller's own identity. Pure. "running" is a recorded start with no
--- recorded end, not a live process; a projection behind the head is stale,
--- reported as such rather than as certainty.
+-- Derives presentation facts for a caller. Pure. A projection behind the head is
+-- reported stale.
 function M.derive(raw: Checkpoint, actor: string, through: integer, head: integer): Object
     local checkpoint = assert(decoded(raw), "stored checkpoint is corrupt")
     local actions = checkpoint.actions
@@ -163,8 +153,8 @@ function M.derive(raw: Checkpoint, actor: string, through: integer, head: intege
     for _ in pairs(pending_approvals) do approval_count = approval_count + 1 end
     local last_outcome = checkpoint.last_outcome
     local activity = "idle"
-    -- An unresolved uncertain action is surfaced over other work so it is
-    -- never hidden; it clears only when that action's own lifecycle resolves.
+    -- An unresolved uncertain action surfaces over other work until its lifecycle
+    -- resolves it.
     if uncertain_actions > 0 then activity = "uncertain"
     elseif running > 0 then activity = "running"
     elseif request_count > 0 or approval_count > 0 then activity = "waiting" end

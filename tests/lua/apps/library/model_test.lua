@@ -1,6 +1,4 @@
 -- SPDX-License-Identifier: MIT
--- The Library folds governed versions and Hub packages into one list per tab
--- and names every row's status in the person-facing vocabulary only.
 local test = require("test")
 local model = require("model")
 local governed = require("governed")

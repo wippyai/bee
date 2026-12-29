@@ -1,6 +1,5 @@
 -- SPDX-License-Identifier: MIT
--- Route discovery for the node's Hive supervisor: route entries map a prefix to
--- the node-local service that serves it.
+-- Route entries map prefixes to node-local services.
 local registry = require("registry")
 local protocol = require("protocol")
 local M = {}
@@ -8,10 +7,7 @@ local M = {}
 type Found = {[string]: unknown}
 type Find = (selector: {[string]: string}) -> ({Found}?, string?)
 
--- routes maps each route prefix to the node-local service name that serves it
--- and lists the prefixes two or more entries claim, each naming its entries;
--- no service serves a claimed prefix. A failed registry read returns its error
--- and no table.
+-- Prefix to service and prefixes claimed twice, which none serve.
 function M.routes(find: Find?): ({[string]: string}?, string?, {string})
     local found: {[string]: string} = {}
     local claims: {[string]: {string}} = {}

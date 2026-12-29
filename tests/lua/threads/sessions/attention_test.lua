@@ -1,4 +1,4 @@
--- MIT. The display summary is workspace-scoped and counts owner evidence.
+-- MIT.
 local test = require("test")
 local funcs = require("funcs")
 local security = require("security")

@@ -1,13 +1,10 @@
 -- SPDX-License-Identifier: MIT
--- Inject only filesystem outcomes. Admission state/evidence uses the real store.
 local real = require("real")
 local M = {publications = 0, creations = 0, configuration = ""}
 M.login_destination = real.login_destination
 M.login_replayed = real.login_replayed
 M.retain_login = real.retain_login
 M.write_protected = real.write_protected
--- Publication tests use synthetic home paths and must fail closed if a case
--- unexpectedly tries to project or inspect provider login state.
 function M.read_provider_file(_: string, _: string): (string?, string?)
     return nil, "fixture has no provider home"
 end

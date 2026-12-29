@@ -1,7 +1,4 @@
--- MIT. An app admitted to manage call scopes that tries to widen into the
--- operations a display holds: it asks for the display's grant, builds a scope
--- from it and calls the dispatch function under that scope, and reports where
--- each step stopped.
+-- MIT.
 local process = require("process")
 local channel = require("channel")
 local security = require("security")

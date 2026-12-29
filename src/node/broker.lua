@@ -1,6 +1,5 @@
--- MIT. The bee.app messages an app sends the node owner, its broker. Each is
--- accepted only from the app's own process carrying its launch token; the
--- owner checks those against the instance the message names.
+-- MIT. bee.app messages an app sends its broker, accepted from the app's process
+-- with its launch token.
 local interaction = require("interaction")
 local arguments = require("arguments")
 local bounds = require("bounds")
@@ -31,8 +30,7 @@ local function text(value: unknown, limit: integer): string?
     return value
 end
 
--- authentic reports whether value names the instance and carries its launch
--- token; a navigation request names the instance it comes from.
+-- Checks instance and token.
 function M.authentic(value: unknown, instance_id: string, token: string): boolean
     local object = bounds.object(value)
     if not object or object.version ~= 1 or object.launch_token ~= token then return false end
@@ -66,7 +64,6 @@ function M.close_reply(value: unknown): Close?
     return {request_id = request_id, action = action, title = title, message = message, accept = accept}
 end
 
--- query is the dialog an app asks for, as the interaction spec it names.
 function M.query(value: unknown): interaction.Spec?
     return interaction.spec(value)
 end

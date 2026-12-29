@@ -1,4 +1,4 @@
--- MIT. Authority for the approvals authority.
+-- MIT. Approval authority.
 local security = require("security")
 local bounds = require("bounds")
 local resources = require("resources")

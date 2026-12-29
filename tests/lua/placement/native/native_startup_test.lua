@@ -1,4 +1,4 @@
--- MIT. Native placement startup regressions.
+-- MIT.
 local test = require("test")
 local bounds = require("bounds")
 local principals = require("principals")

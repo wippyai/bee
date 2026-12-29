@@ -1,4 +1,4 @@
--- MIT. Spec boundary launch behaviour.
+-- MIT.
 local test = require("test")
 local sql = require("sql")
 local tty = require("tty")

@@ -1,7 +1,5 @@
--- MIT. Scrolling data views over a frame painter: a table, a tree, a
--- key-value inspector and a log viewer. Each draws only its visible window
--- between rows first and last, takes the frame's row selection and hits, and
--- returns the window.
+-- MIT. Scrolling table, tree, inspector and log views over a frame painter; each
+-- draws rows first..last and returns the window.
 local tty = require("tty")
 local appearance = require("appearance")
 local paint = require("paint")
@@ -10,31 +8,24 @@ local M = {}
 type Painter = paint.Painter
 type Rect = paint.Rect
 type Window = paint.Window
--- A table column: width 0 is flexible; flexible columns keep at least min
--- cells (default 8 or the title) and share the remaining width, and the
--- compact form applies when they cannot; align "right" for numbers.
+-- width 0 is flexible with min cells (default 8 or the title); narrow canvases use
+-- the compact form; align "right" for numbers.
 type Column = {title: string, width: integer, align: string?, min: integer?}
--- area confines the table to a region's columns, as the list pane beside a
--- detail pane; its rows then span only that region and its marker column.
+-- area confines rows to a region.
 type Table = {columns: {Column}, cells: {{string}}, keys: {string}?, kind: string, selected: integer, offset: integer, focused: boolean?,
     area: Rect?}
--- One flattened, already-filtered tree row; the caller walks the tree and
--- owns which nodes are expanded. On a tree, an inspector or a log view, area
--- confines the rows to a region's columns, as it does on a table.
+-- A flattened filtered row; the caller owns expansion.
 type TreeRow = {label: string, depth: integer, expandable: boolean?, expanded: boolean?, role: string?, key: string?}
 type TreeView = {rows: {TreeRow}, selected: integer, offset: integer, focused: boolean?, area: Rect?}
--- One key-value inspector row.
 type Entry = {label: string, value: string, role: string?}
 type Inspector = {entries: {Entry}, selected: integer, offset: integer, label_width: integer?, focused: boolean?, area: Rect?}
--- One log line; role colors it (default text).
 type LogLine = {text: string, role: string?}
 type LogView = {lines: {LogLine}, selected: integer, offset: integer, query: string?, focused: boolean?, area: Rect?}
 
 local function maximum(a: integer, b: integer): integer if a > b then return a end; return b end
 local function minimum(a: integer, b: integer): integer if a < b then return a end; return b end
 
--- Column geometry for a table at the canvas width, or nil when the flexible
--- column cannot keep at least its title width (the compact form applies).
+-- nil selects the compact form.
 local function column_widths(width: integer, columns: {Column}): {integer}?
     local rest, flexible = width - 2 - 2 * (#columns - 1), 0
     local widths: {integer} = {}
@@ -62,9 +53,7 @@ local function joined(values: {string}, widths: {integer}, columns: {Column}): s
     return table.concat(parts, "  ")
 end
 
--- A table between rows first and last: a muted column caption on row first and
--- rows below it. On a narrow canvas each row becomes its first cell followed
--- by the other nonempty cells joined with " · ". Returns the visible window.
+-- Narrow canvases join each row's cells with " · ".
 function M.table(painter: Painter, first: integer, last: integer, value: Table): Window
     local count = #value.cells
     if last < first then return {offset = 0, capacity = 0} end
@@ -99,11 +88,7 @@ function M.table(painter: Painter, first: integer, last: integer, value: Table):
     return window
 end
 
--- A tree view between rows first and last: only the visible window is ever
--- drawn. Each row is indented two cells per depth, then "▾" expanded, "▸"
--- collapsed, or two blank cells for a leaf, then its label; role colors the
--- label (default text). The selected row takes the row selection; every
--- drawn row carries hit kind "tree" and its key. Returns the visible window.
+-- Indented with ▾ ▸ markers and "tree" hits.
 function M.tree(painter: Painter, first: integer, last: integer, value: TreeView): Window
     local count = #value.rows
     if last < first then return {offset = 0, capacity = 0} end
@@ -120,11 +105,7 @@ function M.tree(painter: Painter, first: integer, last: integer, value: TreeView
     return window
 end
 
--- A key-value inspector between rows first and last: the muted label padded
--- to label_width (default the widest label, capped to a third of the
--- canvas) then the value in role (default text). The selected row takes the
--- row selection and carries hit kind "kv"; every row keeps its label as the
--- key. Returns the visible window.
+-- label_width defaults to the widest label capped at a third; "kv" hits.
 function M.kv(painter: Painter, first: integer, last: integer, value: Inspector): Window
     local count = #value.entries
     if last < first then return {offset = 0, capacity = 0} end
@@ -148,10 +129,7 @@ function M.kv(painter: Painter, first: integer, last: integer, value: Inspector)
     return window
 end
 
--- text painted at (x, y) in fg over bg, with every case-insensitive
--- occurrence of query picked out in the accent pair. A valid UTF-8 query
--- only ever matches on a UTF-8 character boundary of a valid UTF-8 text, so
--- the split never lands inside a multi-byte glyph.
+-- Highlights case-insensitive query matches on character boundaries.
 local function highlighted(painter: Painter, x: integer, y: integer, text: string, room: integer, query: string?, fg: string?, bg: string?)
     if not query or query == "" or room <= 0 then paint.put(painter, x, y, text, room, fg, bg); return end
     local fitted = paint.fit(text, room)
@@ -180,11 +158,7 @@ local function highlighted(painter: Painter, x: integer, y: integer, text: strin
     end
 end
 
--- A virtualized log viewer between rows first and last: only the visible
--- window of lines is ever drawn. Each line is colored by its role (default
--- text), and every occurrence of query (case-insensitive) is picked out in
--- the accent pair. The selected line takes the row selection; every drawn
--- line carries hit kind "log" and its index. Returns the visible window.
+-- Virtualized, colored by role with query highlights and "log" hits.
 function M.log(painter: Painter, first: integer, last: integer, value: LogView): Window
     local count = #value.lines
     if last < first then return {offset = 0, capacity = 0} end

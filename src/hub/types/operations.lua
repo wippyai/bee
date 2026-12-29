@@ -1,4 +1,4 @@
--- MIT. Hub receipt selection uses declared metadata; data is decoded separately.
+-- MIT. Receipts are selected by declared metadata; data decodes separately.
 local bounds = require("bounds")
 local M = {}
 type Object = {[string]: unknown}

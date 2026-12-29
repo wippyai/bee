@@ -1,5 +1,4 @@
--- MIT. Reports the authority a test runs with: the application's own actor and
--- the exact scope its admission gives it.
+-- MIT.
 local test = require("test")
 local security = require("security")
 

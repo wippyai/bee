@@ -1,6 +1,4 @@
--- MIT. Test-only carrier entry: the production run with a barrier that
--- stops the process after a named step, so recovery is proven from real
--- crash points. Excluded from packs.
+-- MIT.
 local process = require("process")
 local carrier = require("carrier_process")
 local carrier_types = require("carrier_types")
@@ -18,11 +16,7 @@ local uuid = require("uuid")
 local part_request = require("part_request")
 local store = require("store")
 local starting = require("starting")
--- crash_after ends the process at a step; pause_after holds it there until
--- the controller sends bee.carrier.continue, so a second carrier can act
--- in between. The controller hears bee.carrier.paused with the step name
--- once the process holds there. A comma-separated pause_after holds at each
--- named step in turn.
+-- crash_after ends at a step; pause_after holds at each listed step until bee.carrier.continue, reporting bee.carrier.paused.
 local function main(attempt_id: string, mode: string, controller: string?, crash_after: string?, batch: number?, pause_after: string?): {[string]: unknown}
     local chosen: "open" | "resume" = "open"
     if mode == "resume" then chosen = "resume" end
@@ -105,8 +99,6 @@ local function request(raw: unknown): Request
         session_ref = optional_text(value.session_ref), resume = resume, working_directory = optional_text(value.working_directory),
         workspace_id = optional_text(value.workspace_id), parent_action_id = optional_text(value.parent_action_id)}
 end
--- attempt records what a case's request runs, once, under the client that will
--- carry it, and names the attempt; a refused request names why.
 local function attempt(client: funcs.Executor, raw: {[string]: unknown}): (string?, string?)
     local reply, err = client:call("bee.tests.harness:record_attempt", raw)
     if err then return nil, tostring(err) end

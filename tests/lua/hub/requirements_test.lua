@@ -1,5 +1,4 @@
--- MIT. Hub requirement inspection is pure: it displays declared holes and
--- supplied configuration without resolving a dependency or modifying a target.
+-- MIT.
 local test = require("test")
 local requirements = require("requirements")
 local root_pack = require("root_pack")

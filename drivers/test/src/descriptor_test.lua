@@ -1,4 +1,4 @@
--- MIT. CLI descriptors are strict, bounded registry data.
+-- MIT.
 local test = require("test")
 local principals = require("principals")
 local descriptor = require("descriptor")
@@ -130,8 +130,7 @@ local function define_tests()
         test.it("reports a failed activation read instead of an empty activation", function()
             local ok = assert(funcs.new():call("bee.drivers.tests:active_probe"))
             test.is_true(assert(bounds.object(ok)).active)
-            -- A caller that can read the host declaration but not the
-            -- activation it names gets the read failure, not an empty set.
+            -- A readable host declaration with an unreadable activation returns the read failure.
             local scope = security.new_scope({assert(security.policy("bee.drivers.tests:activation_unreadable"))})
             local denied = assert(bounds.object(assert(assert(funcs.new():with_scope(scope)):call("bee.drivers.tests:active_probe"))))
             test.is_false(denied.active)

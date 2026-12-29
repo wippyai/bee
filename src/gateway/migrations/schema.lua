@@ -1,8 +1,4 @@
--- MIT. Schema of the gateway store: the bindings that stand for admitted
--- attempts, the hashes of their credentials, their queued hooks and MCP
--- surfaces, the listener, the receipts of approved access, the external MCP
--- clients and the approved Hub changes the gateway carries out.
--- TABLES lists them in drop order.
+-- MIT. Schema of the gateway store. TABLES lists the tables in drop order.
 local M = {}
 local STATEMENTS: {string} = {
     [[CREATE TABLE "bee_gateway_bindings" (

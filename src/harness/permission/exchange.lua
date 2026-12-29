@@ -62,7 +62,6 @@ local function proposal_of(session: State, exchange: Exchange, found: permission
     end
     return proposal
 end
--- changed is why a recorded request differs from what its answer is for.
 function M.changed(ctx: Context): string?
     local session = ctx.state
     local exchange = session.exchange
@@ -84,9 +83,8 @@ local function live_permissions(session: State): {permission_types.Request}
     end
     return pending
 end
--- detect: permission requests among a chunk's observations become intents
--- in the checkpoint and intent records in the same commit; a request the
--- protocol could not tell apart from a pending one is refused on record.
+-- Requests become checkpoint intents and records in one commit; an indistinguishable
+-- one is refused on record.
 function M.detect(ctx: Context, list: {{[string]: unknown}}): (integer, string?)
     local session = ctx.state
     local exchange = session.exchange
@@ -124,9 +122,7 @@ function M.detect(ctx: Context, list: {{[string]: unknown}}): (integer, string?)
     end
     return added, nil
 end
--- Acknowledgments: a written response is acknowledged by the observation
--- the adapter names for its decision; a denial an adapter cannot name
--- stays written, and settlement reports it as unproven.
+-- A denial the adapter cannot name stays written and settles as unproven.
 function M.acknowledge(ctx: Context, list: {{[string]: unknown}})
     local session = ctx.state
     local exchange = session.exchange
@@ -151,9 +147,8 @@ function M.acknowledge(ctx: Context, list: {{[string]: unknown}})
         end
     end
 end
--- answer reads what became of the exact request an attempt asked: the
--- person's decision, how it ended undecided, or nothing while it waits. Another
--- approval, proposal or workspace is refused.
+-- The person's decision or undecided end for this exact request; other approval,
+-- proposal or workspace is refused.
 local function answer(session: State, state: checkpoint.Permission, value: unknown): (Object?, checkpoint.PermissionDecision?, string?)
     local view = bounds.object(value)
     local id = view and bounds.id(view.approval_id)
@@ -168,20 +163,16 @@ local function answer(session: State, state: checkpoint.Permission, value: unkno
     if view.state == "decided" and view.decision == "denied" then return view, "denied", nil end
     return nil, nil, "approval owner returned malformed data: its decision disagrees with its state"
 end
--- withdraw ends a pending request and returns how it actually ended.
 local function withdraw(ctx: Context, state: checkpoint.Permission, view: Object): (unknown, string?)
     local closed, err = must(ctx, ctx.approvals .. ":withdraw", {approval_id = state.approval_id,
         expected_revision = view.revision, proposal_digest = state.proposal_digest, reviewed_digest = view.reviewed_digest})
     local result = bounds.object(closed)
     return result and result.request, err
 end
--- lease_use is one use of a lease on exactly this tool input.
 function M.lease_use(state: checkpoint.Permission, workspace: string?): Object
     return {approval_id = state.lease_ref, workspace_id = workspace, scope = {type = "exact", parameters = {tool = state.tool_name, input_digest = state.input_digest}}, effect_key = state.effect_key}
 end
--- request_approval: the durable intent is asked under its idempotency key,
--- so a crash between the owner creating the approval and the checkpoint
--- recording it replays the same approval.
+-- Asked under its idempotency key, so a crash replays the same approval.
 local function request_approval(ctx: Context, session: State, exchange: Exchange, state: checkpoint.Permission): (boolean, string?)
     local request = session.request
     for _, ref in ipairs(request.preferences and request.preferences.bee and request.preferences.bee.approval_leases or {}) do
@@ -246,8 +237,7 @@ local function close_permission(ctx: Context, session: State, state: checkpoint.
     state.phase = "closed"
     return ctx.commit( {permission_record(session, state, "closed", {reason = reason})})
 end
--- consume_effect admits the decision for this one answer. Replays are safe, so
--- a resumed carrier repeats this before creating its write intent.
+-- Replays are safe, so a resumed carrier repeats it before writing.
 local function consume_effect(ctx: Context, session: State, state: checkpoint.Permission): (boolean, string?)
     if not state.lease_ref and not state.approval_id then return false, "approval identity is missing" end
     local use = state.lease_ref and M.lease_use(state, session.request.workspace_id) or {approval_id = state.approval_id, proposal_digest = state.proposal_digest, effect_key = state.effect_key}
@@ -266,9 +256,7 @@ local function write_response(ctx: Context, session: State, exchange: Exchange, 
     state.phase = "written"
     return ctx.write( state.write_id, line)
 end
--- advance_permissions: drives every exchange forward from what the
--- checkpoint holds. The owner is read when a hint, the permission deadline
--- or a subscription reopen asks for it.
+-- The owner is read on a hint, deadline or subscription reopen.
 function M.advance(ctx: Context, poll: boolean): (boolean, string?)
     local session = ctx.state
     local exchange = session.exchange
@@ -307,8 +295,7 @@ function M.advance(ctx: Context, poll: boolean): (boolean, string?)
                     ctx.step( "permission_consumed")
                 end
             elseif outcome == "deny" then
-                -- A denial or expiry reserves the response write only; no
-                -- effect is consumed and nothing authorizes the tool.
+                -- A denial or expiry reserves the response write only.
                 local line, encode_error = permission.deny(exchange.adapter, request_of(state), "decision " .. tostring(state.decision))
                 if not line then return false, "encode deny: " .. tostring(encode_error) end
                 state.response = line

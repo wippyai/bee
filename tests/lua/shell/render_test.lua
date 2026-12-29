@@ -1,7 +1,4 @@
--- MIT. The desktop paints like Bee always has: the BEE menu, tabs and the
--- desktop label on the top bar, the wallpaper pattern, rounded windows with
--- their controls, the Start panel under the bar, context menus where the
--- pointer was and the workspace menu at the right.
+-- MIT.
 local test = require("test")
 local model = require("model")
 local layout = require("layout")

@@ -1,12 +1,4 @@
--- MIT. The carrier's permission exchange against the real Claude
--- executable: the harness runs through placement with the driver's
--- exchange launch, a scripted loopback endpoint answers one Bash tool_use,
--- the control request becomes a checkpointed intent and an approval, the
--- decision is consumed and answered through one write, and the harness
--- acknowledges it: an allow runs the action once in the project, a deny
--- runs nothing and is acknowledged by the correlated failed tool result,
--- and an approval left to expire is answered as a deny. Without the
--- executable the gate is reported open.
+-- MIT.
 local adapter_types = require("adapter_types")
 local shared_streams = require("shared_streams")
 local shared_executables = require("shared_executables")
@@ -134,9 +126,6 @@ local function stop_endpoint()
     if endpoint_executor then endpoint_executor:release() end
     endpoint_handle, endpoint_executor = nil, nil
 end
--- The host side: bind the executable and the endpoint through the policy,
--- record acceptance for the measured binding, profile, adapter and capture,
--- admit the approver and the project root.
 type Measured = {revision: string, kind: string, digest: string}
 local function measure_executable(path: string): Measured
     local raw, err = funcs.new():with_actor(actor):with_scope(scope(carrier_scope)):call("bee.placement.native.binding:measure_executable", {path = path})
@@ -220,8 +209,6 @@ local function spawn_carrier(request_value: Object): string
     if not pid then error("spawn carrier: " .. tostring(err)) end
     return tostring(pid)
 end
--- The faulted carrier runs the production machine with a crash or pause
--- barrier, for the recovery matrix.
 local function spawn_faulted(request_value: Object, mode: string, crash_after: string?, pause_after: string?): string
     local spawner = process.with_context({}):with_actor(actor):with_scope(scope(carrier_scope))
     local attempt_id, refused = carrier_fixtures.attempt(funcs.new():with_actor(actor):with_scope(scope(carrier_scope)), request_value)
@@ -262,8 +249,6 @@ local function await_request(workspace: string): Object
     requested:close()
     error("no pending approval request in workspace " .. workspace)
 end
--- await_exited returns once placement records the attempt as exited; the
--- changes stream is opened before the action that ends the attempt.
 local function await_exited(attempt_id: string, changes: any)
     local deadline = time.after("60s")
     while true do
@@ -334,7 +319,6 @@ local function settlement_of(outcome: Outcome, label: string): Object
     if not outcome.value then error(label .. ": " .. tostring(outcome.error)) end
     return assert(bounds.object(outcome.value.settlement))
 end
--- The effect is a counted append, so a duplicate execution is visible.
 local function marker_count(name: string): integer
     return math.floor(tonumber(shell("cat " .. PROJECT .. "/" .. name .. " 2>/dev/null | wc -l"):match("%d+") or "0") or 0)
 end
@@ -395,8 +379,6 @@ local function define_tests()
             test.eq(allow_settlement.outcome, "succeeded")
             test.eq(allow_settlement.effects, 1)
             test.eq(allow_settlement.exited, 1)
-            -- Where this runtime measures the executable, the plan carried
-            -- the measurement and the runner verified it before exec.
             if executable_digest(claude) ~= string.rep("0", 64) then test.eq(allow_settlement.measured, 1) else test.eq(allow_settlement.measured, 0) end
             if allow_settlement.session_end ~= "closed:close_intended,closed" and allow_settlement.session_end ~= "stopped:1:1:close_intended,close_uncertain" then
                 error("session end: " .. tostring(allow_settlement.session_end))
@@ -434,8 +416,6 @@ local function define_tests()
             end
             local root = ".wippy/claude-matrix-" .. fresh("run")
             shell("mkdir -p " .. root)
-            -- Each case gets its own endpoint and marker; the host is
-            -- prepared once per endpoint since the policy names its port.
             local function open_case(name: string): (string, string, string, string, Object)
                 local marker = "proof-" .. name .. "-" .. fresh("m") .. ".txt"
                 local port = start_endpoint(root .. "/" .. name .. ".jsonl", "echo bee >> " .. marker)
@@ -475,8 +455,6 @@ local function define_tests()
                     test.is_nil((json.encode(item):find(SENTINEL, 1, true)))
                 end
             end
-            -- Runner lost before dispatch: the write is uncertain, nothing
-            -- is resent, no effect happens.
             do
                 local marker, thread_id, workspace, attempt_id, launch_request = open_case("lost")
                 local first = spawn_faulted(launch_request, "open", "write_intended", nil)
@@ -493,16 +471,11 @@ local function define_tests()
                 test.eq(table.concat(writes(records), ","), "intended,uncertain")
                 test.eq(tool_results(records, "succeeded"), 0)
             end
-            -- Runner lost after dispatch with the acceptance unresolved: the
-            -- write stays uncertain, nothing is resent, and the effect
-            -- happened at most once.
             do
                 local marker, thread_id, workspace, attempt_id, launch_request = open_case("lost_after")
                 local first = spawn_faulted(launch_request, "open", "write_dispatched", nil)
                 decide(await_request(workspace), "approved")
                 await_carrier(first, "write_dispatched")
-                -- The runner itself is lost, so no remembered acceptance
-                -- survives; the child is then stopped through placement.
                 local status = call("bee.placement.native.binding:status", {attempt_id = attempt_id})
                 local runner = tostring((assert(bounds.object(status.attempt))).runner or "")
                 if runner == "" then error("no runner recorded for the attempt") end
@@ -525,9 +498,6 @@ local function define_tests()
                 test.eq(table.concat(writes(records), ","), "intended,uncertain")
                 test.eq(tool_results(records, "succeeded"), 0)
             end
-            -- Takeover: a replacement claims the attempt while the old
-            -- carrier waits; the old one is fenced, one response goes out,
-            -- the effect happens once.
             do
                 local marker, thread_id, workspace, _, launch_request = open_case("takeover")
                 local old = spawn_faulted(launch_request, "open", nil, "permission_requested")
@@ -552,7 +522,6 @@ local function define_tests()
                 test.eq(tool_results(records, "succeeded"), 1)
                 test.eq(approvals_in(workspace), 1)
             end
-            -- A decision after the attempt ended sends nothing.
             do
                 local marker, thread_id, workspace, attempt_id, launch_request = open_case("late")
                 local paused = spawn_faulted(launch_request, "open", "permission_requested", nil)

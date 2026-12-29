@@ -66,7 +66,6 @@ local function await_state(id: string, runner: string, expected: string)
         assert(selected.ok, "startup state observation channel closed")
         if selected.channel == events then
             assert(selected.value.kind ~= process.event.CANCEL, "startup state observer cancelled")
-            -- The startup owner publishes its final state after observing EXIT.
         elseif selected.channel == fixture then
             local message = selected.value
             local data: unknown = message:payload():data()

@@ -1,4 +1,4 @@
--- MIT. Shared decoding primitives for CLI descriptor declarations.
+-- MIT. Decoding primitives of CLI descriptors.
 local bounds = require("bounds")
 local M = {}
 type Object = {[string]: unknown}

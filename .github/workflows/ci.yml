@@ -74,6 +74,8 @@ jobs:
         target: linux/amd64
     - name: Python unit tests and corpus
       run: make ci-lint
+    - name: End-to-end harness self-tests
+      run: make e2e-self
   boot:
     name: Boot checks
     runs-on: ubuntu-24.04

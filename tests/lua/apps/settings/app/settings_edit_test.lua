@@ -1,6 +1,4 @@
--- MIT. Settings edit mode: the pane states that overlay admission stays host
--- controlled and person approved, fits every terminal size, and its
--- confirmations are single-line questions the interaction decoder accepts.
+-- MIT.
 local test = require("test")
 local tty = require("tty")
 local appearance = require("appearance")
@@ -162,7 +160,6 @@ local function define_tests()
                 local modal = dialog.open({id = "settings", kind = "confirm", title = spec.title, message = spec.message,
                     accept = spec.accept, initial = ""})
                 local drawn = render.draw(shell_model.new(80, 24), {}, {}, nil, nil, "", "Workspace", appearance.defaults(), {modal = modal})
-                -- The dialog's words, without the desktop around its borders.
                 local inside: {string} = {}
                 for _, row in ipairs(drawn.rows) do
                     local words = tty.text.plain(row):match("│(.*)│")

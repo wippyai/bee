@@ -26,17 +26,12 @@ local function define_tests()
             local running_updates = assert(events.subscribe("supervisor", "service.update"))
             local open = false
             local ok, problem = pcall(function()
-                -- Drive the real registry transaction lifecycle protocol. Both
-                -- registry events and the owner's start go through ONE FIFO
-                -- runtime subscriber and action queue, so scheduling cannot
-                -- move the start outside begin/commit. No runtime is patched.
+                -- Registry events and the owner start share one FIFO queue, so the start stays inside begin/commit.
                 assert(events.send("registry", "registry.begin", "bee.test.transaction"))
                 open = true
                 local completed = channel.new(1)
                 local request_id = assert(uuid.v7())
                 coroutine.spawn(function()
-                    -- This production primitive subscribes before sending and
-                    -- waits for the served reply, with an event-driven deadline.
                     local reply, fault = protocol.call(assert(system.node.id()), "transaction.serve",
                         {request_id = request_id}, "3s")
                     completed:send({reply = reply, fault = fault})
@@ -46,7 +41,6 @@ local function define_tests()
                 local command = selected.value:payload():data()
                 test.eq(command.action, "start")
                 test.eq(command.phase, "starting")
-                -- Routed Hive calls stay in Hive's parked queue until ready.
                 test.eq(command.queued, 0)
                 local supervisor = tostring(assert(process.registry.lookup(protocol.SUPERVISOR, process.registry.LOCAL)))
                 test.eq(tostring(selected.value:from()), supervisor)
@@ -65,9 +59,7 @@ local function define_tests()
                 test.eq(owner.queued, 0)
                 test.eq(owner.parked, 0)
                 test.eq(owner.phase, "ready")
-                -- Readiness and a served reply can precede publication of the
-                -- runtime's running state. Observe that real transition even
-                -- when the quiet worker has already stopped by the next read.
+                -- A served reply can precede the published running state.
                 while true do
                     selected = channel.select({running_updates:channel():case_receive(), deadline:case_receive()})
                     assert(selected.channel ~= deadline, "runtime never published running for the demanded service")

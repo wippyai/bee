@@ -1,6 +1,4 @@
--- MIT. The generated Codex provider configuration: exact provider decoding,
--- the reviewed fields only, TOML string escaping, the endpoint as a
--- credential destination, and a stable measurement.
+-- MIT.
 local test = require("test")
 local configuration = require("configuration")
 local function provider(data: {[string]: unknown}): {[string]: unknown}

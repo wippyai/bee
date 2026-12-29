@@ -21,10 +21,8 @@ const (
 	clientTag = "bee-client-"
 )
 
-// rememberRemote records the gossip address of a node that runs on another
-// machine, so a bee that starts later finds that machine even when the node
-// named by the hive's seeds is gone. A node whose key this machine published,
-// and an in-memory client, is not remembered.
+// rememberRemote records another machine's node address so later bees find the
+// machine; locally published nodes and clients are skipped.
 func rememberRemote(dir string, node clusterapi.NodeInfo) error {
 	name := string(node.ID)
 	if node.Addr == "" || !isNodeName(name) || strings.HasPrefix(name, clientTag) {
@@ -39,7 +37,6 @@ func rememberRemote(dir string, node clusterapi.NodeInfo) error {
 	return pruneRemote(dir)
 }
 
-// pruneRemote keeps the maxRemote most recently written addresses.
 func pruneRemote(dir string) error {
 	entries, err := os.ReadDir(filepath.Join(dir, remoteDir))
 	if err != nil {

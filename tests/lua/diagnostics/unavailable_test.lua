@@ -1,12 +1,9 @@
 -- SPDX-License-Identifier: MIT
--- A node whose diagnostics file cannot be used still runs: keeping and reading
--- a cause answer a storage problem code.
 local test = require("test")
 local funcs = require("funcs")
 local bounds = require("bounds")
 
--- What each damage leaves possible, in the order a node meets it: a read, a
--- kept cause, a read again. An answer is "ok" or the storage problem.
+-- Each damage is read, written and read again; an answer is "ok" or the storage problem.
 type Expected = {read: string, keep: string, again: string}
 local CASES: {[string]: Expected} = {
     corrupt = {read = "STORAGE", keep = "ok", again = "ok"},

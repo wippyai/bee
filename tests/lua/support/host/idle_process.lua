@@ -1,5 +1,4 @@
--- MIT. A live process that stands in for a desktop client or renderer until
--- the test cancels it. Test support only.
+-- MIT.
 local process = require("process")
 return {main = function()
     local events = assert(process.events())

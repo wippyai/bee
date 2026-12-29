@@ -1,5 +1,4 @@
--- MIT. Work lifecycle: host-granted authority, legal transitions, one
--- terminal receipt per identity, capacity reservation and rollback.
+-- MIT.
 local test = require("test")
 local harness = require("harness")
 local function define_tests()

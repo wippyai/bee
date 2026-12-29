@@ -1,6 +1,4 @@
--- MIT. Renaming a session: its title shows the explicit name, the automatic
--- first-prompt title never replaces it, the name is durable, and an empty
--- name returns the session to its automatic title.
+-- MIT.
 local test = require("test")
 local harness = require("harness")
 local funcs = require("funcs")

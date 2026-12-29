@@ -1,6 +1,4 @@
--- MIT. The service transitions of one Hub operation, recorded in its receipt:
--- which services the change installs, updates or removes and how each measures.
--- Admission decides what a package may contain; this module only orders it.
+-- MIT. Service transitions of one Hub operation as recorded in its receipt.
 local bounds = require("bounds")
 local canonical = require("canonical")
 local hash = require("hash")
@@ -8,24 +6,17 @@ local operations = require("operations")
 local M = {}
 type Entry = {id: string, kind: string, meta: {[string]: unknown}, data: unknown, owner: string}
 type Change = {component: string, change: string}
--- before and candidate measure a service's registration with the process it
--- runs; the side a service is absent from is empty. starts says the approved
--- definition starts by itself.
+-- before and candidate measure registration and process; starts: auto-start.
 type Service = {id: string, change: string, before: string, candidate: string, starts: boolean}
--- resume names the services that ran before Hub stopped them.
+-- Services that ran before Hub stopped them.
 type Work = {version: integer, phase: string, services: {Service}, resume: {string}}
 type CodeVisit = {entries: {[string]: boolean}, count: integer}
--- State is what the supervisor answers for one service; last_update is when
--- its status last changed.
+-- last_update: when the status last changed.
 type State = {status: string, desired: string, details: string?, last_update: integer}
--- stopped says a service runs no more.
 function M.stopped(state: State): boolean
     return state.status == "stopped" or state.status == "exited" or state.status == "unknown"
 end
--- started says a service came up since asked_at, its last change when it was
--- asked to start: it runs, or finished its work without an error. The
--- supervisor takes the request before the service changes, so an earlier
--- finish still shows until it does.
+-- Up since asked_at: running or finished without error.
 function M.started(state: State, asked_at: integer?): boolean
     if state.desired ~= "running" then return false end
     return state.status == "running" or (state.status == "exited" and state.details == nil and state.last_update ~= asked_at)
@@ -134,8 +125,7 @@ local function retained_code_unchanged(id: string, before: {[string]: Entry}, af
     end
     return true, nil
 end
--- named reads a reference a service makes: a bare name is an entry of the
--- service's own namespace.
+-- A bare reference names the service's namespace.
 local function named(service: string, raw: unknown): string?
     local name = bounds.id(raw)
     if not name or name:find(":", 1, true) then return name end
@@ -153,8 +143,7 @@ function M.index(entries: {Entry}): {[string]: Entry}
     for _, entry in ipairs(entries) do by_id[entry.id] = entry end
     return by_id
 end
--- measure is the digest of a service's registration and of the process it
--- runs, empty when the entries hold no such service.
+-- Digest of registration and process, empty without a service.
 function M.measure(by_id: {[string]: Entry}, id: string): (string?, string?)
     local entry = by_id[id]
     if not entry then return "", nil end
@@ -166,8 +155,7 @@ function M.measure(by_id: {[string]: Entry}, id: string): (string?, string?)
     if not code then return nil, code_problem end
     return hash.sha256(registration .. "\n" .. source.owner .. "\n" .. code), nil
 end
--- unchanged reports whether an update leaves a service as it runs: the same
--- registration over the same retained code.
+-- An update leaving registration and retained code unchanged.
 local function unchanged(old: Entry, new: Entry, before: {[string]: Entry}, after: {[string]: Entry}): (boolean?, string?)
     local old_bytes, old_problem = encoded_entry(old)
     if not old_bytes then return nil, old_problem end
@@ -178,8 +166,7 @@ local function unchanged(old: Entry, new: Entry, before: {[string]: Entry}, afte
     if not source then return true, nil end
     return retained_code_unchanged(source, before, after, {entries = {}, count = 0})
 end
--- dangling names what an installed service would lose: the process it runs or
--- a service it requires.
+-- A process or required service an installed one would lose.
 local function dangling(entry: Entry, before: {[string]: Entry}, after: {[string]: Entry}): string?
     local source = process_of(entry)
     if source and before[source] and not after[source] then return "service " .. entry.id .. " runs " .. source .. ", which this change removes" end
@@ -194,8 +181,6 @@ local function dangling(entry: Entry, before: {[string]: Entry}, after: {[string
     end
     return nil
 end
--- capture reads the transitions a change of components makes from the entries
--- before it and the complete entries after it.
 function M.capture(entries: {Entry}, changes: {Change}, candidates: {Entry}): (Work?, string?)
     local changed: {[string]: boolean} = {}
     for _, item in ipairs(changes) do if item.change ~= "keep" then changed[item.component] = true end end

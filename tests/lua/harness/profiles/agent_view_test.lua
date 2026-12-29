@@ -1,4 +1,4 @@
--- MIT. Agent picker and session screens: unavailable reasons, activity and transcript.
+-- MIT.
 local test = require("test")
 local picker_view = require("picker_view")
 local session_view = require("session_view")
@@ -95,7 +95,6 @@ local function define_tests()
             local loading = table.concat(loading_rows)
             test.is_true(loading:find("Loading profiles", 1, true) ~= nil)
             test.is_true(loading:find("No profiles are ready", 1, true) == nil)
-            -- An empty list says it is loading where its agents will appear.
             test.is_true(loading_rows[2]:find("Loading profiles", 1, true) ~= nil)
             local busy = picker_view.draw(80, 12, appearance.defaults(), hostile, 1, "Opening session…", true, false)
             test.is_true(table.concat(busy.rows):find("Opening session", 1, true) ~= nil)
@@ -314,7 +313,6 @@ local function define_tests()
                 test.is_true(screen(shown.rows):find("Conversation", 1, true) ~= nil)
                 test.is_nil((screen(shown.rows):find("bs:", 1, true)))
                 test.is_true(screen(shown.rows):find("Stop current work", 1, true) ~= nil)
-                -- Stop is a button; the footer names only keys no button shows.
                 test.is_nil((shown.rows[math.floor(size[2])]:find("Ctrl+K stop work", 1, true)))
                 local hinted = false
                 for _, hint in ipairs(assert(shown.controls).hints) do

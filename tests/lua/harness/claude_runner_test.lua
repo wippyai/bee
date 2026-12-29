@@ -1,11 +1,4 @@
--- MIT. Subscription token authentication for Claude, settings-free and
--- environment-only, through the real placement runner: the driver-prepared
--- launch, the broker-projected CLAUDE_CODE_OAUTH_TOKEN, the host-selected
--- loopback endpoint in the policy environment, an isolated private home
--- with no login state, and the version-recorded pinned executable. The
--- endpoint answers 400, so a passing run proves path selection only, never
--- provider acceptance or a completed turn. Without the executable the gate
--- is reported open.
+-- MIT.
 local shared_authority = require("shared_authority")
 local shared_streams = require("shared_streams")
 local shared_executables = require("shared_executables")
@@ -110,9 +103,6 @@ local function stop_endpoint()
     if endpoint_executor then endpoint_executor:release() end
     endpoint_handle, endpoint_executor = nil, nil
 end
--- The host side: bind the executable and select the endpoint through the
--- policy environment, admit the root and the sentinel source. Nothing here
--- is chosen by the launch request.
 local function prepare_host(port: string, claude: string)
     local entry = registry.get(POLICY)
     if not entry then error(POLICY) end

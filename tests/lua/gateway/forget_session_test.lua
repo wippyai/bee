@@ -1,6 +1,4 @@
--- MIT. Removing a session deletes every gateway binding issued to it with
--- their credentials, surfaces and gateway access grants; bindings of other
--- subjects stay.
+-- MIT.
 local shared_authority = require("shared_authority")
 local test = require("test")
 local bounds = require("bounds")
@@ -40,7 +38,6 @@ local function address(): string
     if not entry then error("gateway endpoint entry") end
     return tostring((assert(bounds.object(entry.data))).address)
 end
--- prepare records the action and the placement attempt a binding is bound to.
 local function prepare(thread_id: string, action_id: string, attempt_id: string)
     call("bee.threads.binding:admit_action", {thread_id = thread_id, action_id = action_id, idempotency_key = fresh("admit"),
         admitted = {request_id = fresh("request"), principal_id = ACTOR, binding_ref = "test-binding", binding_digest = "test-digest",
@@ -60,7 +57,6 @@ local function admit(subject: string, thread_id: string): string
         materialization_key = authorized.materialization_key})
     return binding_id
 end
--- held counts the rows the gateway keeps for a subject.
 local function held(subject: string): {[string]: integer}
     local db = harness.open()
     local counts: {[string]: integer} = {}

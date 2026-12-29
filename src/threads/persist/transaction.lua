@@ -1,5 +1,5 @@
--- MIT. Thread transactions over the rich thread tables, sharing the busy
--- retry of bee.persist, plus the inserts every thread writer needs.
+-- MIT. Thread transactions with the busy retry of bee.persist, and the inserts
+-- every thread writer needs.
 local sql = require("sql")
 local time = require("time")
 local uuid = require("uuid")
@@ -10,7 +10,7 @@ type Body = (sql.Transaction) -> Result
 type HeadInsert = {thread_id: string, owner_actor: string, title: string, created_at: string, workspace_id: string?}
 type RecordInsert = {record_id: string, thread_id: string, sequence: integer, kind: string, producer_id: string, source: string,
     event_scope: string?, event_key: string?, action_id: string?, attempt_id: string?, turn_id: string?, record_json: string, committed_at: string}
--- Commitment instants are authority-generated canonical UTC.
+-- Commit instants are authority-generated canonical UTC.
 function M.now(): string
     return time.now():utc():format("2006-01-02T15:04:05.000Z07:00")
 end
@@ -35,9 +35,8 @@ function M.read(db: sql.DB, body: Body): Result
     return shared.read(db, "thread", body)
 end
 local BUSY = "BUSY"
--- execute and query run one statement. What they report when it fails is
--- BUSY, or what the statement was for; statement_failure is its result: a busy
--- store takes the same request later, any other failure is a defect.
+-- Runs one statement. A failure is reported as BUSY, which a caller retries, or
+-- as a defect naming the statement's purpose.
 local function execute(tx: sql.Transaction, statement: string, params: {unknown}, what: string): string?
     local _, err = tx:execute(statement, params)
     if err then return shared.busy(err) and BUSY or what end
@@ -68,8 +67,7 @@ end
 function M.set_revision(tx: sql.Transaction, thread_id: string, revision: integer, state: string): string?
     return execute(tx, "UPDATE bee_thread_heads SET revision = ?, state = ? WHERE thread_id = ?", {revision, state, thread_id}, "update thread head")
 end
--- Advances the head and stores the record together; the UNIQUE sequence
--- constraint makes any interleaving visible as a failure, never a gap.
+-- The UNIQUE sequence constraint turns any interleaving into a failure.
 function M.insert_record(tx: sql.Transaction, record: RecordInsert): string?
     local head_err = execute(tx, "UPDATE bee_thread_heads SET head_sequence = ? WHERE thread_id = ? AND head_sequence = ?",
         {record.sequence, record.thread_id, record.sequence - 1}, "advance thread head")
@@ -99,13 +97,11 @@ end
 function M.claim_attempt(tx: sql.Transaction, thread_id: string, attempt_id: string): string?
     return execute(tx, "UPDATE bee_attempts SET carrier_epoch = carrier_epoch + 1 WHERE thread_id = ? AND attempt_id = ?", {thread_id, attempt_id}, "claim thread attempt")
 end
--- The provider conversation an attempt's agent is in, as its hooks report it,
--- and whether a turn of it reported another.
+-- The provider conversation of an attempt's agent as its hooks report it.
 function M.name_conversation(tx: sql.Transaction, attempt_id: string, conversation: string?, conflict: boolean): string?
     return execute(tx, "UPDATE bee_attempts SET conversation = ?, conversation_conflict = ? WHERE attempt_id = ?", {conversation or sql.NULL, conflict and 1 or 0, attempt_id}, "name attempt conversation")
 end
--- The checkpoint is a text of the attempt, so output a carrier commits
--- changes no attempt row.
+-- Checkpoints are stored apart from the attempt row.
 function M.save_checkpoint(tx: sql.Transaction, attempt_id: string, revision: integer, checkpoint_json: string): string?
     return execute(tx, "INSERT INTO bee_attempt_texts (attempt_id, part, body, revision) VALUES (?, 'checkpoint', ?, ?) ON CONFLICT(attempt_id, part) DO UPDATE SET body = excluded.body, revision = excluded.revision",
         {attempt_id, checkpoint_json, revision}, "store checkpoint")
@@ -174,12 +170,12 @@ end
 function M.resume_subscription(tx: sql.Transaction, subscription_id: string, generation: integer, incarnation: integer): string?
     return execute(tx, "UPDATE bee_thread_subscriptions SET lease_generation = ?, owner_incarnation = ?, closed_at = NULL WHERE subscription_id = ?", {generation, incarnation, subscription_id}, "resume subscription")
 end
--- An earlier lease's outstanding page is retired, never acknowledged.
+-- Retires an earlier lease's outstanding page.
 function M.retire_pages(tx: sql.Transaction, subscription_id: string): string?
     return execute(tx, "UPDATE bee_thread_subscription_pages SET acknowledged = 1 WHERE subscription_id = ? AND acknowledged = 0", {subscription_id}, "retire subscription pages")
 end
--- Forgets a subscription: its pages first for the foreign key, then the row.
--- Only a closed subscription is ever forgotten; the caller enforces that.
+-- Deletes pages before the subscription row for the foreign key; callers pass
+-- a closed subscription.
 function M.delete_subscription_pages(tx: sql.Transaction, subscription_id: string): string?
     return execute(tx, "DELETE FROM bee_thread_subscription_pages WHERE subscription_id = ?", {subscription_id}, "forget subscription pages")
 end

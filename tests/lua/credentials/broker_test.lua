@@ -1,4 +1,4 @@
--- MIT. Focused broker test cases.
+-- MIT.
 local test = require("test")
 local registry = require("registry")
 local support = require("support")

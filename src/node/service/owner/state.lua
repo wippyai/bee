@@ -1,8 +1,5 @@
--- MIT. The node owner's state: the installed apps and themes, the appearance,
--- the running app instances, the watching displays and the alerts, with the
--- events the owner sends those displays and the snapshot a display watches
--- from. revision counts the node's events; a display applies a snapshot and
--- the events after its revision, and a gap tells it to watch again.
+-- MIT. Node owner state and display events; a display applies a snapshot, then
+-- events after its revision, and rewatches on a gap.
 local process = require("process")
 local machinename = require("machinename")
 local machines = require("machines")
@@ -23,11 +20,8 @@ type Saved = part_handover.Saved
 type CatalogApp = part_catalog.CatalogApp
 type Theme = part_catalog.Theme
 type DesktopReview = {review: confirmation.State, display: string, desktop: string}
--- catalog_problem is why the installed apps and themes could not be
--- refreshed; they are out of date while it is set. watchers maps each
--- watching display to the desktop it shows. desktop_reviews holds the
--- pending desktop close confirmations by approval, each with the display that
--- asked the person and the desktop it closes.
+-- catalog_problem marks a stale catalog; watchers maps display to desktop;
+-- desktop_reviews holds close confirmations.
 type State = {
     node: string, home_id: string,
     installed_apps: {CatalogApp}, installed_themes: {Theme}, default_theme: string?, current: appearance.Preferences,
@@ -36,8 +30,6 @@ type State = {
     desktop_reviews: {[string]: DesktopReview},
 }
 
--- new reads the installed apps and themes and the stored appearance of node,
--- whose own folder is workspace home_id.
 function M.new(node: string, home_id: string): State
     local installed_apps, catalog_error = part_catalog.catalog()
     if not installed_apps then error("installed apps: " .. tostring(catalog_error)) end
@@ -79,7 +71,6 @@ function M.update_problem(state: State, instance: Instance, reason: string?)
     broadcast(state, {kind = "catalog", apps = state.installed_apps, problem = M.problem(state)})
 end
 
--- restyle applies the current appearance to every app and display.
 local function restyle(state: State)
     for _, instance in pairs(state.instances) do
         instance.view:set_page(appearance.page(state.current.theme, instance.terminal))
@@ -88,7 +79,6 @@ local function restyle(state: State)
     broadcast(state, {kind = "appearance", appearance = state.current})
 end
 
--- shown_elsewhere reports whether a display other than caller shows desktop.
 function M.shown_elsewhere(state: State, desktop: string, caller: string): boolean
     for pid, shown in pairs(state.watchers) do
         if shown == desktop and pid ~= caller then return true end
@@ -96,8 +86,6 @@ function M.shown_elsewhere(state: State, desktop: string, caller: string): boole
     return false
 end
 
--- workspace_catalog lists the workspaces and the desktops, each with the
--- workspace it works in and whether a display shows it.
 function M.workspace_catalog(state: State, scope_workspace: string?): ({[string]: unknown}?, string?)
     local found, err = workspaces.list()
     if not found then return nil, err end
@@ -119,9 +107,7 @@ function M.workspace_catalog(state: State, scope_workspace: string?): ({[string]
     return {workspaces = listed_workspaces, desktops = listed_desktops}, nil
 end
 
--- rename_machine gives the machine the node runs on a new name unless another
--- machine of the hive holds it. The machine advertises the name in gossip,
--- which every node of the hive reads.
+-- Renames the machine unless the name is taken; gossip carries it.
 function M.rename_machine(name: unknown): protocol.Reply
     if type(name) ~= "string" then return protocol.fail("machine name must be text") end
     local own = machinename.info()
@@ -136,7 +122,6 @@ function M.announce_workspaces(state: State)
     else logger:warn("Workspace catalog unavailable", {error = err}) end
 end
 
--- dialogs lists the dialogs apps wait on, for a display that starts watching.
 local function dialogs(state: State, allowed_instances: {[string]: boolean}?): {{[string]: unknown}}
     local found: {{[string]: unknown}} = {}
     for _, instance in pairs(state.instances) do
@@ -149,7 +134,6 @@ local function dialogs(state: State, allowed_instances: {[string]: boolean}?): {
     return found
 end
 
--- snapshot is the node's state as caller, a watching display, sees it.
 function M.snapshot(state: State, caller: string?, scope_workspace: string?): {[string]: unknown}
     local listed = M.workspace_catalog(state, scope_workspace) or {}
     local allowed_desktops: {[string]: boolean}? = nil
@@ -190,8 +174,7 @@ function M.theme_list(state: State): protocol.Reply
     return protocol.ok({themes = listed, current = state.current.theme.id, backgrounds = appearance.backgrounds()})
 end
 
--- set_appearance stores the theme, background and taskbar style given and
--- restyles every app viewport, app and display.
+-- Stores theme, background and taskbar and restyles everything.
 function M.set_appearance(state: State, args: {[string]: unknown}): protocol.Reply
     local current = state.current
     local next_value: appearance.Preferences = {theme = current.theme, background = current.background, taskbar = current.taskbar}
@@ -221,8 +204,7 @@ function M.set_appearance(state: State, args: {[string]: unknown}): protocol.Rep
     return protocol.ok({appearance = state.current})
 end
 
--- refresh reads the installed apps and themes after a registry change,
--- announces a changed app catalog and restyles with a changed theme.
+-- Announces a changed catalog and restyles on a theme change.
 function M.refresh(state: State)
     local apps, apps_error = part_catalog.catalog()
     local found_themes, found_default, themes_failure = part_catalog.themes()
@@ -246,7 +228,6 @@ function M.refresh(state: State)
     end
 end
 
--- handover is what the owner gives its new code on an upgrade.
 function M.handover(state: State): Saved
     local saved_instances: {SavedInstance} = {}
     for _, instance in pairs(state.instances) do

@@ -1,4 +1,4 @@
--- MIT. Admission launch behaviour.
+-- MIT.
 local test = require("test")
 local principals = require("principals")
 local registry = require("registry")

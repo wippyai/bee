@@ -19,8 +19,6 @@ local function define_tests()
                 for _, tool in ipairs(authoring) do
                     test.is_true(bounds.member(tool, decoded.gateway_tools) ~= nil, ref .. " omits " .. tool)
                 end
-                -- Application tools, opening apps and sharing reach the agent only through the
-                -- person: the stock surface offers them as access to approve.
                 local surface = assert(decoded.gateway_surface, ref .. " offers no access")
                 for _, tool in ipairs({"app_tools", "application_open", "publish", "components", "hub_install", "workspace"}) do
                     test.is_true(bounds.member(tool, decoded.gateway_tools) ~= nil, ref .. " omits " .. tool)

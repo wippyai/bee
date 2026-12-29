@@ -1,4 +1,4 @@
--- MIT. A small, caller-scoped view of the native Hub catalog.
+-- MIT. Caller-scoped view of the native Hub catalog.
 local hub = require("hub")
 local registry = require("registry")
 local store = require("store")
@@ -160,7 +160,7 @@ function M.decode_versions(raw: unknown): (VersionPage?, string?)
     return {items = versions, total = total, page = page, page_size = M.MAX_VERSIONS}, nil
 end
 
--- Package details retain versions and a diagnostic when the optional README fails.
+-- Details keep versions and a diagnostic when the README fails.
 function M.decode_detail_result(module: unknown, readme: unknown, version_response: unknown, requested_component: string,
     readme_error: string?): (Detail?, string?)
     local item, item_error = decode_item(module)
@@ -231,8 +231,7 @@ end
 function M.browse(raw: unknown): (Browse?, string?)
     local request, request_error = M.decode(raw)
     if not request then return nil, request_error end
-    -- Native Hub receives the existing caller grant; no registry or credential
-    -- destination can be selected through this facade.
+    -- Native Hub uses the caller's grant; the facade selects no registry or credential.
     local response, response_error
     local keywords: {string} = {}
     if request.keyword ~= "" then keywords[1] = request.keyword end
@@ -293,7 +292,6 @@ function M.detail(raw: unknown): (Detail?, string?)
         not readme and tostring(readme_error or "Hub README is unavailable") or nil)
 end
 
--- latest is the newest release Hub lists for component.
 function M.latest(component: string): (string?, string?)
     local module, module_error = client().modules.get(component, {timeout = M.TIMEOUT_SECONDS})
     if not module then return nil, tostring(module_error) end
@@ -302,7 +300,7 @@ function M.latest(component: string): (string?, string?)
     return item.latest_version, nil
 end
 
--- One page per request. A package's release count is not an admission limit.
+-- One page per request.
 function M.available(component: string, page: integer): ({string}?, boolean?, string?)
     local raw, problem = client().versions.list(component, {page = page, page_size = M.MAX_VERSIONS,
         include_yanked = true, timeout = M.TIMEOUT_SECONDS})

@@ -1,12 +1,4 @@
--- MIT. Interactive acceptance of the real Claude permission exchange: the
--- version-recorded executable runs with the driver's exchange launch
--- shape against a scripted loopback endpoint that answers one Bash
--- tool_use, with an isolated home, a sentinel subscription token and a loopback model fixture. The
--- proof is behavioral: a typed request appears and the harness waits; a
--- correlated allow executes the action once; a deny prevents it and is
--- acknowledged by a correlated failed tool result; a wrong correlation and
--- silence authorize nothing and leave the harness waiting. Without the
--- executable the gate is reported open.
+-- MIT.
 local adapter_types = require("adapter_types")
 local shared_streams = require("shared_streams")
 local shared_executables = require("shared_executables")
@@ -60,7 +52,6 @@ local function real_adapter(): adapter_types.Adapter
     if not decoded then error(tostring(err)) end
     return decoded
 end
--- The endpoint answers one Bash tool_use of the given command, then text.
 local function start_endpoint(record: string, command: string): (string, exec.Process, exec.Executor)
     local executor = assert(exec.get("bee.placement.native.env:placement_executor"))
     local proc, err = executor:exec(fixture_bin() .. "/gateway-client endpoint " .. record, {env = {BEE_ENDPOINT_TOOL = command}})
@@ -72,8 +63,6 @@ local function start_endpoint(record: string, command: string): (string, exec.Pr
     error("the endpoint did not report its port")
 end
 type Session = {proc: exec.Process, executor: exec.Executor, chunks: channel.Channel<string>, feed: (string) -> (), run: Run, ended: boolean}
--- open runs the executable exactly as the driver launches it for an
--- exchange: the brief as the first stdin line, stdin kept open.
 local function open(pinned: adapter_types.Adapter, claude: string, port: string, work: string, home: string): Session
     local decoded, decode_error = launch.decode({profile_id = "batch", brief = "leave a marker", permission_mode = "manual", permission_exchange = true})
     if not decoded then error(tostring(decode_error)) end
@@ -113,8 +102,6 @@ local function open(pinned: adapter_types.Adapter, claude: string, port: string,
     end
     return {proc = proc, executor = executor, chunks = chunks, feed = feed, run = run, ended = false}
 end
--- observe reads until the predicate holds or the deadline passes; false
--- means the deadline passed with the harness still running quietly.
 local function observe(session: Session, deadline: string, done: (Run) -> boolean): boolean
     local timer = time.after(deadline)
     while not done(session.run) do
@@ -232,7 +219,6 @@ local function define_tests()
                 test.is_false(observe(session, "3s", function(run: Run): boolean return tool_result_after(run, nil) ~= nil or ended(run) end))
                 test.is_false(session.ended)
                 test.eq(shell("ls " .. work):find("proof.txt", 1, true), nil)
-                -- The correlated allow permits execution.
                 respond(session, encoded(adapter.allow(pinned, request, nil)))
                 if not observe(session, "20s", ended) then error("wrong: the turn did not end after the correlated allow") end
                 test.not_nil(tool_result_after(session.run, "succeeded"))
@@ -243,7 +229,6 @@ local function define_tests()
                 test.is_false(observe(session, "3s", function(run: Run): boolean return tool_result_after(run, nil) ~= nil or ended(run) end))
                 test.is_false(session.ended)
                 test.eq(shell("ls " .. work):find("proof.txt", 1, true), nil)
-                -- Still waiting: the deny is acknowledged and nothing ran.
                 respond(session, encoded(adapter.deny(pinned, request, "decision denied")))
                 if not observe(session, "20s", ended) then error("silence: the turn did not end after the deny") end
                 test.not_nil(tool_result_after(session.run, "failed"))

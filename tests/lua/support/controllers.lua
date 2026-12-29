@@ -1,6 +1,4 @@
 -- SPDX-License-Identifier: MIT
--- Hold specifications for bee.process:seam points whose controller opts in
--- by registering a local process name.
 local process = require("process")
 local M = {}
 

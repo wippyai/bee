@@ -1,4 +1,4 @@
--- MIT. One case passes, one fails with a message the run reports and one is skipped.
+-- MIT.
 local test = require("test")
 
 local function define_tests()

@@ -1,4 +1,4 @@
--- MIT. Make direct Threads calls in an isolated application actor context.
+-- MIT.
 local funcs = require("funcs")
 
 local function main(thread_id: string, message: unknown, payload_digest: string, send_key: string,

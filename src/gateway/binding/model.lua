@@ -1,4 +1,4 @@
--- MIT. Model for the gateway authority.
+-- MIT. Gateway model.
 local configuration = require("configuration")
 local surface = require("surface")
 local M = {}

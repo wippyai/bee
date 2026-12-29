@@ -1,14 +1,4 @@
--- MIT. An application with its own database, end to end through delivery: an
--- agent authors and delivers a pack declaring app.database, a migration and
--- an agent tool and a test; the person approves the installation in Needs you, reading
--- the migration it runs; Bee installs the database, runs the migration and
--- exposes the application. The agent lists and runs the pack's test through
--- the tests tool. The application and the agent tool then share
--- the table. A later version appends a migration that runs forward only; going
--- back past it is refused, going back to a version that defines it runs none,
--- and removing the application keeps its data for the next install. A node
--- restart after a contained upgrade, after going back and after removal boots
--- with the application as it was and its data kept.
+-- MIT.
 local test = require("test")
 local test_fixtures = require("test_fixtures")
 local funcs = require("funcs")
@@ -24,30 +14,24 @@ local cdc = require("cdc")
 local counter = require("counter")
 local workspace_applications = require("workspace_applications")
 
--- The suite delivers the counter example under an overlay of its own, so no
--- other suite's copy of the example shares its owner.
 local OVERLAY = "countdb"
 local NAMESPACE = "app." .. OVERLAY
 local APP = NAMESPACE .. ":app"
--- A menu no display places, so the installed application stays out of the
--- Start panel later display suites read.
+-- A menu no display places keeps the app out of later suites' Start panel.
 local MENU = "bee.tests.gov:unplaced_menu"
 type Object = {[string]: unknown}
 
--- The counter with its counts database, first migration and agent tools.
 local function first_version(): {Object}
     local entries: {Object} = {}
     for _, entry in ipairs(counter.database_example()) do entries[#entries + 1] = entry end
     for _, entry in ipairs(counter.test_example()) do entries[#entries + 1] = entry end
     local encoded = assert(json.encode(entries))
-    -- The node's test runner finds application tests by app_test in the
-    -- suites' composition, so the suites' own runner leaves them alone.
+    -- The node's runner finds tests by app_test, so the suites' runner leaves them alone.
     local renamed = encoded:gsub(guide.NAMESPACE:gsub("%p", "%%%0"), NAMESPACE)
         :gsub("bee%.shell:apps_menu", MENU):gsub('"type":"test"', '"type":"app_test"')
     return assert(json.decode(renamed)) :: {Object}
 end
 
--- A later version appends ordinal 2 and lists the column it adds.
 local NOTE = {id = NAMESPACE .. ":add_note", kind = "function.lua",
     meta = {type = "migration", target_db = counter.DATABASE_NAME, ordinal = 2},
     data = {source = (counter.MIGRATION_SOURCE:gsub("CREATE TABLE counts %(value INTEGER NOT NULL%)",
@@ -96,13 +80,10 @@ local function as_application(workspace: string, target: string, arguments: Obje
     return harness.value(harness.reply(funcs.new():with_actor(actor):with_scope(scope):call(target, arguments)))
 end
 
--- as_agents loads an application trait inside the Agents app, which resolves
--- the launch plan of a session it restores with the app's own authority.
+-- Loads the trait with the Agents app's authority, as session restore does.
 local function as_agents(workspace: string, trait: string): Object
     local definition = assert(application.definition("bee.harness.app:app"))
     local actor = assert(application.actor(workspace, "notesdb-restore", definition, 1))
-    -- The Agents process runs in its app scope plus the policies its own
-    -- process entry names.
     local scope = assert(application.scope(definition, workspace))
     local entry = assert(registry.get("bee.harness.app:app"))
     local data = assert(bounds.object(entry.data))
@@ -115,10 +96,7 @@ local function as_agents(workspace: string, trait: string): Object
     return assert(bounds.object(reply.trait))
 end
 
--- as_presentation loads an application trait inside the session
--- presentation service, which resolves the launch plan of a session window it
--- restores in the presentation execution scope plus its owner entry's
--- policies.
+-- Loads the trait with the session presentation service's authority.
 local function as_presentation(workspace: string, trait: string): Object
     local actor = assert(application.actor(workspace, "notesdb-presentation", assert(application.definition("bee.harness.app:app")), 1))
     local scope = assert(security.named_scope("bee.harness.security:presentation_execution_scope"))
@@ -140,8 +118,6 @@ local function as_agent(workspace: string, tool: string, arguments: Object): Obj
         {tool = tool, arguments = arguments})))
 end
 
--- as_tester calls the tests tool as the authoring agent, scoped exactly as the
--- gateway's tests tool.
 local function as_tester(workspace: string, request: Object): Object
     local actor = assert(security.new_actor("bee.tests.notesdb_author", {workspace_id = workspace}))
     local scope = security.new_scope({assert(security.policy("bee.security.gateway:gateway_tool_tests_policy"))})
@@ -207,8 +183,6 @@ local function define_tests()
             test.eq(as_agent(workspace, "counter_record", {value = 2}).recorded, 2)
             test.eq(counts(as_application(workspace, NAMESPACE .. ":count_list", {})), "1,2")
 
-            -- A stock session asks for the application tools; the person
-            -- approves them in Needs you, for that session only.
             local asking = stock_session(workspace, "asking")
             local other = stock_session(workspace, "other")
             local discovered = structured(tool_call(asking, "session", {operation = "read"}))
@@ -244,7 +218,6 @@ local function define_tests()
             test.is_nil(unapproved.counter_list)
             local refused = assert(bounds.object(tool_call(other, "counter_list", {}).error))
             test.is_true(tostring(refused.message):find("tool is not admitted for this binding; call session with operation request_access", 1, true) ~= nil, tostring(refused.message))
-            -- Sharing with the hive reaches the session the same way.
             local share = structured(tool_call(asking, "session", {operation = "request_access",
                 idempotency_key = "notesdb-share", traits = {"bee.app:share"}, reason = "Share the counter with the hive"}))
             harness.approve(workspace, share.approval_id)
@@ -254,8 +227,6 @@ local function define_tests()
             test.is_true(published.published == true, tostring(json.encode(published)))
             test.is_nil(listed(other).publish)
 
-            -- A profile that does not offer the application's trait turns the
-            -- request into a typed card; the person's answer decides what lasts.
             local narrowed = sessions.open(workspace, "notesdb-narrowed", nil, {"bee.app:runtime"})
             local declined = structured(tool_call(narrowed, "session", {operation = "request_access",
                 idempotency_key = "unlisted-declined", traits = {assert(app_trait)}, reason = "Use the counter's tools"}))
@@ -274,8 +245,6 @@ local function define_tests()
             test.eq(allowed.status, "granted")
             test.is_true(listed(narrowed).counter_list and listed(narrowed).counter_record)
             test.eq(counts(structured(tool_call(narrowed, "counter_list", {}))), "1,2")
-            -- A session opened from the saved profile lists the trait as
-            -- requestable and its request carries no unlisted marker.
             local saved = sessions.open(workspace, "notesdb-saved", nil, {"bee.app:runtime", assert(app_trait)})
             local ordinary = structured(tool_call(saved, "session", {operation = "request_access",
                 idempotency_key = "listed-after-save", traits = {assert(app_trait)}, reason = "Use the counter's tools"}))
@@ -286,8 +255,6 @@ local function define_tests()
             local bystander = sessions.open(workspace, "notesdb-bystander", nil, {"bee.app:runtime"})
             test.is_nil(listed(bystander).counter_list)
 
-            -- Access approved for one session of a profile does not reach a
-            -- session launched after the profile stopped offering the trait.
             local function launched(label: string, requestable: {string}): sessions.Session
                 return sessions.open(workspace, label, nil, nil, {options = {}, mcp_tools = {"app_tools", "thread_read"},
                     instructions = "", requestable = requestable, active_traits = {}})
@@ -315,14 +282,11 @@ local function define_tests()
             test.eq(recorded_counts, "1:kept,2:kept")
             local source = OVERLAY
 
-            -- 1.0.0 came before add_note: going back is refused plainly (G4).
             local back = harness.library(workspace, {operation = "back", slot = source})
             local fault = assert(bounds.object(back.error))
             test.eq(fault.code, "BLOCKED")
             test.contains(tostring(fault.message), NAMESPACE .. ":add_note")
 
-            -- 1.0.2 adds no migration; going back to 1.0.1, which defines both,
-            -- runs none and keeps the rows.
             local third = harness.value(harness.deliver(writer, OVERLAY, workspace, revised(second_version(), "3"), "1.0.2"))
             test.eq(harness.settle(writer, OVERLAY, workspace, third, "1.0.2").phase, "installed")
             harness.close_presented(before)
@@ -345,8 +309,6 @@ local function define_tests()
             test.is_true(registry.get(APP) ~= nil)
             test.eq(counts(as_agent(workspace, "counter_list", {})), "1:kept,2:kept")
 
-            -- Removal takes the application off and keeps its data: installing it
-            -- again finds the rows, with no migration to run.
             harness.value(harness.library(workspace, {operation = "remove", slot = source}))
             test.is_nil((registry.get(APP)))
             local removed_catalog = structured(tool_call(asking, "session", {operation = "read"}))

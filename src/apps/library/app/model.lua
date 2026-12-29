@@ -1,7 +1,5 @@
--- MIT. The Library's list model: every application and driver a person can
--- install, from three sources. Versions the agents of this bee made, versions
--- other bees of the hive shared, and Hub packages are folded into one list per
--- tab. The model composes local presentation state.
+-- MIT. The Library list model: agent versions, hive versions and Hub packages
+-- folded into one list per tab, as local presentation state.
 local governed = require("governed")
 local hub = require("hub")
 local glyphs = require("glyphs")
@@ -9,33 +7,25 @@ local glyphs = require("glyphs")
 local M = {}
 
 type Tab = "installed" | "shared" | "history"
--- The only words a row's status uses.
 type Status = "Shared" | "Waiting for your approval" | "Installing" | "Installed" | "Update available" | "Left out" | "Replaced" | "Removed"
 type Origin = "governed" | "hub"
--- What a row stands for: an application or a driver Bee runs for the person,
--- the one row for Bee's own platform, a Hub package, or the collapsed Hub
--- catalog.
+-- An app or driver Bee runs, Bee's platform row, a Hub package or the Hub catalog.
 type RowKind = "app" | "driver" | "package" | "platform" | "section"
--- One list row. key is stable across refreshes; update names the newer version
--- an Update available row offers; component names the Hub package;
--- application is the definition that opens an installed application and
--- baseline the version a removal goes back to; removable says a Hub package
--- nothing else needs may be removed; replaced_by names the version a Replaced
--- row gave way to; held_back says a Left out row waits for a missing folder.
+-- key is stable across refreshes; update: offered version; component: Hub
+-- package; application: opens an install; baseline: removal target; removable:
+-- unneeded package; replaced_by: superseding version; held_back: waits for a folder.
 type Row = {key: string, origin: Origin, kind: RowKind, name: string, version: string, status: Status, update: string?,
     replaced_by: string?,
     source: string, note: string, component: string?, available_key: string?, intent_id: string?, generation: integer?,
     operation: string?, app: string?, application: string?, baseline: string?, removable: boolean, made_here: boolean?, source_node: string?,
     follow_state: string?, follow_outcome: string?, follow_message: string?, held_back: boolean?}
--- What a row needs to say; the rest is empty.
 type Spec = {key: string, origin: Origin, kind: RowKind, name: string, version: string, status: Status, source: string,
     update: string?, replaced_by: string?, note: string?, component: string?, available_key: string?, intent_id: string?, generation: integer?,
     operation: string?, app: string?, application: string?, baseline: string?, removable: boolean?, made_here: boolean?, source_node: string?,
     follow_state: string?, follow_outcome: string?, follow_message: string?}
 type Selection = {installed: string?, shared: string?, history: string?, platform: string?}
 type Screen = "list" | "version" | "platform"
--- A removal waits for the person's confirmation. Remove takes the application
--- off this bee; back puts the version before it in its place.
+-- back restores the previous version.
 type RemovalKind = "remove" | "back"
 type Removal = {kind: RemovalKind, app: string, name: string, version: string, baseline: string?, intent_id: string?, generation: integer?}
 type State = {workspace_id: string, tab: Tab, screen: Screen, selected: Selection, governed: governed.State, hub: hub.State,
@@ -56,8 +46,7 @@ function M.new(workspace_id: string): State
         governed = governed.new(workspace_id), hub = hub.new(), notice = "", can_open = false, removal = nil, hub_open = false, machines = {}}
 end
 
--- The application a name stands for: its words capitalized, underscores spoken
--- as spaces.
+-- Words capitalized, underscores as spaces.
 function M.title(name: string): string
     local spoken = name:gsub("_", " ")
     return spoken:sub(1, 1):upper() .. spoken:sub(2)
@@ -69,7 +58,7 @@ local function pieces(value: string): {string}
     return parts
 end
 
--- compare orders two dotted versions: numeric parts by value, others by text.
+-- Dotted versions: numeric parts by value, others by text.
 function M.compare(left: string, right: string): integer
     local a, b = pieces(left), pieces(right)
     for index = 1, math.max(#a, #b) do
@@ -84,7 +73,6 @@ function M.compare(left: string, right: string): integer
     return 0
 end
 
--- The name of the agent that made one version, when the version says it.
 function M.author(state: State, node: string, name: string, release: string): string?
     for _, item in ipairs(state.governed.available) do
         if item.owner_id == node and item.source_workspace == name and item.version == release then return item.author end
@@ -92,14 +80,12 @@ function M.author(state: State, node: string, name: string, release: string): st
     return nil
 end
 
--- What a bee is called: the name of its machine, which the hive's gossip
--- keeps current.
+-- The machine's name from hive gossip.
 function M.bee(state: State, node: string): string
     return state.machines[node] or "another machine"
 end
 
--- Where a version came from: this bee's own work, naming its agent when it is
--- known, or another bee of the hive.
+-- This bee, with its agent when known, or another bee.
 function M.source(state: State, node: string, author: string?, source_workspace: string?): string
     if source_workspace and source_workspace:sub(1, 4) == "hub:" then return "from Hub" end
     if node == governed.own_node(state.governed) then
@@ -137,8 +123,7 @@ local function built_in(module: hub.Module): boolean
     return module.source == "builtin" or module.source == "core" or module.source == "system"
 end
 
--- The packages Bee's platform is made of: Bee itself, what is built in, and
--- whatever only those need. They are one row, not a list of packages.
+-- Bee and what is built in or needed only by it, as one row.
 local function platform_modules(state: State): {hub.Module}
     local members: {[string]: boolean} = {}
     for _, module in ipairs(state.hub.installed) do
@@ -163,7 +148,6 @@ local function platform_modules(state: State): {hub.Module}
     return found
 end
 
--- The platform's packages, for the screen that lists them.
 function M.platform(state: State): {Row}
     local rows: {Row} = {}
     for _, module in ipairs(platform_modules(state)) do
@@ -248,7 +232,6 @@ local function installed_rows(state: State): {Row}
     return rows
 end
 
--- Shared lists hive versions and the Hub catalog.
 local function shared_rows(state: State): {Row}
     local rows: {Row} = {}
     local held: {[string]: boolean} = {}
@@ -329,9 +312,7 @@ function M.rows(state: State, tab: Tab?): {Row}
     return history_rows(state)
 end
 
--- The header's summary: how many applications and packages this bee holds
--- installed, leaving out installs still waiting or on their way, and how many
--- others it could install.
+-- Installed apps and packages excluding pending ones, and installable others.
 function M.summary(state: State): string
     local shared, installed = 0, 0
     for _, row in ipairs(shared_rows(state)) do if row.kind ~= "section" then shared = shared + 1 end end
@@ -341,8 +322,6 @@ function M.summary(state: State): string
     return tostring(installed) .. " installed · " .. tostring(shared) .. " shared"
 end
 
--- The rows the person is choosing among: the platform's packages on its
--- screen, else the tab's list.
 function M.listed(state: State): {Row}
     if state.screen == "platform" then return M.platform(state) end
     return M.rows(state)
@@ -364,7 +343,7 @@ function M.select(state: State, key: string)
     state.notice = ""
 end
 
--- Whether a row is a Hub package nothing else needs, which the person may remove.
+-- A Hub package nothing else needs.
 function M.can_remove_package(row: Row?): boolean
     return row ~= nil and row.origin == "hub" and row.kind == "package" and row.removable
 end
@@ -384,17 +363,14 @@ function M.show_tab(state: State, tab: Tab)
     state.notice = ""
 end
 
--- The version screen reads one governed row in person words.
 function M.show_version(state: State, shown: boolean)
     state.screen = shown and "version" or "list"
 end
 
--- The platform screen lists the packages the one Bee row stands for.
 function M.show_platform(state: State, shown: boolean)
     state.screen = shown and "platform" or "list"
 end
 
--- The glyph a status goes by.
 function M.status_glyph(status: Status): string
     if status == M.STATUS_INSTALLED then return glyphs.installed end
     if status == M.STATUS_UPDATE then return glyphs.update end
@@ -406,26 +382,22 @@ function M.status_glyph(status: Status): string
     return glyphs.hive
 end
 
--- The glyph a row's name carries.
 function M.kind_glyph(kind: RowKind): string
     if kind == "driver" then return glyphs.driver end
     if kind == "app" then return glyphs.app end
     return glyphs.package
 end
 
--- Whether a row offers a newer version to install in its place.
 function M.can_update(row: Row?): boolean
     return row ~= nil and (row.status == M.STATUS_UPDATE or (row.status == M.STATUS_LEFT_OUT and row.update ~= nil))
 end
 
--- Whether a row can be removed: any installed or left-out application.
 function M.can_remove(row: Row?): boolean
     return row ~= nil and row.origin == "governed" and row.app ~= nil
         and (row.status == M.STATUS_INSTALLED or row.status == M.STATUS_UPDATE or row.status == M.STATUS_LEFT_OUT)
 end
 
--- Whether an installed application made on this bee can be shared with the
--- hive: the installed version is the one shared.
+-- The installed version of a locally made app is the shared one.
 function M.can_follow(row: Row?): boolean
     return row ~= nil and row.origin == "governed" and row.made_here == false and row.source_node ~= nil
         and row.app ~= nil and row.component ~= nil
@@ -435,13 +407,10 @@ function M.can_share(row: Row?): boolean
     return M.can_remove(row) and row ~= nil and row.status ~= M.STATUS_LEFT_OUT and row.made_here == true
 end
 
--- Whether an installed application has an earlier version to go back to.
 function M.can_go_back(row: Row?): boolean
     return M.can_remove(row) and row ~= nil and row.status ~= M.STATUS_LEFT_OUT and row.baseline ~= nil
 end
 
--- ask_remove opens the confirmation for removing the row's application or,
--- with kind back, for going back to its earlier version.
 function M.ask_remove(state: State, row: Row?, kind: RemovalKind?): boolean
     local asked = kind or "remove"
     if not row or not row.app then return false end
@@ -455,7 +424,6 @@ function M.cancel_remove(state: State)
     state.removal = nil
 end
 
--- What the confirmation tells the person: what goes, what stays.
 function M.removal_lines(removal: Removal): {string}
     if removal.kind == "remove" then
         return {"Remove " .. removal.name .. " " .. removal.version .. "?",
@@ -476,8 +444,7 @@ end
 
 type Line = {label: string, value: string}
 
--- What a person reads about one governed version: its status, where it came
--- from and how far its install has come. Technical words stay in details.
+-- Status, origin and install progress in plain words; technical words stay in details.
 function M.version_lines(state: State, row: Row): {Line}
     local lines: {Line} = {{label = "Status", value = M.status_glyph(row.status) .. " " .. row.status}, {label = "Source", value = row.source}}
     if row.origin == "governed" and row.made_here == false then

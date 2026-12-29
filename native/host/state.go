@@ -27,8 +27,7 @@ func AnnounceState(dir string) {
 	announced.state = dir
 }
 
-// AnnouncedState is the state directory the application host named, or empty
-// in a run without one.
+// AnnouncedState is the announced state directory, or empty.
 func AnnouncedState() string {
 	announced.Lock()
 	defer announced.Unlock()

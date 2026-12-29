@@ -1,4 +1,4 @@
--- MIT. Host-selected credential source admission and linked resources.
+-- MIT. Host credential source admission and linked resources.
 local registry = require("registry")
 local bounds = require("bounds")
 local formats = require("formats")
@@ -23,10 +23,7 @@ local function reference(id: string, field: string, label: string): (string?, st
     if type(ref) ~= "string" or ref == "" then return nil, label .. " reference is not linked" end
     return ref, nil
 end
--- Host sources: env.variable entries a workspace may define credentials
--- from, with the provider, the projection kinds and the audience (the
--- placement owner a projection may name) each admits. "*" admits every
--- workspace or every audience.
+-- env.variable sources with provider, projection kinds and audience; "*" admits all.
 local function decode_source(value: unknown, index: integer): (Source?, string?)
     local label = "host credential sources[" .. tostring(index) .. "]"
     local declared = bounds.object(value)
@@ -112,8 +109,7 @@ local function host_data(): ({[string]: unknown}?, string?)
     if unknown_field then return nil, "host credential declaration: " .. unknown_field end
     return data, nil
 end
--- The entries the host names in declared carry their own source declaration
--- in meta.credential, and the credential name a launch asks for them by.
+-- Declared entries carry meta.credential with the launch credential name.
 local function declared_sources(data: {[string]: unknown}): ({Declared}?, string?)
     local refs, refs_error = bounds.ids(data.declared == nil and {} or data.declared, true)
     if not refs or #refs > M.MAX_SOURCES then return nil, "host declared credential sources are invalid: " .. tostring(refs_error) end
@@ -132,8 +128,7 @@ local function declared_sources(data: {[string]: unknown}): ({Declared}?, string
     end
     return rows, nil
 end
--- keys: the entered keys the host admits, by the credential name a launch
--- definition asks for.
+-- Entered keys the host admits by credential name.
 function M.keys(): ({[string]: Source}?, string?)
     local data, data_error = host_data()
     if not data then return nil, data_error end
@@ -190,8 +185,7 @@ function M.host_sources(): (SourceSet?, string?)
         local logins, logins_error = bounds.array(raw_logins, M.MAX_FORMATS)
         if not logins then return nil, "approved driver logins are invalid: " .. tostring(logins_error) end
         for _, raw_login in ipairs(logins) do
-            -- An approved driver's own login: its reviewed format, and the
-            -- person's machine login for that provider as a file source.
+            -- An approved driver's login format and the machine login file source.
             local login = bounds.object(raw_login)
             local provider = login and bounds.id(login.provider) or nil
             local format = login and bounds.id(login.format) or nil
@@ -225,8 +219,8 @@ local function matching_sources(sources: SourceSet, ref: string, workspace_id: s
     end
     return matches
 end
--- An auxiliary config file is read only when its exact safe path is requested
--- by a driver and the host admits its prefix and suffix for this source.
+-- Auxiliary config files are read at an exact requested path with an admitted
+-- prefix and suffix.
 function M.auxiliary_rules(sources: SourceSet, ref: string, workspace_id: string, provider: string, audience: string?): ({AuxiliaryFile}?, string?)
     local selected: {AuxiliaryFile}? = nil
     for _, source in ipairs(matching_sources(sources, ref, workspace_id, provider, audience, "file")) do
@@ -269,9 +263,7 @@ function M.additional_file(sources: SourceSet, ref: string, workspace_id: string
     if not selected then return nil, "host does not admit this auxiliary provider file" end
     return selected, nil
 end
--- An optional provider setup file is a host-selected path paired with a file
--- source. It is metadata only; the file policy still authorizes fs.get/read.
--- Ambiguous declarations refuse rather than choosing one path.
+-- A host setup path paired with a file source; ambiguity refuses.
 function M.setup(sources: SourceSet, ref: string, workspace_id: string, provider: string, audience: string?): (Setup?, string?)
     local selected: Setup? = nil
     local selected_set = false
@@ -291,8 +283,7 @@ function M.setup(sources: SourceSet, ref: string, workspace_id: string, provider
     if #matches == 0 then return nil, "host file source is not admitted" end
     return selected, nil
 end
--- Token write-back is a separate host admission bit; file readability alone
--- never permits returning child changes to the machine login source.
+-- Write-back is admitted separately from readability.
 function M.token_write_back(sources: SourceSet, ref: string, workspace_id: string, provider: string, audience: string?): (boolean?, string?)
     local selected: boolean? = nil
     for _, source in ipairs(matching_sources(sources, ref, workspace_id, provider, audience, "file")) do
@@ -302,13 +293,11 @@ function M.token_write_back(sources: SourceSet, ref: string, workspace_id: strin
     if selected == nil then return nil, "host file source is not admitted" end
     return selected, nil
 end
--- Whether the host admits a source for a workspace, provider and kind, and
--- when an audience is named, for that audience too.
+-- Whether a source is admitted for workspace, provider, kind and audience.
 function M.admits(sources: SourceSet, ref: string, workspace_id: string, provider: string, kind: string, audience: string?): boolean
     return #matching_sources(sources, ref, workspace_id, provider, audience, kind) > 0
 end
--- Paths belong to host admission, never to a definition request. Ambiguous
--- host rows refuse rather than selecting whichever happens to come first.
+-- Paths come from host admission; ambiguous rows refuse.
 local function basename(path: string): string
     return path:match("[^/]+$") or path
 end
@@ -321,8 +310,7 @@ function M.format(sources: SourceSet, provider: string): (formats.Format?, strin
     if not decoded then return nil, decode_error or "credential format is invalid" end
     return decoded, nil
 end
--- A host-defined environment credential lands in the first variable its
--- format lists.
+-- The first variable the format lists.
 function M.destination(format: formats.Format, kind: string): string?
     if kind == "environment" and #format.environments > 0 then
         return format.environments[1]
@@ -364,7 +352,6 @@ function M.providers(sources: SourceSet): {string}
     table.sort(providers)
     return providers
 end
--- The env.variable entry behind a source, as configuration only.
 function M.variable(ref: string): ({[string]: unknown}?, string?)
     local entry, err = registry.get(ref)
     if err or not entry then return nil, "source " .. ref .. " is not in the registry" end
@@ -378,7 +365,6 @@ function M.accepts_value(ref: string): boolean
     local storage = storage_ref and registry.get(storage_ref)
     return variable ~= nil and variable.readonly ~= true and storage ~= nil and storage.kind == "env.storage.memory"
 end
--- The fs.directory entry behind a login file source, as configuration only.
 function M.directory(ref: string): ({[string]: unknown}?, string?)
     local entry, err = registry.get(ref)
     if err or not entry then return nil, "source " .. ref .. " is not in the registry" end

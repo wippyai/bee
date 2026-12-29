@@ -5,9 +5,8 @@ local attempt_feed = require("attempt_feed")
 local process = require("process")
 local bounds = require("bounds")
 local resources = require("resources")
--- watch monitors the attempt owners a sweep reports, so an owner
--- that ends wakes the next sweep. It reports whether every owner is watched;
--- one already gone is not, and the sweep runs again to prove its child.
+-- Monitors reported owners so their end wakes a sweep; false if one is already
+-- gone.
 local function watch(swept: service.Reply): boolean
     local value = bounds.object(swept.value)
     for _, owner in ipairs(bounds.ids(value and value.owners, true) or {}) do
@@ -16,8 +15,7 @@ local function watch(swept: service.Reply): boolean
     end
     return true
 end
--- The worker wakes for an exit of a watched owner and when a given grant or
--- credential changes, and otherwise stays asleep.
+-- Wakes on a watched owner's exit or a grant or credential change.
 local function main()
     worker.run({name = resources.SWEEPER, demand = true, active = service.pending, exits = true, changes = attempt_feed.AUTHORITY.tables, change_ops = attempt_feed.AUTHORITY.ops,
         pass = function(): boolean

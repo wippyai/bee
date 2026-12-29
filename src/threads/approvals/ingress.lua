@@ -1,8 +1,6 @@
--- MIT. The approval ingress: a decision and the thread record that tells of it
--- commit in one transaction. The approval owner calls it with its own actor
--- and event id; it commits no decision, settles nothing and writes no other
--- family. A notice addresses the requester, because only a message commit owes
--- a recipient anything.
+-- MIT. Commits an approval decision and its thread record in one transaction,
+-- under the approval owner's actor and event id. A notice addresses the
+-- requester.
 local sql = require("sql")
 local bounds = require("bounds")
 local record_types = require("types")
@@ -26,8 +24,7 @@ local function decode(actor: string, event: Event): (record_types.RecordPayload?
         if not body then return nil, tostring(body_error) end
         return {kind = "approval.transition", body = body}, nil
     end
-    -- An ingress with no membership may only notify: nobody could be held to
-    -- answer a request placed here.
+    -- An ingress without membership only notifies.
     local submission: {[string]: unknown} = {}
     for field, item in pairs(event.body) do submission[field] = item end
     if submission.sender_id ~= nil and submission.sender_id ~= actor then return nil, "sender_id must be the calling authority" end
@@ -39,7 +36,7 @@ local function decode(actor: string, event: Event): (record_types.RecordPayload?
     return {kind = "message", body = body}, nil
 end
 -- project commits one approval record keyed by the owner's event id; the same
--- event replays its record and other content under it conflicts.
+-- event replays its record, and other content under it conflicts.
 function M.project(tx: sql.Transaction, actor: string, event: Event): Result
     local decoded, invalid = decode(actor, event)
     if not decoded then return transaction.failure("INVALID_ARGUMENT", event.kind .. ": " .. tostring(invalid)) end

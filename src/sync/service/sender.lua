@@ -1,6 +1,5 @@
--- MIT. Bounded sender for immutable content over Hive calls to a receiver
--- route. Destination status makes uncertain mutation replies reconcilable:
--- begin, chunks and finish all have natural immutable replay identities.
+-- MIT. Bounded immutable content sender; status reconciles uncertain replies since
+-- begin, chunks and finish replay safely.
 local hive = require("hive")
 local hash = require("hash")
 local base64 = require("base64")
@@ -12,7 +11,6 @@ local M = {}
 type Object = {[string]: unknown}
 type State = {state: string, received_bytes: integer, total_bytes: integer}
 type Options = {timeout: string?, source_cursor: integer}
--- A destination is a receiver route on a node.
 type Destination = {node: string, route: string}
 local OPERATION = "receive"
 local TIMEOUT = "60s"
@@ -34,8 +32,7 @@ local function state(value: unknown): (State?, string?)
     return {state = phase, received_bytes = received, total_bytes = total}, nil
 end
 
--- result reads a receiver's reply: the Hive reply carries the replica
--- owner's own result.
+-- The Hive reply carries the replica owner's result.
 local function result(reply: hive.Reply?, call_error: string?): transaction.Result
     if not reply then return transaction.failure("UNAVAILABLE", call_error or "Hive replica call failed") end
     if reply.ok ~= true then return transaction.failure("UNAVAILABLE", reply.error or "Hive replica call failed") end
@@ -81,8 +78,7 @@ local function mutation(destination: Destination, descriptor: version.Descriptor
         or (action == "finish" and observed.state == "available")) then
         return transaction.success(observed, true)
     end
-    -- Status proved the mutation did not advance. One identical replay is safe:
-    -- begin, chunks and finish all have natural immutable replay identities.
+    -- Status shows no advance, so one identical replay is safe.
     if observed and (action == "begin" or observed.received_bytes == (offset or 0)) then
         return call(destination, input, timeout)
     end
@@ -127,8 +123,7 @@ local function deliver(destination: Destination, descriptor: version.Descriptor,
         descriptor_digest = descriptor.digest}, nil, descriptor.total_bytes, timeout)
 end
 
--- send_verified delivers a descriptor and content whose self-digest and
--- content_digest were already verified by the caller (e.g. replicas.read).
+-- Sends content whose digests the caller verified.
 function M.send_verified(destination: Destination, descriptor: version.Descriptor, content: string, options: Options): transaction.Result
     return deliver(destination, descriptor, content, options)
 end

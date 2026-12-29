@@ -1,4 +1,4 @@
--- MIT. Admission for the gateway authority.
+-- MIT. Gateway admission.
 local uuid = require("uuid")
 local json = require("json")
 local security = require("security")
@@ -34,10 +34,9 @@ local view = part_records.view
 local binding_by_id = part_records.binding_by_id
 local listener_of = part_listener.listener_of
 local synchronize_native_listener = part_listener.synchronize_native_listener
--- Resolve the durable gateway context for an approved effect. The stored
--- attempt identity, rather than proposal fields, supplies the binding that
--- the effect worker verifies. The caller names the tools the binding must
--- grant; an omitted list keeps the installation tools.
+-- The gateway context of an approved effect. The stored attempt, not proposal
+-- fields, supplies the binding. The caller names required tools; omitted means the
+-- installation tools.
 function M.effect_binding(value: unknown): Reply
     if not security.can(part_model.INSTALLATION_WORK, "resolve_binding") then
         return fail("DENIED", "caller may not resolve effect bindings")
@@ -109,20 +108,17 @@ local function admission_reply(binding: Binding, raw: unknown, replayed: boolean
     if not current then return surface_error or fail("STORAGE", "binding surface is unavailable") end
     return succeed({binding = view(binding), replayed = replayed, trait_approval_id = approval_id})
 end
--- admission binds the admitted subject, action, attempt, thread, owner
--- incarnation, the carrier's epoch, tools and expiry, and records whether a
--- placement attempt backs the binding. No token exists yet: bytes are minted
--- only when placement materializes them. The caller holds bee.gateway.admit on
--- the action and names the subject the launch admission established; it cannot
--- widen the tool set beyond the catalog.
+-- Binds subject, action, attempt, thread, owner incarnation, carrier epoch, tools
+-- and expiry, and whether a placement backs it. Placement materializes the token
+-- later. The caller holds bee.gateway.admit, names the launch's subject and stays
+-- within the catalog.
 local function admission(value: unknown, placement_backed: boolean): Reply
     local object = bounds.object(value)
     if not object then return fail("INVALID", "request must be an object") end
     local unknown_field = bounds.fields(object, {"subject", "action_id", "attempt_id", "thread_id", "owner_incarnation", "carrier_epoch", "tools", "hooks", "ttl_ms", "idempotency_key", "surface", "policy_ref", "workspace_id", "workspace_name", "origin_view", "listener_fenced"})
     if unknown_field then return fail("INVALID", unknown_field) end
     local subject, action_id, attempt_id, thread_id = bounds.id(object.subject), bounds.id(object.action_id), bounds.id(object.attempt_id), bounds.id(object.thread_id)
-    -- The launch policy the attempt ran under, recorded as attribution in the
-    -- tool call context. It conveys no authority.
+    -- The attempt's launch policy, attribution only.
     local policy_ref: string? = nil
     if object.policy_ref ~= nil then
         policy_ref = bounds.id(object.policy_ref)
@@ -167,8 +163,7 @@ local function admission(value: unknown, placement_backed: boolean): Reply
     local surface_json, surface_encode_error = json.encode(resolved_surface)
     if not surface_json or surface_encode_error or #surface_json > 131072 then return fail("INVALID", "MCP surface exceeds storage bound") end
     table.sort(tools)
-    -- Hook events the binding admits, from the closed catalog; a binding
-    -- without them gets no hook credential.
+    -- Without hook events a binding gets no hook credential.
     local admitted_hooks: {string} = {}
     if object.hooks ~= nil then
         local declared, hooks_error = bounds.ids(object.hooks, true)
@@ -181,8 +176,7 @@ local function admission(value: unknown, placement_backed: boolean): Reply
         admitted_hooks = declared
     end
     if #tools == 0 and #admitted_hooks == 0 then return fail("INVALID", "binding needs tools or hooks") end
-    -- A binding of a placement attempt lives at most as long as it, so it may
-    -- name no expiry. One that names no placement attempt has only its expiry.
+    -- A placement binding needs no expiry; others require one.
     local ttl: integer? = nil
     if object.ttl_ms ~= nil then
         ttl = bounds.integer(object.ttl_ms)
@@ -197,7 +191,8 @@ local function admission(value: unknown, placement_backed: boolean): Reply
     local caller = actor()
     if not caller then return fail("UNAUTHENTICATED", "no actor") end
     if not security.can(part_model.ADMIT, action_id) then return fail("DENIED", "caller may not admit gateway bindings for action " .. action_id) end
-    -- Agent-session bindings die with their listener epoch; a binding with no carrier is bounded by expiry and revocation alone.
+    -- Agent-session bindings die with their listener epoch; carrierless ones are
+    -- bounded by expiry and revocation.
     local fenced = true
     if object.listener_fenced ~= nil then
         if object.listener_fenced ~= false then return fail("INVALID", "listener_fenced may only be false") end
@@ -238,15 +233,13 @@ local function admission(value: unknown, placement_backed: boolean): Reply
     if id_error or not binding_id then db:release(); return fail("STORAGE", "binding id") end
     local created = now_ms()
     local expires_at = ttl and stamp(created + ttl) or nil
-    -- Exactly one live binding per attempt and carrier epoch: the same
-    -- admission replays it, a different one at the same epoch conflicts,
-    -- and only a strictly newer carrier epoch supersedes what earlier
-    -- epochs hold. The decision and the insert share one transaction.
+    -- One live binding per attempt and carrier epoch: replays match, differences at
+    -- the same epoch conflict and only a newer epoch supersedes. Decision and insert
+    -- share a transaction.
     local tx, begin_error = db:begin()
     if not tx then db:release(); return fail("STORAGE", "begin admission") end
     local function abort(code: string, message: string): Reply tx:rollback(); db:release(); return fail(code, message) end
-    -- An epoch below the highest the attempt was ever admitted under is a
-    -- delayed admission from a fenced carrier, live binding or not.
+    -- An epoch below the attempt's highest comes from a fenced carrier.
     local highest_rows, highest_error = binding_store.highest_carrier_epoch(tx, attempt_id)
     if highest_error or not highest_rows then return abort("STORAGE", "read bindings") end
     if #highest_rows ~= 1 then return abort("STORAGE", "binding carrier epoch is corrupt") end
@@ -271,10 +264,8 @@ local function admission(value: unknown, placement_backed: boolean): Reply
     local names, name_error = binding_store.workspace_name_conflict(tx, workspace_id, workspace_name, action_id, epoch, stamp(now_ms()))
     if name_error or not names then return abort("STORAGE", "read workspace session names") end
     if #names > 0 then return abort("CONFLICT", "workspace_name is already assigned to another live action") end
-    -- A claimed row may already be in the thread even though its later
-    -- acknowledgement was lost. Supersession fences future intake, but it
-    -- cannot truthfully reject that durable uncertainty; a replacement can
-    -- reclaim the row under its newer carrier epoch.
+    -- A claimed row may be committed with its acknowledgement lost, so supersession
+    -- leaves it for a replacement to reclaim.
     local _, reject_superseded = hook_store.reject_superseded(tx, stamp(created), attempt_id, carrier_epoch)
     if reject_superseded then return abort("STORAGE", "reject superseded hooks") end
     local _, supersede_error = binding_store.supersede_older(tx, stamp(created), attempt_id, carrier_epoch)
@@ -306,10 +297,8 @@ local function admission(value: unknown, placement_backed: boolean): Reply
     if not binding then return unread or fail("STORAGE", "read admitted binding") end
     return admission_reply(binding, resolved_surface, false)
 end
--- admit_attempt is the admission of a placement attempt, which the carrier asks
--- for through bee.gateway.binding:admit.
+-- Admission of a placement attempt, through bee.gateway.binding:admit.
 function M.admit_attempt(value: unknown): Reply return admission(value, true) end
--- admit admits an identity that names no placement attempt, as the pairing of
--- an external client does.
+-- Admits an identity without a placement attempt, as external client pairing does.
 function M.admit(value: unknown): Reply return admission(value, false) end
 return M

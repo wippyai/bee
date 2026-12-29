@@ -1,4 +1,4 @@
--- MIT. Executable paths selected by the isolated test host.
+-- MIT.
 local env = require("env")
 local M = {}
 function M.fixture_bin(): string

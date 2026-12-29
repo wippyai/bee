@@ -1,5 +1,4 @@
--- MIT. The Sessions request keeper: at start and on every session that ends
--- it withdraws the cross-bee questions whose asking session has ended.
+-- MIT. Withdraws cross-bee questions of ended sessions, at start and on each end.
 local process = require("process")
 local channel = require("channel")
 local cdc = require("cdc")
@@ -20,8 +19,7 @@ local function pass(unattributed: boolean)
     end
 end
 
--- ended says whether a committed session change is an end: the session closed
--- or stopped, or its record was removed.
+-- Whether a committed change ends a session: closed, stopped or removed.
 local function ended(change: {[string]: unknown}): boolean
     if change.table ~= "bee_sessions" then return false end
     if change.op == "delete" then return true end

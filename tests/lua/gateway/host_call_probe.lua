@@ -1,6 +1,4 @@
--- MIT. One MCP call's reads of a stored surface: preparing it, its saved
--- consent and the call authority of one tool, under a scope that grants no
--- registry read.
+-- MIT.
 local sql = require("sql")
 local bounds = require("bounds")
 local surface = require("surface")

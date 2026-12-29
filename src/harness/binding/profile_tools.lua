@@ -6,8 +6,7 @@ local M = {}
 local function fail(code: string, message: string): {[string]: unknown}
     return {ok = false, error = {code = code, message = message}}
 end
--- call: the profile MCP tool's get, list or put in the bound workspace; the
--- workspace is host owned and never an argument.
+-- Profile MCP get, list or put in the host-owned bound workspace.
 function M.call(raw: unknown): {[string]: unknown}
     local arguments = bounds.object(raw)
     if not arguments then return fail("INVALID", "profile arguments must be an object") end

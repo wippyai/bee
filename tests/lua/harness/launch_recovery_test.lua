@@ -1,4 +1,4 @@
--- MIT. Recovery launch behaviour.
+-- MIT.
 local test = require("test")
 local principals = require("principals")
 local funcs = require("funcs")

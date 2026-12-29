@@ -1,7 +1,5 @@
--- MIT. The owner worker: on every committed change of a request and at the next instant stored work
--- falls due, it expires due requests, forgets what retention allows,
--- announces each committed change to the node's attention events, wakes the
--- owners whose rows a decision wrote and tells the asking sessions.
+-- MIT. The owner worker: on each change and due time it expires, forgets,
+-- announces, wakes owners and tells sessions.
 local process = require("process")
 local logger = require("logger")
 local bounds = require("bounds")
@@ -36,14 +34,13 @@ function M.pass(): string?
         return announce_error or notification_error
     end)
 end
--- A failed pass is reported and runs again after the worker's backoff.
+-- Retried after the worker's backoff.
 local function pass_and_report(): boolean
     local pass_error = M.pass()
     if pass_error then logger:error("Approval worker pass failed", {cause = pass_error}) end
     return pass_error == nil
 end
--- due reads when stored work next falls due; an unreadable store retries
--- through the next pass.
+-- Next due time; an unreadable store retries on the next pass.
 local function due(): integer?
     local db, open_error = service.open()
     if not db then
@@ -55,8 +52,7 @@ local function due(): integer?
     if read_error then logger:error("Approval worker deadline unreadable", {cause = read_error}) end
     return at
 end
--- The requests this node has yet to be told of are marked in the store, so the
--- first pass announces what changed while no worker ran.
+-- Untold requests are marked, so the first pass announces changes made while down.
 local function main()
     worker.run({name = service.WORKER_NAME, changes = {"bee_approval_requests"}, due = due, pass = pass_and_report})
 end

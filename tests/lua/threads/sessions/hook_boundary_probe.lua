@@ -1,4 +1,4 @@
--- MIT. Exercise the same subject attribution and policy scope as the HTTP hook adapter.
+-- MIT.
 local boundary = require("boundary")
 local bounds = require("bounds")
 local subject_call = require("subject_call")

@@ -1,6 +1,4 @@
--- MIT. Who the caller is and what a role or host grant permits. Membership
--- rows are read by the operations inside their transaction; this facade
--- only interprets them and the caller's security context.
+-- MIT. Who the caller is and what a role or host grant permits.
 local security = require("security")
 local bounds = require("bounds")
 local M = {}
@@ -11,15 +9,13 @@ M.CARRIER = "bee.threads.carrier"
 M.APP_ALIAS = "bee.threads.app_alias"
 M.WORKSPACE = "bee.threads.workspace"
 M.SESSIONS_OWNER = "bee.threads.sessions_owner"
--- The authenticated actor; a payload never selects it.
+-- The authenticated actor.
 function M.actor(): string?
     local actor = security.actor()
     if not actor then return nil end
     return bounds.id(actor:id())
 end
--- The workspace the caller's host-issued identity is bound to: application
--- principals carry it from the broker, gateway subjects from their binding.
--- A request never names it.
+-- The workspace of the caller's host-issued identity.
 function M.workspace(): string?
     local actor = security.actor()
     if not actor then return nil end
@@ -28,10 +24,8 @@ end
 function M.may_list_workspace(workspace_id: string): boolean
     return security.can(M.WORKSPACE, workspace_id)
 end
--- Forwarded principals act under an id only the hive admission derives:
--- actor creation is policed, so no local identity may mint it, and every
--- forwarded path keeps its database-anchored checks. This mirrors the
--- hive principal encoding and must change with it.
+-- Forwarded principals act under an id only hive admission mints; forwarded paths
+-- keep their database checks. Mirrors the hive principal encoding.
 M.FORWARDED_PREFIX = "bee.hive.member."
 function M.forwarded(actor: string?): boolean
     if type(actor) ~= "string" then return false end
@@ -49,11 +43,8 @@ end
 function M.may_carry(thread_id: string): boolean
     return security.can(M.CARRIER, thread_id)
 end
--- A Principal is who a Sessions operation acts for: the authenticated actor
--- and the workspace its host-issued identity is bound to. The entry of the
--- operation verifies it once and passes it on as this value. Every caller acts
--- from a workspace, the node's own services from the one they act for; the
--- second result is why there is no principal.
+-- Who a Sessions operation acts for: the authenticated actor and its workspace,
+-- verified at entry. The second result is why there is none.
 type Principal = {id: string, workspace: string}
 function M.sessions_principal(): (Principal?, string?)
     if not security.can(M.SESSIONS_OWNER, "*") then return nil, "only the Sessions owner may use the session store" end
@@ -64,22 +55,20 @@ end
 local function home_of(address: string): string?
     return address:match("^[a-z]+:[^:]+:([^:]+):[^:]+$")
 end
--- visible is the workspace a principal reads the address in: its own, or the
--- address's when a host grant lets it list that one.
+-- The workspace a principal reads the address in: its own, or the address's under
+-- a list grant.
 function M.visible(who: Principal, address: string): string
     local target = home_of(address)
     if target and target ~= who.workspace and M.may_list_workspace(target) then return target end
     return who.workspace
 end
--- reach is the workspace a principal may change the address in, or nil when
--- changing another workspace's session needs a host grant it lacks.
+-- The workspace a principal may change the address in, or nil without the grant.
 function M.reach(who: Principal, address: string, operation: string): string?
     local target = home_of(address)
     if not target or target == who.workspace then return who.workspace end
     return security.can("bee.sessions.workspace." .. operation, target) and target or nil
 end
--- The application broker backfills retained instances, attests current opens
--- and fences a family's threads after admission loss.
+-- The broker backfills retained instances, attests opens and fences families.
 function M.may_alias(stable: string): boolean
     return security.can(M.APP_ALIAS, stable)
 end

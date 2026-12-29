@@ -15,21 +15,18 @@ local profile_grants = require("profile_grants")
 local M = {}
 type Object = {[string]: unknown}
 local function invoke(target: string, request: Object): (unknown, unknown) return funcs.call(target, request) end
--- The Needs you question names the saved profile the approval stays with.
 function M.prompt(driver: string, profile: string, folder: string): string
     return "Trust this folder for " .. driver .. " · " .. profile .. "?\n" .. folder .. "\nBee remembers your approval for this profile and folder until you revoke it."
 end
--- run returns why the start is refused. opening is the start the person makes
--- themself, which either asks them or says why it cannot; a later start of the
--- same session asks only where it can.
+-- Returns why the start is refused. An opening by the person asks or says why it
+-- cannot; later starts ask where they can.
 function M.run(plan: resolution.Plan, workspace: string, root_ref: string, subpath: string, opening: boolean): string?
     local placement = plan.effective_profile.placement
     local provider = plan.effective_profile.provider
     local options = provider and provider.options
     if not options or options.folder_trust ~= "approved-workdir" then return nil end
     if plan.mode ~= "window" or not plan.saved_profile_id or not placement or placement.kind ~= "native" or placement.home ~= "private" then return nil end
-    -- Only the person's own window start asks. An agent's start through the
-    -- gateway asks nothing; its attempt is trusted under a live grant only.
+    -- Only the person's window start asks; a gateway start needs a live grant.
     local actor = security.actor()
     local meta = actor and bounds.object(actor:meta())
     if not meta or meta.definition_id ~= "bee.harness.app:app" or ctx.get("bee.gateway.binding") ~= nil then return nil end

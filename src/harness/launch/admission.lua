@@ -1,7 +1,5 @@
--- MIT. Launch admission: admit a resolved plan for the authenticated
--- requester, obtaining its thread, its window session, and attempt-bound
--- grants and credentials in that requester's own authority. Every
--- acquisition keys on the request id, so a retry replays.
+-- MIT. Admits a resolved plan for the authenticated requester: thread, window
+-- session and attempt-bound grants and credentials, all keyed by request id.
 local funcs = require("funcs")
 local process = require("process")
 local security = require("security")
@@ -22,11 +20,9 @@ local M = {}
 local resolution = require("resolution")
 local part_request = require("part_request")
 M.MAX_BRIEF_BYTES = part_request.MAX_BRIEF_BYTES
--- The refusal of a continuation while its earlier agent may still run; the
--- person can end it by saying the agent is gone.
+-- Continuation refused while the earlier agent may run; the person can declare it gone.
 M.HELD = "HELD"
--- The refusal while processes an ended agent started still run; the person
--- can end them.
+-- Refused while an ended agent's processes run; the person can end them.
 M.LEFTOVERS = "LEFTOVERS"
 local function recovery_code(reason: string?): string
     return reason == continuation.MAY_RUN and M.HELD or reason == continuation.LEFTOVERS and M.LEFTOVERS or "CONFLICT"
@@ -58,8 +54,7 @@ local function call(target: string, request: unknown): ({[string]: unknown}?, re
 end
 local digest_of = canonical.digest
 
--- place is the folder a name of a workspace stands for, for a caller bound to
--- that workspace.
+-- The folder a workspace name stands for, for a caller bound to it.
 local function place(workspace: string, name: string, access: placement_types.Access, subpath: string?): (folders.Folder?, resolution.Reply?)
     local caller = security.actor()
     local meta = caller and bounds.object(caller:meta())
@@ -77,8 +72,7 @@ local function resource(workspace: string, name: string, purpose: placement_type
     return {name = name, root_ref = folder.root_ref, subpath = folder.subpath, access = "write", purpose = purpose}, nil
 end
 local function invoke(target: string, input: {[string]: unknown}): (unknown, unknown) return funcs.call(target, input) end
--- attach_session gives a window its session. A start that may do more than
--- the session's last approved one waits here for the person.
+-- A start exceeding the last approved one waits for the person.
 local function attach_session(input: {[string]: unknown}): (string?, resolution.Reply?)
     local attached, refused = call("bee.threads.sessions.binding:attach", input)
     local approval = attached and bounds.id(attached.approval_id)
@@ -104,8 +98,7 @@ function M.identities(request_id: string): {action_id: string, attempt_id: strin
     return {action_id = "action:" .. request_id, attempt_id = "attempt:" .. request_id}
 end
 
--- resolve: the plan a request names, which must be the one its caller chose
--- when the caller says which.
+-- The named plan must match the caller's choice.
 function M.resolve(request: Request): (resolution.Plan?, resolution.Reply?)
     local plan, refused = resolution.resolve(request.definition_ref, request.mode, request.workspace_id, request.saved_profile_id, request.saved_profile_revision, request.overrides)
     if not plan then return nil, refused end
@@ -118,22 +111,18 @@ local function new_thread(request: Request, title: string): (string?, resolution
     local created, refused = call(M.THREADS .. ":create", {thread_id = "thread:" .. request.request_id, idempotency_key = "launch:" .. request.request_id .. ":thread", title = request.thread_title or title})
     return created and tostring(created.thread_id) or nil, refused
 end
--- Opening is what a resolved plan says of its window's session: its title,
--- the existing thread it works on, and the choices it is admitted under.
 type Opening = {title: string, thread_id: string?, admission: {[string]: unknown}}
 function M.opening(plan: resolution.Plan): Opening
     local policy = plan.definition.thread_policy
     return {title = plan.title, thread_id = policy.kind == "named" and policy.thread_ref or nil, admission = resolution.session_admission(plan)}
 end
--- window_session attaches one attempt to its session: the one the origin
--- request opened, which its first attach creates. Without an attempt it only
--- finds the session.
+-- The origin request opens the session on first attach; without an attempt it
+-- only finds it.
 local function window_session(opening: Opening, thread_id: string?, attempt_id: string?, origin: string, session_key: string?): (string?, resolution.Reply?)
     return attach_session({admission = opening.admission, title = opening.title, thread_id = thread_id,
         attempt_id = attempt_id, origin_request_id = origin, operation_key = session_key or "window-session:" .. origin})
 end
--- open gives a window its thread and session before its agent is needed. The
--- start that follows, under the same request, records what the agent runs.
+-- Gives a window its thread and session before the agent is needed.
 function M.open(request: Request, opening: Opening): ({thread_id: string, session_ref: string}?, resolution.Reply?)
     local thread_id, refused = opening.thread_id, nil
     if not thread_id then thread_id, refused = new_thread(request, opening.title) end
@@ -142,17 +131,14 @@ function M.open(request: Request, opening: Opening): ({thread_id: string, sessio
     if not session then return nil, attach_refused end
     return {thread_id = thread_id, session_ref = session}, nil
 end
--- environment_request asks for the network a Docker agent runs in. A window has
--- its own process, so its start waits for the person's decision and goes on
--- from it, whether or not anyone watches; a batch start answers its caller.
+-- A Docker window's start waits for the person's network decision; a batch start
+-- answers its caller.
 function M.environment_request(request: Request, mode: string, placement_profile_ref: string): {[string]: unknown}
     return {placement_profile_ref = placement_profile_ref, workspace_id = request.workspace_id,
         progress_recipient = request.progress_recipient or tostring(process.pid()), requester_session = request.requester_session,
         wait_ms = mode ~= "window" and 5000 or nil}
 end
--- admit: for the authenticated requester, settle the plan's thread, find the
--- folders it works in, select its credentials in the requester's
--- own authority, and return what planning freezes.
+-- Settles the thread, folders and requester-owned credentials for planning.
 function M.admit(request: Request, plan: resolution.Plan, workdir: string?, session_operation_key: string?): (Admitted?, resolution.Reply?)
     local requester = actor()
     if not requester then return nil, resolution.fail("UNAUTHENTICATED", "no actor") end
@@ -206,22 +192,18 @@ function M.admit(request: Request, plan: resolution.Plan, workdir: string?, sess
     if session_resource and workdir_name == session_resource then
         return nil, resolution.fail("INVALID", "workdir resource duplicates the session resource")
     end
-    -- A caller-selected or host-named existing thread is useful for fan-out,
-    -- but it must be authorized before any session, project or credential
-    -- resource is acquired. Carrier commits check membership again; this
-    -- earlier read prevents a refused launch from leaving admission effects.
+    -- An existing thread is authorized before any resource, so a refusal leaves no effects.
     if thread_id and not previous then
         local visible, thread_refused = call(M.THREADS .. ":get", {thread_id = thread_id})
         if not visible then return nil, thread_refused or resolution.fail("DENIED", "caller is not a member of the selected thread") end
         local membership = bounds.object(visible.membership)
-        -- Threads authenticates this read as the caller and may resolve an attested application family to its active member.
+        -- Threads may resolve an attested app family to its active member.
         if not membership or membership.active ~= true then
             return nil, resolution.fail("DENIED", "caller is not an active member of the selected thread")
         end
     end
-    -- Session authority is selected by the host definition. A retained
-    -- session gets one stable digest-derived identity per launch request, while the
-    -- default remains ephemeral and receives no session grant.
+    -- Host definition selects session authority: a retained session gets a per-request
+    -- identity, the default is ephemeral without a session grant.
     local interactive_session: string? = nil
     if plan.mode == "window" and previous then
         local session, attach_error = window_session(M.opening(plan), thread_id, nil, previous.origin_request_id, session_operation_key)
@@ -237,9 +219,8 @@ function M.admit(request: Request, plan: resolution.Plan, workdir: string?, sess
         if not session_digest then return nil, resolution.fail("UNAVAILABLE", tostring(session_error or "derive retained session identity")) end
         session_ref = interactive_session or "session:" .. session_digest
         if previous then
-            -- Saved references grant nothing: the previous attempt's own row
-            -- and spec say whose it was and what it ran, and it is ended,
-            -- settled and cleaned before this request obtains any grant.
+            -- Saved references grant nothing: the earlier attempt is ended, settled and
+            -- cleaned before any new grant.
             local recovery_error: string? = nil
             resume, recovery_error = continuation.resume(transport.io(), {thread_id = previous.thread_id, action_id = ids.action_id, previous_attempt_id = previous.previous_attempt_id,
                 owner_id = requester, session_ref = assert(session_ref), binding_ref = plan.choice.binding.binding_id, profile_id = plan.choice.profile.id,
@@ -292,8 +273,7 @@ function M.admit(request: Request, plan: resolution.Plan, workdir: string?, sess
     local credentials = launch.credentials
     local selected_keys = plan.saved_profile_id ~= nil and profile.bee.credential_refs ~= nil
     for _, credential in ipairs(credentials) do
-        -- Named agy accounts authenticate directly via official `bee account login agy NAME`
-        -- in their isolated account home, never by cloning host agy_login tokens.
+        -- Named agy accounts log in through `bee account login agy NAME` in their own home.
         if account_ref and credential == "agy_login" then goto continue_credential end
         local selected, select_refused = call(M.CREDENTIALS .. ":select", {workspace_id = request.workspace_id, name = credential, require_value = selected_keys})
         if not selected then return nil, select_refused end

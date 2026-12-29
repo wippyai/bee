@@ -1,4 +1,4 @@
--- MIT. Authorize the public operation before entering the fixed Hub scope.
+-- MIT. Authorizes the public operation, then enters the Hub scope.
 local funcs = require("funcs")
 local security = require("security")
 local bounds = require("bounds")
@@ -58,10 +58,8 @@ local function handle(raw: unknown): Result
             return hub_result.failure("INVALID", "operation requires a plan digest")
         end
     elseif value.expected_digest ~= nil then return hub_result.failure("INVALID", "operation takes no plan digest") end
-    -- Planning resolves and verifies the complete dependency closure but does
-    -- not publish registry state. It can reveal other installed roots, so a
-    -- scoped caller also needs inventory/catalog read authority. Only apply
-    -- crosses the management boundary.
+    -- Planning verifies the closure without publishing and reveals other roots, so it
+    -- needs read authority; only apply needs management.
     local action = "bee.hub.read"
     if operation == "apply" then action = "bee.hub.manage" end
     if not security.actor() or not security.can(action, resource) then return hub_result.failure("DENIED", "Hub operation is not authorized") end

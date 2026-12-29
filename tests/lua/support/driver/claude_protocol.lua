@@ -1,4 +1,4 @@
--- MIT. The claude driver's codec with its descriptor's JSON paths, for its suites.
+-- MIT.
 local codec = require("codec")
 local descriptor = require("descriptor")
 local bounds = require("bounds")

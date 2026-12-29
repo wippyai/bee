@@ -1,6 +1,4 @@
--- MIT. The approvals inbox wire decoding: the owner's replies and request
--- views read into bounded typed values, and the bounded text every request
--- string passes through before it reaches a frame.
+-- MIT. Inbox wire decoding of replies and request views into bounded values.
 local text = require("text")
 local bounds = require("bounds")
 local caller = require("caller")
@@ -11,7 +9,7 @@ M.TEXT_LIMIT = 512
 M.LINE_LIMIT = 160
 M.INBOX_PAGE = 64
 type Object = {[string]: unknown}
--- machine names the machine a remote workspace's node runs on.
+-- The machine of a remote workspace's node.
 type Workspace = {label: string, folder: string, machine: string?}
 type Decision = "approved" | "denied"
 type ApprovalState = states.ApprovalState
@@ -37,9 +35,8 @@ type Reply =
     {kind: "reset", code: "RESET_REQUIRED", message: string, oldest_seq: integer, retryable: boolean?, replayed: boolean?, purged: boolean?} |
     {kind: "conflict", code: "CONFLICT", message: string, request: ApprovalView, retryable: boolean?, replayed: boolean?, purged: boolean?} |
     {kind: "settled", code: "INVALID_STATE", message: string, request: ApprovalView, retryable: boolean?, replayed: boolean?, purged: boolean?}
--- A row is the viewer's summary of one request at the revision last seen.
--- Bounded text with every control character, including escape sequences,
--- replaced by a space, cut at a character boundary.
+-- A request summary at its last seen revision: control characters become spaces
+-- and text is cut at a character boundary.
 function M.text(value: unknown, limit: integer?): string
     return text.bound(value, limit or M.TEXT_LIMIT)
 end
@@ -219,9 +216,8 @@ function M.decode_view(value: unknown): (ApprovalView?, string?)
         source_approval_id = source_approval_id, source_workspace_id = source_workspace_id}
     return decoded_view, nil
 end
--- The owner wire contract permits data on only two failures: a compacted
--- inbox cursor and the committed request behind a conflict. Decode those
--- into explicit variants so generic callers can stay strict.
+-- Data arrives only on a compacted cursor or a conflict's committed request;
+-- those decode as variants and other failures stay strict.
 function M.decode_reply(raw: unknown): Reply?
     local reply = caller.envelope(raw)
     if not reply then return nil end

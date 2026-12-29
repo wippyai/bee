@@ -1,5 +1,4 @@
--- MIT. Waits return at once when something is pending, wake on a commit
--- while blocked, time out with a cursor, and remember only final outcomes.
+-- MIT.
 local test = require("test")
 local harness = require("harness")
 local commits = require("commits")

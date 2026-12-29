@@ -106,7 +106,6 @@ local function define_tests()
             test.eq(asked.focus, "agent")
             test.eq(asked.windows[#asked.windows].id, "agent")
             test.eq(asked.windows[#asked.windows - 1].id, "inbox")
-            -- With nothing holding the keyboard it takes focus.
             local idle = model.attend(model.focus(asked, ""), "inbox")
             test.eq(idle.focus, "inbox")
             test.eq(idle.windows[#idle.windows].id, "inbox")

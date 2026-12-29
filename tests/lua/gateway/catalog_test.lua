@@ -1,4 +1,4 @@
--- MIT. Component tool declarations never grant authority by themselves.
+-- MIT.
 local test = require("test")
 local catalog = require("catalog")
 local surface = require("surface")
@@ -309,9 +309,6 @@ local function define_tests()
             if not selected then error("admitted trait refused") end
             test.eq(#selected, 1)
             test.eq(selected[1].name, "FileRead")
-            -- The MCP alias carries no authority: the function id alone is not
-            -- selectable, and a ceiling that leaves the trait's tool out
-            -- refuses the trait instead of narrowing it.
             test.is_nil(catalog.select(projected, {"bee.tests.harness:agent_read_tool"}, {}, {"bee.tests.harness:agent_repository_trait"},
                 {"bee.tests.harness:agent_repository_trait"}))
             test.is_nil(catalog.select(projected, {"FileReport"}, {}, {"bee.tests.harness:agent_repository_trait"},

@@ -155,10 +155,9 @@ def require_ci():
     sha = run('git', 'rev-parse', 'HEAD')
     repository = os.environ['GITHUB_REPOSITORY']
     runs = json.loads(run('gh', 'api', f'repos/{repository}/actions/workflows/ci.yml/runs?head_sha={sha}&per_page=100'))['workflow_runs']
-    # The listing is filtered by SHA only: GitHub's status filter lags behind
-    # completed runs, so the conclusion is checked below.
-    # Main CI is the trusted release gate. Manual dispatches prove the same path
-    # without permitting a tag publication from a feature-branch CI run.
+    # Filtered by SHA, since GitHub's status filter lags completed runs.
+    # Main CI is the release gate; manual dispatches prove the same path, and
+    # tag publication comes from main.
     expected_branch = os.environ.get('CI_PROOF_BRANCH', 'main')
     candidates = [item for item in runs if item['head_sha'] == sha and item['head_branch'] == expected_branch
                   and item['event'] in ('push', 'workflow_dispatch') and item['conclusion'] == 'success']

@@ -1,5 +1,4 @@
--- MIT. The stream-json transport adapter: bytes to frames to envelopes. A
--- frame that is not a JSON object is reported, never skipped silently.
+-- MIT. stream-json bytes to envelopes; non-object frames are reported.
 local vocabulary = require("vocabulary")
 local json = require("json")
 local framing = require("framing")

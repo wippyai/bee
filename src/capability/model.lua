@@ -1,9 +1,8 @@
--- MIT. Shared capability interpretation for registry, resource and MCP
--- grants. The model compares authority; each owner keeps its own storage.
+-- MIT. Shared capability comparison for registry, resource and MCP grants; each
+-- owner stores its own.
 local M = {}
 M.REVISION = "bee.capability-model@1"
--- TYPE is the registry type of the host capability catalog; owners find the
--- catalog by it.
+-- Registry type of the host capability catalog.
 M.TYPE = "bee.capability_catalog"
 local bounds = require("bounds")
 type Value = {[string]: unknown}
@@ -66,7 +65,7 @@ local function resource_template(raw: unknown, parameters: {[string]: string}): 
     return parameter == nil or (type(kind) == "string" and not collection_kind(kind))
 end
 
--- A template's runtime modules and agent tools: distinct lowercase names.
+-- Distinct lowercase names.
 local function names(raw: unknown): {string}?
     if raw == nil then return {} end
     local rows = list(raw, 8)
@@ -190,11 +189,9 @@ local function clean_path(raw: unknown, absolute: boolean): string?
     end
     return value
 end
--- A command an approved process may run: the executable, either a clean
--- absolute path or a bare name the host resolves on its PATH, then the fixed
--- leading arguments. Tokens hold no quote, escape or whitespace, so the
--- runtime's command parser splits the command back into these exact tokens
--- and a caller's further arguments can only follow them.
+-- An approved command: a clean absolute path or a PATH name plus set leading
+-- arguments without quotes, escapes or spaces, so the runtime parser splits them
+-- exactly and caller arguments only follow.
 local function command(raw: unknown): string?
     local value = word(raw, 160)
     if not value then return nil end
@@ -283,7 +280,7 @@ local function parameter(raw: unknown, kind: string): Parameter?
     return value
 end
 
--- What each parameter kind accepts, in the words an author fixes it by.
+-- What each parameter kind accepts, in author words.
 local EXPECTED: {[string]: string} = {
     relative_subpath = "a relative workspace path such as data/notes, or . for the whole workspace",
     command = "an executable name or absolute path followed by fixed arguments, without quotes",
@@ -596,8 +593,7 @@ function M.traits(resource_raw: unknown, traits_raw: unknown): (Value?, string?)
     return {capability = "mcp.access", template_revision = 1, operation = "mcp.traits",
         resource = resource, scope = {traits = traits}}, nil
 end
--- Revocation reports carry the removed capability meanings and unique live
--- attempt IDs. Each owner can report effects without sharing its ledger.
+-- Removed capabilities and live attempt ids, reported per owner.
 function M.revocation_report(grants_raw: unknown, attempts_raw: unknown): (Revocation?, string?)
     local grants, grant_error = decode_grants(grants_raw)
     local attempts, attempt_error = list(attempts_raw, 128)
@@ -662,7 +658,6 @@ function M.compare(installed_raw: unknown, proposed_raw: unknown): (Diff?, strin
     diff.revocation = report
     return diff, nil
 end
--- The runtime modules each granted capability admits into an application.
 function M.modules(catalog: Vocabulary, grants: {Grant}): {[string]: boolean}
     local result: {[string]: boolean} = {}
     for _, grant in ipairs(grants) do
@@ -671,8 +666,7 @@ function M.modules(catalog: Vocabulary, grants: {Grant}): {[string]: boolean}
     end
     return result
 end
--- For each runtime module a capability admits, the capabilities that admit
--- it, sorted, so a refusal can name the request that would admit it.
+-- Capabilities admitting each module, sorted, for refusals to name.
 function M.module_capabilities(catalog: Vocabulary): {[string]: {string}}
     local result: {[string]: {string}} = {}
     for id, template in pairs(catalog.capabilities) do

@@ -8,7 +8,7 @@ local quote = require("quote")
 local M = {}
 type Object = {[string]: unknown}
 local PROJECT_CONFIG = "Folder trust would activate project configuration outside the host ceiling: "
--- project_file answers the first configuration path root holds, or "".
+-- The first project file root holds, or "".
 local function project_file(executor_ref: string, root: string, project_config: {string}): (string?, string?)
     local executor, executor_error = exec.get(executor_ref)
     if not executor then return nil, tostring(executor_error) end
@@ -28,7 +28,7 @@ local function project_file(executor_ref: string, root: string, project_config: 
     if code ~= 0 or wait_error or type(found) ~= "string" then return nil, "Cannot inspect project configuration trust" end
     return found, nil
 end
--- extra_roots are the further writable roots the launch hands to the driver.
+-- Further writable roots passed to the driver.
 function M.admit(workdir: string, roots: {string}, executor_ref: string, repository_root: boolean, project_config: {string}?, extra_roots: {string}?): (string?, string?)
     local physical, err = paths.admit(workdir, roots, executor_ref)
     if not physical then return nil, err end
@@ -60,10 +60,9 @@ function M.admit(workdir: string, roots: {string}, executor_ref: string, reposit
     end
     return physical, nil
 end
--- A json-path-list mapping keeps trusted folders as a list of canonical paths
--- under its key; the keyed formats set a key on one project per folder.
+-- json-path-list keeps canonical paths; keyed formats set one key per project.
 local PATH_LIST = "json-path-list"
--- render is source trusting workdir and no other folder, or none without it.
+-- Trusts workdir alone, or nothing without it.
 function M.render(mapping: Object, workdir: string?, source: string?): (string?, string?)
     local parsed: unknown = json.decode("{}")
     if source and source ~= "" then
@@ -96,8 +95,7 @@ function M.render(mapping: Object, workdir: string?, source: string?): (string?,
     if mapping.format == "json" then return canonical.encode(document) end
     return toml.encode(document)
 end
--- allow_tools is source with the CLI's allow list naming exactly tools, each in
--- the form the driver declares for a tool of the Bee server.
+-- Sets the CLI allow list to exactly tools in the driver's form.
 function M.allow_tools(declaration: {file: string, path: {string}, entry: string}, tools: {string}, source: string?): (string?, string?)
     local document = bounds.object((json.decode(source and source ~= "" and source or "{}")))
     if not document then return nil, "Isolated tool permission configuration is invalid" end

@@ -1,4 +1,4 @@
--- MIT. Launch an application execution into a new or retained viewport.
+-- MIT. Launches an app execution into a viewport.
 local process = require("process")
 local registry = require("registry")
 local tty = require("tty")
@@ -27,8 +27,7 @@ function M.start(id: string, app: string, desktop_id: string, app_args: {[string
     if not desktop then return nil, desktop_error end
     local workspace, workspace_error = workspaces.workspace(workspace_id or desktop.workspace_id)
     if not workspace then return nil, workspace_error end
-    -- A granted folder is judged again at every start: a link in it may have
-    -- been changed since the application was installed.
+    -- Granted folders are rechecked at each start since links may change.
     local private = application.private_refusal(definition.process, workspace.id)
     if private then return nil, definition.title .. " is not started: " .. private end
     local view, view_error = retained and retained.view or nil, nil
@@ -80,10 +79,8 @@ function M.start(id: string, app: string, desktop_id: string, app_args: {[string
         definition_id = definition.process, execution_generation = 1, execution_id = execution_id, definition_revision = definition.revision,
         registry_revision = version:string(), launch_token = token, resume_schema = definition.resume_schema,
         resume_state = type(app_args.resume_state) == "string" and app_args.resume_state or "", arguments = words(app_args)}
-    -- The host context names the workspace; the functions an app calls
-    -- authorize workspace-bound operations by it, never by the request.
-    -- Spawn linked and monitored atomically in the owner process so an
-    -- immediate startup failure still delivers EXIT/LINK_DOWN to the owner.
+    -- Functions authorize by the host context's workspace; spawn is atomically linked
+    -- and monitored so an immediate failure still reaches the owner.
     local pid, spawn_error = process.with_options({terminal = grant}):with_context({["bee.workspace_id"] = workspace.id})
         :with_actor(actor):with_scope(scope)
         :spawn_linked_monitored(definition.process, "bee:workers", options)

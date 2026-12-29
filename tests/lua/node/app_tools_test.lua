@@ -1,8 +1,4 @@
--- MIT. Applications offer agents the tool functions the person approved
--- through agent.tools. Discovery lists them for the caller's workspace, and a
--- call runs the tool as the application, with its actor and exact scope, so it
--- reaches the application's own granted database. Withdrawing the grant, or
--- two applications offering one name, takes the tool away.
+-- MIT.
 local test = require("test")
 local funcs = require("funcs")
 local security = require("security")

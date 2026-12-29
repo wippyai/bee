@@ -1,5 +1,5 @@
--- MIT. Creates the fresh baseline governance store; refuses any
--- pre-existing governance tables plainly without modifying or deleting files.
+-- MIT. Creates the baseline governance store; pre-existing governance tables are
+-- refused and left intact.
 local schema = require("schema")
 
 return require("migration").define(function()

@@ -16,8 +16,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// tickers are the files that create a repeating ticker, each stopping when
-// nothing it shows changes.
 var tickers = []string{
 	"src/apps/processes/app/app.lua",
 }

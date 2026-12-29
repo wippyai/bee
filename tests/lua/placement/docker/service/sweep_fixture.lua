@@ -1,8 +1,4 @@
 -- SPDX-License-Identifier: MIT
--- Docker supervision: an attempt is live while bee.test.docker.attempt is
--- registered. A pass reports bee.test.docker.stopped to bee.test.docker.revoked
--- while one is live, reports bee.test.docker.pass to bee.test.docker.passes,
--- and, while bee.test.docker.sweep_hold is registered, waits for its release.
 local process = require("process")
 local M = {}
 function M.pending(): boolean

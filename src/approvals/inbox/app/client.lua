@@ -1,7 +1,6 @@
 -- MIT. The host-admitted workspaces the Inbox reads.
 local M = {}
--- The workspaces this viewer's inbox reads: the launch workspace and what
--- the host admitted beside it.
+-- The launch workspace and what the host admitted beside it.
 function M.workspaces(launch_workspace: string, admitted: unknown): {string}
     local list: {string} = {launch_workspace}
     local seen: {[string]: boolean} = {[launch_workspace] = true}

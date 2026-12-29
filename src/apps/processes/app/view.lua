@@ -1,5 +1,5 @@
 local history_values = require("history_values")
--- Pure presentation of measured samples. No polling, process control or grants.
+-- Pure presentation of measured samples.
 local appearance = require("appearance")
 local frame = require("frame")
 local probe = require("probe")
@@ -9,15 +9,12 @@ local hive = require("hive")
 type Row = {pid: string, source: string, state: string, steps: integer?}
 type Frame = {rows: {string}, hits: {frame.Hit}, controls: frame.Controls?, capacity: integer, offset: integer}
 local M = {}
--- A service that exited without an error finished its work, as a boot gate
--- does; one that exited with an error stopped.
+-- A service exiting without error finished; with error it stopped.
 local function service_state(item: probe.Service): string
     if item.state == "exited" and not item.errored then return "done" end
     return item.state
 end
--- Bee's own services are listed by title in title order, and so is every
--- service that stopped with an error; the others fold into one row that
--- counts them by state.
+-- Bee services and errored ones are listed; the rest fold into one counted row.
 function M.items(snapshot: probe.Snapshot, services: boolean): {Row}
     local rows: {Row} = {}
     if services then
@@ -54,8 +51,7 @@ function M.items(snapshot: probe.Snapshot, services: boolean): {Row}
     end
     return rows
 end
--- A PID's local suffix ("0x00017" in "{node@host|0x00017}") names one of
--- several processes from the same source.
+-- The PID's local suffix distinguishes processes of one source.
 function M.pid_suffix(pid: string): string
     local suffix = pid:match("|([^|}]+)}?$")
     if suffix and suffix ~= "" then return suffix end
@@ -65,13 +61,11 @@ local function number(value: number?): string
     if value == nil or viz.is_gap(value) or value < 0 then return "—" end
     return string.format("%.0f", value)
 end
--- The panes: this node's processes and services, and the hive's nodes.
 local TABS = {{kind = "processes", label = "Processes", short = "Proc"}, {kind = "services", label = "Services", short = "Svc"},
     {kind = "hive", label = "Hive", short = "Hive"}}
 local HIVE_HINTS = frame.hints({{key = "Tab", verb = "switch"}, {key = "Esc", verb = "close"}})
 local HIVE_MORE = frame.hints({{key = "↑↓", verb = "select"}, {key = "P", verb = "pause"}})
--- The footer supplements visible button keys; help lists
--- them all.
+-- The footer adds to button keys; help lists all.
 local HINTS = frame.hints({{key = "Tab", verb = "switch"}, {key = "Esc", verb = "close"}})
 local MORE = frame.hints({{key = "↑↓", verb = "select"}, {key = "S", verb = "sort"}, {key = "P", verb = "pause"}, {key = "Del", verb = "stop"}})
 function M.draw(width: integer, height: integer, snapshot: probe.Snapshot, history: history_values.History,
@@ -154,8 +148,7 @@ local function in_mib(values: {number}): {number}
     return scaled
 end
 
--- draw_hive shows the hive's nodes: heap and goroutine charts with one line
--- per node, then a row per node with its latest numbers.
+-- Hive heap and goroutine charts with one line per node, then node rows.
 function M.draw_hive(width: integer, height: integer, nodes: {hive.Node}, preferences: appearance.Preferences,
     selected: string, offset: integer, paused: boolean, status: string): Frame
     local painter = frame.new(width, height, preferences)

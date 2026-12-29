@@ -1,4 +1,4 @@
--- MIT. How the inbox words who asks, who decided and how long an approval lasts.
+-- MIT.
 local test = require("test")
 local registry = require("registry")
 local bounds = require("bounds")
@@ -23,7 +23,6 @@ local function request(id: string, state: string, prompt: string): Object
         expires_at = "2026-09-09T10:00:00.000Z", created_at = "2026-09-09T09:00:00.000Z",
         contract = {requester = {actor_id = "bee.test.requester", definition_id = "bee.tests.approvals:requester_app"}}}
 end
--- new_state: an inbox state wording requests by the shipped operation displays.
 local function new_state(workspaces: {string}): model.State
     local state = model.new(workspaces, "node-1")
     state.displays = model.displays(registry.find({["meta.type"] = model.DISPLAY}))
@@ -211,9 +210,7 @@ local function define_tests()
                 return tty.text.plain(table.concat(view.draw(140, 30, appearance.defaults(), current, model.rows(current), 0, "").rows, "\n"))
             end
             test.contains(decided("node-1", "bee.application:w:inbox"), "Approved by you")
-            -- The person of the other bee decided its own request there.
             test.contains(decided("node-2", "bee.application:w:inbox"), "Approved on laptop by its person")
-            -- This bee's person decided the other bee's request from here.
             test.contains(decided("node-2", "bee.approvals.peer.node-1"), "Approved by you")
             test.contains(decided("node-1", "bee.approvals.peer.node-2"), "Approved on laptop by its person")
         end)

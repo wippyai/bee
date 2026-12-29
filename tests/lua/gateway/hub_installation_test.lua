@@ -1,4 +1,4 @@
--- MIT. Hub consent and governed request routing.
+-- MIT.
 local test = require("test")
 local surface = require("surface")
 local catalog = require("catalog")

@@ -1,7 +1,4 @@
--- MIT. The host gateway's checks for contract calls and HTTP requests made
--- under installed grants: the authenticated application, its own workspace
--- grant, the exact binding and method, and the approved origin, method and
--- path prefix.
+-- MIT.
 local test = require("test")
 local principals = require("principals")
 local bounds = require("bounds")

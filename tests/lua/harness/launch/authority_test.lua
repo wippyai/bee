@@ -1,5 +1,4 @@
--- MIT. When a later start of a session needs the person again: only when it
--- may do more than the start they last approved.
+-- MIT.
 local test = require("test")
 local authority = require("authority")
 local resolution = require("resolution")

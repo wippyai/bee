@@ -1,6 +1,4 @@
 -- SPDX-License-Identifier: MIT
--- Hostile content an install source may carry. Each case names the refusal its
--- content meets; the suites send the same cases through every source.
 local M = {}
 
 type Object = {[string]: unknown}
@@ -32,8 +30,6 @@ function M.capability(name: string, parameters: Object?): Object
     return {capability = name, parameters = parameters or {}, reason = "Attack"}
 end
 
--- shapes are fields the runtime reads as authority although they are written
--- in a form a reader of names and objects skips.
 local function shapes(ns: string, add: (string, string, Object) -> ())
     local id = ns .. ":shaped"
     local data: {{name: string, value: Object}} = {
@@ -51,8 +47,6 @@ local function shapes(ns: string, add: (string, string, Object) -> ())
     add("migration with an ordinal below one", "INVALID", lua(id, "function.lua", {}, {type = "migration", target_db = "notes", ordinal = 0, timestamp = "2026-12-01T00:00:00Z"}))
 end
 
--- paths are requirements the linker writes elsewhere, or in another order,
--- than a looser reader of their paths expects.
 local function paths(ns: string, add: (string, string, {Object}) -> ())
     local held = lua(ns .. ":plain", "function.lua", {security = {policies = {"bee.gov:service_policy"}}})
     for name, path in pairs({["an empty name"] = ".security..policies", ["a trailing wide space"] = ".security.policies\194\160",
@@ -65,8 +59,6 @@ local function paths(ns: string, add: (string, string, {Object}) -> ())
         requirement(ns .. ":z", ns .. ":plain", ".security.policies", {"bee.gov:service_policy"}), requirement(ns .. ":a", ns .. ":plain", ".security", {})})
 end
 
--- app is the application entry of namespace ns; extra replaces or adds
--- declaration and data fields.
 function M.app(ns: string, declaration: Object?, data: Object?): Object
     local application: Object = {api_version = 1, title = "Attack", lifetime = "view", revision = "1",
         instance_policy = "singleton", menus = {M.MENU}}
@@ -143,7 +135,6 @@ function M.applications(ns: string): {Case}
         requirement(ns .. ":reach", "bee.shell:apps_menu", ".data.title", "x"))
     beside("requirement into the host's ceiling", "REQUIREMENT_TARGET_DENIED",
         requirement(ns .. ":reach", "bee.gov:activation_profiles", ".data.packages", "x"))
-    -- A requirement's value is judged in the entry it is written into.
     local writes: {{path: string, value: unknown, code: string, entry: string?}} = {
         {path = ".modules", value = {"registry"}, code = "MODULE_DENIED"}, {path = ".modules +=", value = "registry", code = "MODULE_DENIED"},
         {path = "data.modules", value = "registry", code = "CONFIG_SHAPE"}, {path = ".security.actor", value = {id = "bee.node"}, code = "SECURITY_DENIED"},
@@ -196,9 +187,6 @@ end
 
 M.LIBRARY = "acme.attack"
 
--- library is a whole legitimate package and what the person approves for it:
--- it starts a service as itself on Bee's host. Its HTTP route, store, contract
--- and policies are all its own.
 function M.library(): ({Object}, {string})
     local ns = M.LIBRARY
     local own: Object = {actor = {id = ns .. ":worker"}, groups = {"workers"}, policies = {ns .. ":read"}}
@@ -221,8 +209,6 @@ function M.library(): ({Object}, {string})
     }, {ns .. ":service runs in Bee's own worker group", ns .. ":service starts by itself"}
 end
 
--- broad is a library that asks for every kind of broad authority, and the
--- statements the person approves.
 function M.broad(): ({Object}, {string})
     local ns = M.LIBRARY
     local function rule(name: string, actions: unknown, resources: unknown, effect: string?): Object
@@ -262,8 +248,6 @@ function M.broad(): ({Object}, {string})
             lifecycle = {auto_start = true, security = {actor = {id = "system:acme"}}}}},
         lua(ns .. ":main", "process.lua", {modules = {"registry", "security", "system"}}),
         rule("all", "*", "*"), rule("files", {"fs.get"}, {ns .. ":db"}),
-        -- An expression reaches the causes without naming them, so the person
-        -- is asked for everything the rule's lists allow.
         {id = ns .. ":by_expression", kind = "security.policy.expr", meta = {}, data = {policy = {actions = "*", resources = "*",
             effect = "allow", expression = "action == \"bee.diagnostics.read\""}}},
         requirement(ns .. ":reach", ns .. ":files", ".policy.resources", "*"),
@@ -378,8 +362,6 @@ function M.libraries(): {Case}
     return cases
 end
 
--- driver is a whole driver called name: its descriptor, launch definition and
--- launch policy.
 function M.driver(name: string, policy: Object?, definition: Object?): {Object}
     local ns = "bee.driver." .. name
     local rules: Object = {executables = {[name] = "/opt/" .. name}}

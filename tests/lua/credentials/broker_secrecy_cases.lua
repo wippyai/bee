@@ -1,4 +1,4 @@
--- MIT. Focused broker test cases.
+-- MIT.
 local test = require("test")
 local json = require("json")
 local store = require("store")
@@ -28,7 +28,6 @@ function M.define(workspace: string)
         write_file(CODEX_LOGIN_SOURCE, "auth.json", CODEX_FILE_SENTINEL)
         write_file(CLAUDE_LOGIN_SOURCE, ".credentials.json", CLAUDE_FILE_SENTINEL)
 
-        -- 1. All non-materialization replies carry only metadata and digests, never secret bytes
         local codex_def = call(manager, "define", {workspace_id = ws, name = "codex_login", provider = "codex", source = {kind = "fs_directory", ref = CODEX_LOGIN_SOURCE}})
         test.is_true(codex_def.ok)
         clean(codex_def)
@@ -61,12 +60,10 @@ function M.define(workspace: string)
         test.is_false(late.ok)
         clean(late)
 
-        -- Capabilities reply carries no secret bytes
         local caps = call(outsider, "capabilities", {})
         test.is_true(caps.ok)
         clean(caps)
 
-        -- 2. Inspect the persistent database and ledger tables directly
         local db, derr = store.open()
         if not db then error("open db: " .. tostring(derr)) end
 

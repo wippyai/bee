@@ -7,7 +7,6 @@ local permission_types = require("permission_types")
 local M = {}
 type Object = {[string]: unknown}
 M.MAX_REQUEST_BYTES = 8192
--- intent is the permission request a hook carries, as the adapter names it.
 function M.intent(adapter: permission_types.Adapter, event_id: string, payload: Object): (Object?, string?)
     local content, content_error = canonical.encode({event_id = event_id, tool_name = payload.tool_name, tool_input = payload.tool_input}, M.MAX_REQUEST_BYTES)
     if not content then return nil, "permission request: " .. tostring(content_error) end

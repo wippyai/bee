@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: MIT
--- Protected kernel manifest (host trust map and bee.kernel declarations).
+-- Protected kernel manifest: host trust map and bee.kernel declarations.
 local bounds = require("bounds")
 
 local M = {}
@@ -115,15 +115,14 @@ function M.follows(kind: string): boolean
         or kind == "contract.definition" or kind == "ns.dependency" or kind == "ns.requirement"
 end
 
--- The fields a definition names the entries it runs with in.
+-- Fields naming entries a definition runs with.
 local REFERENCE_FIELDS: {[string]: boolean} = {parent = true, config = true, fs = true, func = true, env = true, set = true, store = true,
     storage = true, bucket = true, host = true, process = true, driver = true, queue = true, client = true, server = true, router = true,
     network = true, token_store = true, contract = true}
 local REFERENCE_COLLECTIONS: {[string]: boolean} = {depends_on = true, requires = true, imports = true, middleware = true,
     post_middleware = true, policies = true, methods = true}
 
--- references lists the entries a definition runs with: the code and wiring it
--- names, and the policies that `members` places in the groups it selects.
+-- The code, wiring and group-member policies a definition runs with.
 function M.references(entry: Object, members: {[string]: {string}}): {string}
     local found: {[string]: boolean} = {}
     local function add(raw: unknown)

@@ -1,19 +1,8 @@
--- MIT. The node's Hive supervisor: holds the node's mesh-wide supervisor name
--- and accepts operations only from a dispatch function, which sent them once
--- the caller held their action: this node's, or another node's, which speaks
--- for its node. It hands each operation to the node-local service its prefix
--- routes to, with the caller's PID and, for another node's, the peer node. It
--- reaches each service by the PID the service announced when it became ready
--- (or, for services already running
--- when the supervisor starts, the PID their name resolves to then) and
--- monitors it; a service that exits is forgotten until it announces again.
--- A request for a service that is not running (starting or restarting)
--- waits, up to PARKED per service, until the service tells the supervisor it
--- is ready. A request the caller stopped waiting for is dropped, never
--- delivered. Routes are registry entries of type protocol.ROUTE, which only
--- the host declares. Core upgrades retain the supervisor identity and routed
--- queues after active invocations finish; operations queued by code that
--- admitted none are refused with a reply to retry.
+-- MIT. The node's Hive supervisor: accepts operations only from dispatch
+-- functions and hands each to the service its prefix routes, by announced PID. A
+-- request for a service not running waits, up to PARKED each, until it is ready;
+-- abandoned ones drop. Routes are host-declared. Upgrades keep identity and
+-- queues; operations queued by code that admitted none are refused to retry.
 local process = require("process")
 local channel = require("channel")
 local system = require("system")
@@ -61,11 +50,9 @@ local function main(saved: upgrade.Saved?)
     local active = 0
     local upgrading = false
     local completions: channel.Channel<Completion> = channel.new(receiver.MAX_ACTIVE * 2)
-    -- services holds the PID serving each routed service name, and names the
-    -- service name each monitored PID serves.
+    -- PID per routed service name and name per monitored PID.
     local services: {[string]: string} = saved and saved.services or {}
     local names: {[string]: string} = saved and saved.names or {}
-    -- The routes, read again when a registry change commits.
     local registry_subscription = assert(eventbus.subscribe("registry", "registry.commit"))
     local registry_changes = registry_subscription:channel()
     local function routes(): ({[string]: string}?, string?)
@@ -158,8 +145,7 @@ local function main(saved: upgrade.Saved?)
         if services[name] == pid then services[name] = nil end
     end
 
-    -- adopt records the routed services already running, by their node-local
-    -- names; it runs when the supervisor starts and when routes change.
+    -- Records already-running services at start and on route changes.
     local function adopt()
         for _, name in pairs(routing) do
             if not services[name] then
@@ -178,7 +164,7 @@ local function main(saved: upgrade.Saved?)
         end
         if pid and not demanded[name] then
             if protocol.forward(pid, request) then return end
-            -- The service exited before its exit event reached the supervisor.
+            -- The service exited before its exit event arrived.
             forget(pid)
         end
         local waiting: {protocol.Forwarded} = {}
@@ -195,8 +181,7 @@ local function main(saved: upgrade.Saved?)
         demand_owner.wake(demanded, name, nil)
     end
 
-    -- ready records the process that announced it serves name; only the
-    -- process holding name on this node may announce it.
+    -- Only the process holding name may announce it.
     local function ready(from: string, data: unknown)
         if type(data) ~= "table" or type(data.name) ~= "string" then return end
         local holder = process.registry.lookup(data.name, process.registry.LOCAL)
@@ -210,10 +195,8 @@ local function main(saved: upgrade.Saved?)
     end
 
     adopt()
-    -- The backlog stream observes the durable demand queues. A change source
-    -- that refuses the subscription (starting, replacing or stopping) leaves
-    -- the backlog unwatched; the next supervisor update or registry commit
-    -- subscribes again and rescans the durable queues.
+    -- A refused change subscription leaves the backlog unwatched until the next
+    -- supervisor update or registry commit rescans.
     local function watch_backlog()
         local stream, problem = cdc.stream("bee:changes", {tables = demand_owner.tables(demanded), ops = {"insert", "update", "delete"}})
         local source: channel.Channel<any>? = nil
@@ -313,8 +296,7 @@ local function main(saved: upgrade.Saved?)
             local admitted, peer = protocol.admitted(from, node)
             local data: unknown = message:payload():data()
             if not admitted then
-                -- A Bee release before dispatch sends its operations here
-                -- itself; its sender learns what this node needs.
+                -- A Bee release from before dispatch learns what this node needs.
                 local topic = type(data) == "table" and bounds.line(data.reply_topic, 160) or nil
                 if topic then
                     process.send(from, topic, protocol.fail("update Bee on both machines (this one needs operations from Bee "

@@ -1,6 +1,5 @@
 -- MIT. What every Sessions write shares: the principal's reach, the keyed
--- operation with its replayed receipt, and the event it appends to the
--- session's thread.
+-- operation with its replayed receipt and the event it appends.
 local sql = require("sql")
 local json = require("json")
 local hash = require("hash")
@@ -21,13 +20,11 @@ type Result = transaction.Result
 type Row = {[string]: unknown}
 type Principal = access.Principal
 type Session = journal.Session
--- An operation is one keyed request of a principal: its reference names the
--- events it appends, its key replays its receipt. An operation without a key
--- keeps no receipt.
+-- One keyed request of a principal: its ref names the events it appends and its
+-- key replays its receipt.
 type Operation = {actor: string, workspace: string, node: string, ref: string, now: string, name: string, key: string?, digest: string?}
 local MAX_VALUE_BYTES = 65536
--- A work input is JSON of at most this many bytes: the encoding of a 64 KiB
--- text whose every byte is escaped, which is six bytes at most.
+-- At most this many bytes of JSON: a 64 KiB text whose every byte escapes to six.
 M.MAX_INPUT_BYTES = 6 * 65536
 M.failure = transaction.failure
 
@@ -72,7 +69,7 @@ function M.qualified(prefix: string, node: string, workspace: string, id: string
     return prefix .. ":" .. node .. ":" .. workspace .. ":" .. id
 end
 
--- missing is why a read answered no row: it failed, or there is none.
+-- Why a read answered no row: failure or absence.
 function M.missing(err: string?, what: string): Result
     if err then return transaction.statement_failure(err) end
     return transaction.failure("NOT_FOUND", what .. " does not exist")
@@ -85,14 +82,13 @@ local function start(who: Principal, workspace: string, name: string, key: strin
         now = transaction.now(), name = name, key = key, digest = digest}, nil
 end
 
--- step is an operation the owner takes on its own, whose repeat the state it
--- changes already refuses.
+-- An operation the owner takes on its own, whose repeat the changed state refuses.
 function M.step(who: Principal, workspace: string, name: string): (Operation?, Result?)
     return start(who, workspace, name, nil, nil)
 end
 
--- begin opens a keyed operation. The same request under its key answers the
--- stored receipt; another request under that key conflicts.
+-- Opens a keyed operation: the same request under its key answers the receipt,
+-- another conflicts.
 function M.begin(tx: sql.Transaction, who: Principal, workspace: string, name: string, key: string, arguments: unknown): (Operation?, Result?)
     local request, encode_error = M.encode({operation = name, arguments = arguments})
     if not request then return nil, M.failure("INTERNAL", encode_error or "operation arguments are not encodable") end
@@ -108,7 +104,7 @@ function M.begin(tx: sql.Transaction, who: Principal, workspace: string, name: s
     return nil, transaction.success(receipt, true)
 end
 
--- finish stores the receipt an operation answers and replays from then on.
+-- Stores the receipt the operation answers and replays.
 function M.finish(tx: sql.Transaction, op: Operation, target: string, receipt: Row): Result
     if op.key and op.digest then
         local receipt_json, encode_error = M.encode(receipt)
@@ -119,7 +115,6 @@ function M.finish(tx: sql.Transaction, op: Operation, target: string, receipt: R
     return transaction.success(receipt, false)
 end
 
--- append commits one event of an operation on the session's thread.
 function M.append(tx: sql.Transaction, session: Session, op: Operation, kind: string, subject: string, revision: integer, data: unknown): (string?, integer, Result?)
     local payload_json, payload_error = M.encode({kind = kind, session_ref = session.session_ref, subject = subject, revision = revision, operation = op.ref, data = data}, record_bounds.MAX_RECORD_BYTES - 1024)
     if not payload_json then return nil, 0, M.failure("INTERNAL", "encode journal event: " .. tostring(payload_error)) end

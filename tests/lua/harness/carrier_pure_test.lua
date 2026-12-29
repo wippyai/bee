@@ -1,5 +1,4 @@
--- MIT. The carrier's pure rules: a checkpoint keeps a driver's terminal; settlement
--- follows the terminal envelope and never process exit alone.
+-- MIT.
 local test = require("test")
 local hash = require("hash")
 local json = require("json")
@@ -66,7 +65,6 @@ local function reference_hook_record(binding_id: string, turn_id: string?, item:
     return record
 end
 
--- claim_of is the threads' answer to a claim of an attempt with one checkpoint.
 local function claim_of(point: unknown): Object
     return {attempt_id = "a", action_id = "action", carrier_epoch = 2, checkpoint_revision = 1, checkpoint = point, attempt_state = "running", open_turn_id = "turn"}
 end
@@ -286,7 +284,6 @@ local function define_tests()
             local cut = settle.decide({terminal = ended, stream_ended = true, exit = stopped, drained = true, exit_codes_trustworthy = false})
             test.eq((cut).outcome, "cancelled")
             test.eq((cut).resume_ref, "s1")
-            -- A result the driver reported before the stop still decides.
             local answered: driver_types.Terminal = {outcome = "succeeded", answer = "done", resume_ref = nil, usage = nil, error = nil}
             local finished = settle.decide({terminal = answered, stream_ended = false, exit = stopped, drained = true, exit_codes_trustworthy = false})
             test.eq((finished).outcome, "succeeded")
@@ -317,7 +314,6 @@ local function define_tests()
             test.eq(data1.event_revision, "1")
             test.eq(data1.payload_json, ref_data1.payload_json)
 
-            -- Replay produces byte-for-byte identical canonical payload and keys
             local batch2, err2 = hook_records.batch(binding_id, turn_id, {item})
             test.is_nil(err2)
             if not batch2 then error("batch2 is nil") end
@@ -325,7 +321,6 @@ local function define_tests()
             test.eq(data2.payload_json, data1.payload_json)
             test.eq((assert(bounds.object(batch2.records[1].body))).event_key, (assert(bounds.object(batch1.records[1].body))).event_key)
 
-            -- Optional turn_id: when omitted/nil, record carries no turn_id, but payload_json is byte-for-byte identical
             local batch_noturn, err_noturn = hook_records.batch(binding_id, nil, {item})
             test.is_nil(err_noturn)
             if not batch_noturn then error("batch_noturn is nil") end
@@ -335,19 +330,11 @@ local function define_tests()
             local data_noturn = assert(bounds.object((assert(bounds.object(batch_noturn.records[1].body))).data))
             test.eq(data_noturn.payload_json, data1.payload_json)
 
-            -- Ambiguous event key uses hook:<event_id>. A stop's ambiguity is
-            -- occurrence identity only: a prompt may stop more than once, so
-            -- the stop cannot be merged, but it still reports that activity
-            -- ended rather than that what happened is unknown.
             local amb_item = make_valid_item("evt-002", "Stop", true)
             local batch_amb, err_amb = hook_records.batch(binding_id, nil, {amb_item})
             test.is_nil(err_amb)
             if not batch_amb then error("batch_amb is nil") end
             test.eq(batch_amb.activity, "Idle")
-            -- A stop reports that the harness ended its turn: beside the hook
-            -- record it carries a hook-sourced turn signal, which is what a
-            -- thread notice watching the session recognizes. A stop failure
-            -- ends the turn as failed. Only the hook is acknowledged.
             test.eq(#batch_amb.records, 2)
             test.eq(#batch_amb.event_ids, 1)
             local signal_record = batch_amb.records[2]
@@ -362,14 +349,10 @@ local function define_tests()
             test.eq(#failed_stop.records, 2)
             test.eq(failed_stop.records[2].turn_id, turn_id)
             test.eq((assert(bounds.object((assert(bounds.object(failed_stop.records[2].body))).data))).reported_outcome, "failed")
-            -- An activity that describes a specific occurrence cannot be
-            -- attributed without that occurrence's identity.
             local untagged_tool = make_valid_item("evt-003", "PreToolUse", true)
             local batch_untagged = hook_records.batch(binding_id, nil, {untagged_tool})
             if not batch_untagged then error("batch_untagged is nil") end
             test.eq(batch_untagged.activity, "Activity uncertain")
-            -- A captured turn ends with its stop: the sequence is not
-            -- uncertain merely because the stop has no stable identity.
             local sequence = {make_valid_item("evt-010", "UserPromptSubmit", false), make_valid_item("evt-011", "PreToolUse", false),
                 make_valid_item("evt-012", "PostToolUse", false), make_valid_item("evt-013", "Stop", true)}
             local batch_sequence = hook_records.batch(binding_id, nil, sequence)
@@ -380,7 +363,6 @@ local function define_tests()
             test.eq((assert(bounds.object(batch_amb.records[1].body))).event_key, (assert(bounds.object(ref_amb.body))).event_key)
             test.eq((assert(bounds.object((assert(bounds.object(batch_amb.records[1].body))).data))).payload_json, (assert(bounds.object((assert(bounds.object(ref_amb.body))).data))).payload_json)
 
-            -- Multiple items up to 16 preserve order, event_ids and payloads
             local items: {Object} = {}
             for i = 1, 16 do
                 local it = make_valid_item(string.format("evt-%03d", i), "PreToolUse", false)
@@ -398,20 +380,16 @@ local function define_tests()
                 test.eq((assert(bounds.object((assert(bounds.object(batch_multi.records[i].body))).data))).payload_json, (assert(bounds.object((assert(bounds.object(ref_i.body))).data))).payload_json)
             end
 
-            -- Empty items list produces empty batch without error
             local empty_batch, empty_err = hook_records.batch(binding_id, turn_id, {})
             test.is_nil(empty_err)
             if not empty_batch then error("empty_batch is nil") end
             test.eq(#empty_batch.records, 0)
             test.eq(#empty_batch.event_ids, 0)
 
-            -- Normalized fields through gateway normalize preserve valid payload bytes
             local submission, norm_err = gateway_hooks.normalize("UserPromptSubmit", {
                 session_id = "sess-norm",
                 turn_id = "turn-norm",
                 prompt = "test prompt text",
-                -- The intake already accepts finite numeric observations;
-                -- record decoding must not strand one after admission.
                 duration_ms = -1,
                 tool_name = "tool_1",
             })
@@ -446,46 +424,37 @@ local function define_tests()
             local binding_id = "bind-gateway-123"
             local turn_id = "turn-action-456"
 
-            -- Invalid binding_id
             test.is_nil(hook_records.batch("", turn_id, {make_valid_item("e1", "SessionStart", false)}))
             test.is_nil(hook_records.batch("bad\0id", turn_id, {make_valid_item("e1", "SessionStart", false)}))
 
-            -- Invalid turn_id
             test.is_nil(hook_records.batch(binding_id, "", {make_valid_item("e1", "SessionStart", false)}))
             test.is_nil(hook_records.batch(binding_id, "turn\0bad", {make_valid_item("e1", "SessionStart", false)}))
 
-            -- Items not a table
             test.is_nil(hook_records.batch(binding_id, turn_id, "not a table"))
             test.is_nil(hook_records.batch(binding_id, turn_id, 123))
             test.is_nil(hook_records.batch(binding_id, turn_id, true))
 
-            -- Sparse / non-dense list
             test.is_nil(hook_records.batch(binding_id, turn_id, {[1] = make_valid_item("e1", "SessionStart", false), [3] = make_valid_item("e2", "SessionStart", false)}))
             test.is_nil(hook_records.batch(binding_id, turn_id, {a = make_valid_item("e1", "SessionStart", false)}))
 
-            -- Exceeds limit of 16 claimed hooks
             local too_many: {Object} = {}
             for i = 1, 17 do
                 too_many[i] = make_valid_item(string.format("evt-%03d", i), "PreToolUse", false)
             end
             test.is_nil(hook_records.batch(binding_id, turn_id, too_many))
 
-            -- Duplicate event_id in claim
             local dup_items = {
                 make_valid_item("evt-repeat", "PreToolUse", false),
                 make_valid_item("evt-repeat", "PostToolUse", false),
             }
             test.is_nil(hook_records.batch(binding_id, turn_id, dup_items))
 
-            -- Item not an object
             test.is_nil(hook_records.batch(binding_id, turn_id, {"not an object"}))
 
-            -- Unknown top-level field
             local with_extra = make_valid_item("e1", "SessionStart", false)
             with_extra.malicious = "injection"
             test.is_nil(hook_records.batch(binding_id, turn_id, {with_extra}))
 
-            -- Missing or invalid event_id
             local bad_eid1 = make_valid_item("e1", "SessionStart", false)
             bad_eid1.event_id = ""
             test.is_nil(hook_records.batch(binding_id, turn_id, {bad_eid1}))
@@ -496,11 +465,9 @@ local function define_tests()
             bad_eid3.event_id = "id\0ctrl"
             test.is_nil(hook_records.batch(binding_id, turn_id, {bad_eid3}))
 
-            -- Unknown hook event
             local bad_ev = make_valid_item("e1", "NonExistentEvent", false)
             test.is_nil(hook_records.batch(binding_id, turn_id, {bad_ev}))
 
-            -- Invalid occurrence
             local bad_occ1 = make_valid_item("e1", "SessionStart", false)
             bad_occ1.occurrence = ""
             test.is_nil(hook_records.batch(binding_id, turn_id, {bad_occ1}))
@@ -508,22 +475,18 @@ local function define_tests()
             bad_occ2.occurrence = "occ\0ctrl"
             test.is_nil(hook_records.batch(binding_id, turn_id, {bad_occ2}))
 
-            -- Invalid ambiguous
             local bad_amb = make_valid_item("e1", "SessionStart", false)
             bad_amb.ambiguous = "true"
             test.is_nil(hook_records.batch(binding_id, turn_id, {bad_amb}))
 
-            -- Invalid provenance
             local bad_prov = make_valid_item("e1", "SessionStart", false)
             bad_prov.provenance = ""
             test.is_nil(hook_records.batch(binding_id, turn_id, {bad_prov}))
 
-            -- Invalid sequence
             local bad_seq = make_valid_item("e1", "SessionStart", false)
             bad_seq.sequence = -1
             test.is_nil(hook_records.batch(binding_id, turn_id, {bad_seq}))
 
-            -- Invalid digest / created_at
             local bad_dig = make_valid_item("e1", "SessionStart", false)
             bad_dig.digest = "not\0valid"
             test.is_nil(hook_records.batch(binding_id, turn_id, {bad_dig}))
@@ -531,7 +494,6 @@ local function define_tests()
             bad_time.created_at = "time\0ctrl"
             test.is_nil(hook_records.batch(binding_id, turn_id, {bad_time}))
 
-            -- Missing or non-table fields
             local no_fields = make_valid_item("e1", "SessionStart", false)
             no_fields.fields = nil
             test.is_nil(hook_records.batch(binding_id, turn_id, {no_fields}))
@@ -539,22 +501,18 @@ local function define_tests()
             str_fields.fields = "not a table"
             test.is_nil(hook_records.batch(binding_id, turn_id, {str_fields}))
 
-            -- Event mismatch between item and fields
             local mis_event = make_valid_item("e1", "SessionStart", false)
             mis_event.fields = {event = "SessionEnd"}
             test.is_nil(hook_records.batch(binding_id, turn_id, {mis_event}))
 
-            -- Unknown field in fields
             local extra_in_fields = make_valid_item("e1", "SessionStart", false)
             extra_in_fields.fields = {event = "SessionStart", unauthorized = "field"}
             test.is_nil(hook_records.batch(binding_id, turn_id, {extra_in_fields}))
 
-            -- Raw content field leaked into fields
             local leak_fields = make_valid_item("e1", "UserPromptSubmit", false)
             leak_fields.fields = {event = "UserPromptSubmit", prompt = "leaked text"}
             test.is_nil(hook_records.batch(binding_id, turn_id, {leak_fields}))
 
-            -- Invalid content_sizes
             local bad_cs = make_valid_item("e1", "UserPromptSubmit", false)
             bad_cs.fields = {event = "UserPromptSubmit", content_sizes = "not a table"}
             test.is_nil(hook_records.batch(binding_id, turn_id, {bad_cs}))
@@ -565,7 +523,6 @@ local function define_tests()
             bad_cs_val.fields = {event = "UserPromptSubmit", content_sizes = {prompt = -5}}
             test.is_nil(hook_records.batch(binding_id, turn_id, {bad_cs_val}))
 
-            -- Invalid content_digests
             local bad_cd = make_valid_item("e1", "UserPromptSubmit", false)
             bad_cd.fields = {event = "UserPromptSubmit", content_digests = "not a table"}
             test.is_nil(hook_records.batch(binding_id, turn_id, {bad_cd}))
@@ -576,7 +533,6 @@ local function define_tests()
             bad_cd_hex.fields = {event = "UserPromptSubmit", content_digests = {prompt = "not_valid_hex_digest_too_short"}}
             test.is_nil(hook_records.batch(binding_id, turn_id, {bad_cd_hex}))
 
-            -- Invalid claim fields / enum fields / scalar fields in fields
             local bad_sess = make_valid_item("e1", "SessionStart", false)
             bad_sess.fields = {event = "SessionStart", session_id = ""}
             test.is_nil(hook_records.batch(binding_id, turn_id, {bad_sess}))

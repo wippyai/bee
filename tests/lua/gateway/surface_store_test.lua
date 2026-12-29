@@ -1,4 +1,4 @@
--- MIT. Durable surface selection belongs to a binding and uses revision CAS.
+-- MIT.
 local test = require("test")
 local schema = require("schema")
 local store = require("store")
@@ -133,8 +133,6 @@ local function run()
             local _, grant_commit = tx:commit()
             if grant_commit then error(tostring(grant_commit)) end
             db:release()
-            -- Recover a lost grant commit reply after reopening; the receipt
-            -- must neither advance the revision nor affect another binding.
             db = open()
             tx = begin(db)
             local replay = store.grant(tx, "surface-a", "approval-one", string.rep("a", 64), '["research:write"]')

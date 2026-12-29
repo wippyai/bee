@@ -1,7 +1,4 @@
 -- SPDX-License-Identifier: MIT
--- Recent failures: the panel of the node's own shell shows what failed, the
--- recorded reason and the raw cause. The menu entry, the notice and the cause stay
--- with that shell; a client display shows none of them.
 local test = require("test")
 local process = require("process")
 local channel = require("channel")
@@ -44,8 +41,6 @@ local function key(view: tty.Viewport, name: string)
     assert(view:send({type = "key", key = name, key_type = #name == 1 and "runes" or name, action = "press"}))
 end
 
--- started runs a shell command as the terminal does, under its declared actor
--- and scope. seen keeps every frame it has shown.
 type Shell = {view: tty.Viewport, pid: string, updates: channel.Channel<unknown>, seen: {string}}
 local function started(command: string, ...: unknown): Shell
     local meta = assert(bounds.object(assert(registry.get(command)).meta))

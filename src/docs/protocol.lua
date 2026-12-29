@@ -1,7 +1,6 @@
 local bounds = require("bounds")
 local M = {}
--- One list page, one search page, one read window. The read window matches the
--- record text bound the other agent-facing tools already use.
+-- Page and window bounds; the read window matches the agent record text bound.
 M.MAX_LIST = 64
 M.MAX_RESULTS = 16
 M.MAX_READ_BYTES = 16384
@@ -13,8 +12,7 @@ type WebOperation = "web_search" | "web_read" | "web_toc" | "web_index"
 type ListRequest = {operation: "list", topic: string?, offset: integer, limit: integer?}
 type SearchRequest = {operation: "search", query: string, topic: string?, offset: integer, limit: integer?}
 type ReadRequest = {operation: "read", id: string, section: string?, offset: integer, limit: integer}
--- The live operations read the documentation site the corpus is selected
--- from; each answers one window of the fetched page.
+-- Live operations on the corpus source site.
 type WebRequest = {operation: WebOperation, query: string?, path: string?, offset: integer, limit: integer}
 type Request = ListRequest | SearchRequest | ReadRequest
 local WEB_FIELDS: {[string]: {string}} = {web_search = {"query"}, web_read = {"path"}, web_toc = {}, web_index = {}}
@@ -54,8 +52,7 @@ local function window_bounds(value: {[string]: unknown}): (integer?, integer?, s
     end
     return offset, limit, nil
 end
--- web decodes a live documentation request, or returns nil without an error
--- when raw names an offline operation for decode.
+-- nil without error for an offline operation.
 function M.web(raw: unknown): (WebRequest?, string?)
     local value = bounds.object(raw)
     local op = value and web_operation(value.operation)
@@ -166,8 +163,7 @@ function M.decode(raw: unknown): (Request?, string?)
     local request: ReadRequest = {operation = "read", id = id, section = section, offset = offset, limit = limit}
     return request, nil
 end
--- The MCP input schema, generated from the same bounds the decoder enforces
--- so the advertised contract cannot drift from what read accepts.
+-- Generated from the decoder's bounds.
 function M.schema(): {[string]: unknown}
     local id = {type = "string", minLength = 1, maxLength = M.MAX_ID_BYTES}
     local topic = {type = "string", pattern = "^[a-z0-9_-]+$", maxLength = 64}

@@ -1,4 +1,4 @@
--- MIT. Decoders for the work lifecycle bodies the authority commits.
+-- MIT. Decoders of work lifecycle bodies.
 local types = require("types")
 local bounds = require("bounds")
 local values = require("values")
@@ -16,8 +16,7 @@ function M.admitted(value: unknown): (types.Admitted?, string?)
     if not binding_ref then return nil, "binding_ref is not an identifier" end
     if not binding_digest then return nil, "binding_digest is not an identifier" end
     if not budget_ref then return nil, "budget_ref is not an identifier" end
-    -- Lineage of a launched child action: the causally parent action in the
-    -- launching agent's thread, when one exists. It narrows nothing by itself.
+    -- The launching agent's parent action, for lineage.
     local parent_action_id: string? = nil
     if object.parent_action_id ~= nil then
         parent_action_id = bounds.id(object.parent_action_id)

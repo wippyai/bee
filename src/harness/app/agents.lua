@@ -1,7 +1,7 @@
 -- MIT. The Agent window's view of the sessions contract: the launchable
--- catalog, one open session and the work given to it. Every call goes through
--- the sessions client, so admission, executors and placement stay behind the
--- contract. Calls are synchronous; the window runs them off its event loop.
+-- MIT. The Agent window's view of the sessions contract: catalog, open session
+-- and its work, all through the sessions client. Calls are synchronous; the
+-- window runs them off its event loop.
 local sessions = require("sessions")
 local json = require("json")
 local funcs = require("funcs")
@@ -45,8 +45,6 @@ local function describe(fault: Fault?): string
     return fault.message
 end
 
--- explain words why an entry cannot open, from the kind of refusal the
--- catalog reports.
 local function explain(candidate: sessions_protocol.Candidate, driver: string?, has: {[string]: boolean}): string
     local reason = candidate.reasons[1] or (candidate.status == "ready" and "" or candidate.status)
     if candidate.status == "ready" or has["configuration:needs_setup"] then return reason end
@@ -58,8 +56,7 @@ local function explain(candidate: sessions_protocol.Candidate, driver: string?, 
         or "This agent's setup is unavailable. Check installation, folder and permissions."
 end
 
--- visible_profiles is the entries a search shows: ready ones first, then in title or
--- driver order. include_unavailable adds those that cannot open.
+-- Ready entries first, then title or driver order; include_unavailable adds the rest.
 function M.visible_profiles(listing: Listing, include_unavailable: boolean, query: string, sort: Order?): Listing
     local shown: Listing = {items = {}, unavailable = listing.unavailable, notes = listing.notes}
     local search = query:lower()
@@ -75,7 +72,6 @@ function M.visible_profiles(listing: Listing, include_unavailable: boolean, quer
     return shown
 end
 
--- list reads every agent a person may start.
 function M.list(client: sessions.Client, include_unavailable: boolean): (Listing?, string?)
     local listing: Listing = {items = {}, unavailable = 0, notes = {}}
     local cursor: string? = nil
@@ -113,8 +109,7 @@ function M.profile_drivers(listing: Listing): {{definition_ref: string, title: s
     return choices
 end
 
--- A session on screen: the driver it runs, then its title, which is its
--- profile's name unless the person named the session.
+-- A session on screen: its driver, then its title (the profile name unless named).
 function M.label(driver: string?, title: string): string
     return titles.join({driver, title})
 end
@@ -124,8 +119,7 @@ local function conversation(session: sessions.Session): Conversation
     return {session = session, turns = turns, notice = "", thread_cursor = 0}
 end
 
--- The key identifies one open operation: retrying the same key returns the
--- same session, never a second one.
+-- Retrying with the same key returns the same session.
 function M.open(client: sessions.Client, definition: string, profile: {id: string, revision: integer}?,
     key: string, workspace: string?, overrides: {name: string?, role: string?, workdir: sessions_protocol.Workdir?, worktree: string?, account: string?, resume_ref: string?}?): (Conversation?, string?)
     local session, fault = client:open({definition = definition, profile = profile, workspace = workspace, overrides = overrides, operation_key = key})
@@ -138,8 +132,7 @@ function M.reopen(client: sessions.Client, previous: sessions_protocol.SessionSn
     return M.open(client, previous.definition, previous.saved_profile, key, previous.workspace)
 end
 
--- Sends text as one unit of work. A failed send keeps its key, so submitting
--- the same text again resolves the earlier attempt instead of duplicating it.
+-- A failed send keeps its key, so resubmitting the text resolves that attempt.
 function M.submit(conv: Conversation, text: string, new_key: () -> string): boolean
     if conv.read_only then conv.notice = "Read-only · messaging is not allowed by this bee"; return false end
     local unsent = conv.unsent
@@ -156,12 +149,9 @@ function M.submit(conv: Conversation, text: string, new_key: () -> string): bool
     return true
 end
 
--- controls says whether a session's bee lets the person control it.
 function M.controls(node: string?, scope: string?): boolean return not node or scope == "open" end
--- control closes, removes or renames one session and returns why it was
--- refused. Removing stops its agent first and takes its history along unless
--- its thread is shared; an empty name returns the automatic title. The key
--- makes a retry resolve the same operation.
+-- Removing stops the agent first and takes history unless the thread is shared;
+-- an empty name restores the automatic title. The key makes a retry idempotent.
 function M.control(client: sessions.Client, verb: Verb, target: Snapshot, key: string, name: string?): string?
     local done: unknown, fault: Fault? = nil, nil
     if verb == "close" then done, fault = client:close({session = target.session, incarnation = target.incarnation, operation_key = key})
@@ -170,8 +160,7 @@ function M.control(client: sessions.Client, verb: Verb, target: Snapshot, key: s
     return not done and describe(fault) or nil
 end
 
--- removal_message asks to delete a session and its history, on two lines:
--- the question, then its keys. A thread shared with others keeps its history.
+-- Two lines: the question and its keys. A shared thread keeps its history.
 function M.removal_message(title: string, lifecycle: string, shared: boolean): string
     local stopped = lifecycle ~= "closed" and " · its agent stops first" or ""
     if shared then
@@ -181,8 +170,6 @@ function M.removal_message(title: string, lifecycle: string, shared: boolean): s
     return "Delete " .. title .. " and its history?\nEnter deletes · Esc cancels" .. stopped
 end
 
--- rename_message shows the name line being typed for a session, with its
--- cursor, then its keys.
 function M.rename_message(title: string, line: string): string
     return "Rename " .. title .. ": " .. line .. "\nEnter saves · an empty name returns the automatic title · Esc keeps the name"
 end
@@ -238,8 +225,6 @@ function M.preparation_progress(raw: unknown): ({state: "starting", detail: stri
     if not detail then return nil, "executor preparation progress has invalid detail" end
     return {state = "starting", detail = detail}, nil
 end
--- observe adds what a session event reports to its turn and returns why it
--- could not be read.
 local function observe(turn: Turn, kind: unknown, data: Object): string?
     local running = turn.state == "queued" or turn.state == "starting" or turn.state == "working"
     if kind == "text" and data.segment_id == "executor-stderr" and type(data.text) == "string" then
@@ -298,8 +283,7 @@ local function observe_thread(conv: Conversation)
     conv.thread_cursor = cursor
 end
 
--- look reads one turn without waiting and returns why it could not. A bee that only lets the person read
--- answers its state; await would take part in the work.
+-- Reads one turn without blocking. A read-only bee answers state, as await takes part.
 local function look(turn: Turn, read_only: boolean?): string?
     if not read_only then
         local observed, fault = turn.work:await({timeout_ms = 0})
@@ -317,8 +301,7 @@ local function look(turn: Turn, read_only: boolean?): string?
     return nil
 end
 
--- wait_label words a wait as a session's state; a stall stays named beside a
--- request that does not explain it.
+-- A stall stays named beside a request that does not explain it.
 function M.wait_label(wait: Wait?, activity: string?): string?
     local label: string? = nil
     if wait == "person" then label = "waiting for you" elseif wait == "reply" then label = "waiting for a reply" end
@@ -326,15 +309,13 @@ function M.wait_label(wait: Wait?, activity: string?): string?
     return label
 end
 
--- wait_short is the wait in the width of the sidebar rail.
 function M.wait_short(wait: Wait?): string?
     if wait == "person" then return "needs you" end
     if wait == "reply" then return "awaiting" end
     return nil
 end
 
--- waits reads what each of this bee's sessions waits for. With review it names
--- one session and also reads the request waiting on its thread.
+-- With review it names one session and reads its thread's waiting request.
 function M.waits(refs: {string}, review: boolean?): (Awaited?, string?)
     local found: Awaited = {waits = {}, reviews = {}}
     for first = 1, #refs, M.MAX_WAIT_REFS do
@@ -363,12 +344,10 @@ function M.waits(refs: {string}, review: boolean?): (Awaited?, string?)
     return found, nil
 end
 
--- concerns says whether an approval event is this conversation's own.
 function M.concerns(conv: Conversation, event: unknown): boolean
     return waiting.concerns(event, conv.session.snapshot.thread_ref, conv.session:ref(), conv.review and conv.review.approval_id)
 end
 
--- Reads the session snapshot and observes each unsettled turn without waiting.
 function M.refresh(conv: Conversation): boolean
     local current, fault = conv.session:get()
     if not current then
@@ -435,8 +414,7 @@ function M.workspace(id: string, ask: Ask): Workspace?
     return {label = label ~= "" and label or names.label(id), folder = path ~= "" and path or "Workspace root"}
 end
 
--- directory lists the sessions in workspace (every permitted workspace when
--- nil), open sessions first; closed sessions only when include_closed.
+-- Open sessions first; closed only with include_closed. A nil workspace is every permitted one.
 function M.directory(client: sessions.Client, workspace: string?, include_closed: boolean?): ({Snapshot}?, string?)
     local rows: {Snapshot} = {}
     local cursor: string? = nil

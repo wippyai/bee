@@ -1,5 +1,4 @@
--- MIT. The approval hints of a carrier: a subscription it can name, pages it
--- can acknowledge, and an answer that is neither is refused rather than kept.
+-- MIT.
 local test = require("test")
 local bounds = require("bounds")
 local spec_fixture = require("spec_fixture")
@@ -17,7 +16,6 @@ local function waiting(subscription: string?): machine.Session
         terminal = nil, stream_ended = false, exit = nil, eof = {stdout = false, stderr = false}, runner = nil, settled = nil, recovered = false, output = "open", pending_hint = nil,
         stderr_sequence = 0, last_sequence = {stdout = 0, stderr = 0}, held_from = nil, dropping_stdout = false}
 end
--- threads answers each subscription operation with what a case names.
 local function threads(answers: {[string]: Object}): machine.IO
     return {
         call = function(target: string, value: unknown): (unknown, string?)

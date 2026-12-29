@@ -1,4 +1,4 @@
--- MIT. Comparison uses effective operation and scope, including template meaning.
+-- MIT.
 local test = require("test")
 local fixtures = require("fixtures")
 local bounds = require("bounds")

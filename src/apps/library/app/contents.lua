@@ -1,4 +1,4 @@
--- MIT. Read-only package browser state. All reads go through the public Hub API.
+-- MIT. Read-only package browser state from the public Hub API.
 local json = require("json")
 local base64 = require("base64")
 local text = require("text")

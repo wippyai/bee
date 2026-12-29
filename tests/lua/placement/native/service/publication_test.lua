@@ -37,8 +37,6 @@ end
 local function intend(db: sql.DB, value: types.Spec): store.Result
     return arrange.intend(db, value, assert(spec_codec.digest(value)), {kind = "native", capability = "process_group", exit_observation = "independent"})
 end
--- A hosted runner claims the attempt, as its own runner or recording
--- claim_as; a sweep inside the window leaves a present runner's claim.
 local function claim(db: sql.DB, value: types.Spec, claim_as: string?): runner_fixture.Runner
     local intended = intend(db, value)
     if not intended.ok or not intended.attempt then error(intended.message or "intent") end
@@ -46,8 +44,6 @@ local function claim(db: sql.DB, value: types.Spec, claim_as: string?): runner_f
     test.is_true(service.sweep().ok)
     return runner
 end
--- Evidence the materialization itself recorded; supervision sweeps add
--- reconcile evidence at their own schedule.
 local function own_evidence(db: sql.DB, id: string): integer
     local page = store.evidence(db, id, 0, 256)
     if not page then error("evidence unavailable") end
@@ -123,8 +119,6 @@ local function define_tests()
                     local db, open_error = store.open()
                 if not db then error(open_error or "store") end
                 local value = launch(fresh())
-                -- The sweeper records on the attempts it serves at its own
-                -- time; the evidence counted here is the runner's alone.
                 local sweeper = sweeper_hold.hold()
                 local runner = claim(db, value, foreign and "foreign-runner" or nil)
                 local id = runner.attempt_id

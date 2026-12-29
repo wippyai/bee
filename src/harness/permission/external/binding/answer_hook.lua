@@ -65,9 +65,7 @@ local function handle(raw: unknown): Reply
         saved_profile_revision = bounds.count(request.saved_profile_revision)
         if not saved_profile_id or not saved_profile_revision or saved_profile_revision < 1 then return fail("saved hook profile is malformed") end
     elseif request.saved_profile_revision ~= nil then return fail("saved profile revision has no profile") end
-    -- The session's carrier runs under the plan admitted for its attempt:
-    -- the hook judges each permission under that plan's profile and answer
-    -- mode, while the choices it was admitted under stand.
+    -- Hooks judge under the attempt's admitted profile and answer mode while it stands.
     local effective_profile, profile_error = profiles.profile(request.effective_profile)
     if not effective_profile then return fail("session records no admitted profile: " .. tostring(profile_error)) end
     local answers = effective_profile.bee.permission_answers
@@ -99,7 +97,7 @@ local function handle(raw: unknown): Reply
     end
     local refusal = changed()
     if refusal then return fail(refusal) end
-    -- The person may take long to answer, so everything is asked again then.
+    -- The person may take long, so everything is checked again.
     local function revalidate(): string?
         local standing, _, stopped = resolution.standing(admitted)
         if not standing then return stopped end
@@ -110,7 +108,6 @@ local function handle(raw: unknown): Reply
     if pulled.phase ~= "accepted" or pulled.session ~= session then return fail("hook turn is no longer accepted by this session") end
     local saved = bounds.object(pulled.checkpoint)
     if not saved or saved.attempt_id ~= attempt_id then return fail("hook turn belongs to a different native attempt") end
-    -- What the exchange keeps between answers of one turn.
     local point, point_error = checkpoint.turn_permissions(saved.permission_checkpoint, plan_digest)
     if not point then return fail(tostring(point_error)) end
     local state: exchange.State = {binding_id = binding_id, request = {owner_id = session, session_ref = session, workspace_id = workspace, thread_id = thread_id,
@@ -151,7 +148,7 @@ local function handle(raw: unknown): Reply
     local detected, detect_error = exchange.detect(ctx, asked)
     if detect_error then return fail(detect_error) end
     if detected == 0 then
-        -- A replay answers as before, or continues from the durable intent.
+        -- A replay answers as before or continues the durable intent.
         local line, refused = hook_exchange.response(ctx, event_id)
         if refused then return fail(refused) end
         if line then return {ok = true, value = {permission_response = line}} end
@@ -159,9 +156,7 @@ local function handle(raw: unknown): Reply
     end
     local committed, commit_error = commit(asked)
     if not committed then return fail(tostring(commit_error)) end
-    -- The decision arrives as an approval transition committed on the
-    -- thread, and the request's deadline withdraws it; each commit and the
-    -- deadline advance the exchange until it writes the response.
+    -- Each thread commit and the deadline advance the exchange until it responds.
     local deadline_ms: integer? = nil
     for _, item in ipairs(point.permissions) do
         if item.correlation_id == event_id and item.phase ~= "closed" then deadline_ms = item.deadline_ms end

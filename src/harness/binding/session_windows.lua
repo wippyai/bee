@@ -1,6 +1,5 @@
--- MIT. A removed session leaves no Agents window behind: every window that
--- shows it, by its session argument or by a checkpoint continuing its
--- thread, closes, so the node forgets it and never reopens it.
+-- MIT. Removing a session closes every window showing it, by argument or
+-- checkpoint thread, so the node forgets them.
 local json = require("json")
 local system = require("system")
 local bounds = require("bounds")

@@ -24,11 +24,8 @@ var nodeName = regexp.MustCompile(`^(bee-(client-)?[0-9a-f]{32}|[0-9a-f]{8}-[0-9
 // isNodeName reports whether name is a node id Bee issues.
 func isNodeName(name string) bool { return nodeName.MatchString(name) }
 
-// Members resolves the identity keys of nodes on other machines from the
-// membership the hive's gossip carries. The hive secret is the trust root
-// across machines: a node of another machine is trusted under the key it
-// advertises, while a node whose key this machine published locally is only
-// trusted under that key.
+// Members resolves identity keys of other machines' nodes from gossip, trusted
+// under the hive secret; locally published keys take precedence.
 type Members struct {
 	membership atomic.Pointer[clusterapi.Membership]
 	// client marks the node as a display, which advertises its role.
@@ -42,15 +39,11 @@ func (m *Members) bind(membership clusterapi.Membership) { m.membership.Store(&m
 const (
 	MetaMachine     = "bee.machine"
 	MetaMachineName = "bee.machine_name"
-	// MetaRole is advertised by a node that is not a bee: an in-memory client
-	// displaying another node.
+	// MetaRole is advertised by non-bee nodes, such as display clients.
 	MetaRole = "bee.role"
 )
 
-// advertise publishes the machine's id and name in this node's gossip
-// metadata, so every node of the hive sees the current name. A machine
-// without a hive advertises nothing. A client also advertises its role, so
-// the hive's nodes tell displays from bees.
+// advertise publishes machine id, name and a client's role in gossip.
 func (m *Members) advertise(hive *Hive) {
 	bound := m.membership.Load()
 	if bound == nil || hive == nil || hive.Machine == "" || hive.Name == "" {
@@ -91,11 +84,8 @@ var (
 // portLock is the file whose lock claims the machine's gossip port.
 const portLock = "port.lock"
 
-// claimGossipPort returns port when this process is the first on the machine to
-// claim it and both gossip protocols can bind it, else 0 so the runtime picks
-// one. The claim is a file lock held until the process ends, so bees starting
-// together never contend for the port; the first holds the port other machines
-// dial.
+// claimGossipPort returns port for the first process of the machine to claim
+// and bind it, else 0; the file lock lasts for the process.
 func claimGossipPort(dir string, port int) int {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return 0

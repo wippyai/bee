@@ -1,7 +1,4 @@
--- MIT. What a governed app does with Sessions: resolve the public contract,
--- open the owner binding and call it, the actions the client library takes.
--- The suite makes fake owners the contracts' defaults, so the probe names the
--- real owner bindings the client library resolves on a node.
+-- MIT.
 local contract = require("contract")
 local bounds = require("bounds")
 

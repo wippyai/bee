@@ -1,5 +1,5 @@
--- MIT. Creates the fresh baseline placement store; refuses any
--- pre-existing placement tables plainly without modifying or deleting files.
+-- MIT. Creates the baseline placement store; pre-existing placement tables are
+-- refused and left intact.
 local schema = require("schema")
 
 return require("migration").define(function()

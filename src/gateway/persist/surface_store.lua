@@ -1,5 +1,5 @@
--- MIT. Transaction-local storage of an admitted MCP surface and its selection.
--- The caller owns authorization, decoding and transaction commit/rollback.
+-- MIT. Transaction-local storage of an admitted surface and selection; the caller
+-- authorizes and commits.
 local bounds = require("bounds")
 local json = require("json")
 local capability_model = require("capability_model")
@@ -56,18 +56,15 @@ function M.profile_authority(tx: sql.Transaction, binding_id: string, workspace:
     if not expected or canonical.encode(expected) ~= canonical.encode(configuration) then return nil,fault("DENIED","surface exceeds its recorded consent") end
     return grant,nil
 end
--- pinned_trait reports whether the installed application trait is still the
--- one the person saw when saving the profile: same application revision,
--- declaration and tools.
+-- Whether the installed trait has the revision, declaration and tools the person saw.
 function M.pinned_trait(id: string, recorded: unknown, loader: trait_access.Loader?): boolean
     local pin = bounds.object(recorded)
     local live = pin and (loader or trait_access.load)(id)
     return live ~= nil and pin.application_ref == live.application_ref and pin.application_revision == live.application_revision
         and pin.digest == live.digest and canonical.encode(pin.tools) == canonical.encode(live.tools)
 end
--- consented returns the traits a saved profile consent record covers that the
--- declaration still offers active and selectable: a host trait, or an
--- application trait whose installation is the one the person saw.
+-- Consented traits the declaration still offers: host traits, or application
+-- traits whose installation is unchanged.
 local function consented(record: authority.Grant, declaration: {[string]: unknown}, hosts: {agent_trait.Declaration}, loader: trait_access.Loader?): {string}
     if record.domain ~= "profile_choices" or record.provenance.kind ~= "consent" then return {} end
     local parameters = bounds.object(record.scope.parameters)
@@ -254,8 +251,8 @@ local function active_receipts(tx: sql.Transaction, binding_id: string, now: int
     end
     return active, nil
 end
--- The approval owner has consumed the exact effect before this transaction.
--- Recording the receipt and revision together makes a lost commit reply replayable.
+-- The approval effect is already consumed; receipt and revision together make a
+-- lost commit reply replayable.
 function M.grants(tx: sql.Transaction, binding_id: string, now: integer?, loader: trait_access.Loader?): ({string}?, Fault?)
     local receipts, receipt_error = active_receipts(tx, binding_id, now, "read MCP access grants", "invalid grant traits")
     if not receipts then return nil, receipt_error end
@@ -270,9 +267,8 @@ function M.grants(tx: sql.Transaction, binding_id: string, now: integer?, loader
     table.sort(result)
     return result, nil
 end
--- carry records, for a binding admitted for a restarted agent session, a
--- receipt of each access grant the session still holds whose traits the
--- binding's own surface offers, and returns the traits it activates.
+-- Records receipts for a restarted session's held access grants and returns the
+-- traits they activate.
 function M.carry(tx: sql.Transaction, binding_id: string, subject: string, workspace: string,
     offered: (traits: {string}) -> boolean, now: integer): ({string}?, Fault?)
     local rows, err = tx:query("SELECT DISTINCT a.approval_id,a.proposal_digest,a.traits_json,a.grant_id FROM bee_gateway_access_receipts a JOIN bee_gateway_bindings b ON b.binding_id = a.binding_id WHERE b.subject = ? AND b.workspace_id = ? AND a.binding_id <> ? ORDER BY a.approval_id ASC", {subject, workspace, binding_id})
@@ -314,9 +310,7 @@ end
 function M.receipt(db: sql.DB, binding_id: string, approval_id: string)
     return db:query("SELECT traits_json FROM bee_gateway_access_receipts WHERE binding_id = ? AND approval_id = ?", {binding_id, approval_id})
 end
--- A receipt is durable evidence, not a new authorization mechanism.  When
--- several approved effects carry one trait, the explicit approval-ID order
--- makes the provenance selected for a retried runtime call stable.
+-- Explicit approval-id order makes retried provenance stable.
 function M.runtime_grant(tx: sql.Transaction, binding_id: string, trait_id: string, now: integer?, name: string?, loader: trait_access.Loader?): (Grant?, Fault?)
     if not bounds.id(binding_id) or not bounds.id(trait_id) then return nil, fault("INVALID", "invalid runtime receipt lookup") end
     local receipts, receipt_error = active_receipts(tx, binding_id, now, "read application runtime access receipt", "invalid application runtime access receipt")
@@ -375,15 +369,13 @@ function M.grant(tx: sql.Transaction, binding_id: string, approval_id: string, d
     if not updated or update_error or updated.rows_affected ~= 1 then return nil, fault("STORAGE", "advance MCP grant revision") end
     return M.read(tx, binding_id)
 end
--- closed reports whether a binding takes nothing new: it is sealed or has
--- stopped being live. An identity no binding holds is not closed.
+-- Sealed or dead; an unknown identity counts as open.
 function M.closed(tx: sql.Transaction, binding_id: string): (boolean, string?)
     local rows, err = tx:query("SELECT 1 FROM bee_gateway_bindings b WHERE b.binding_id = ? AND NOT (" .. liveness.intake .. ")",
         {binding_id, clock.stamp(math.floor(seam.now("bee.gateway.binding.clock"):unix_nano() / 1000000))})
     if not rows or err then return false, "read agent binding: " .. tostring(err) end
     return #rows > 0, nil
 end
--- access_rows are the rows an access decision writes, inside its transaction.
 function M.access_rows(tx: sql.Transaction): access.AccessRows
     return {
         current = function(binding_id: string, subject: string): (string?, string?)

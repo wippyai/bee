@@ -1,4 +1,4 @@
--- MIT. Focused plan test cases.
+-- MIT.
 local test = require("test")
 local plan = require("plan")
 local review = require("review")
@@ -142,8 +142,7 @@ local function define_tests()
                 if name == "acme/app" then return {"2.0.0", "1.0.0"}, false, nil end
                 return {}, false, nil
             end
-            -- Only the lower parent has a satisfiable closure. Runtime still
-            -- chooses 2.0.0 and reports its missing child rather than downgrading.
+            -- The runtime chooses 2.0.0 and reports its missing child without downgrading.
             test.is_nil((graph.resolve({{component = "acme/app", version = "*", parameters = {}}}, artifacts)))
         end)
         test.it("measures a large policy closure without the message encoder limit", function()

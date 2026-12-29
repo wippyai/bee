@@ -1,6 +1,5 @@
 -- SPDX-License-Identifier: MIT
--- Destination authoring guide: index, focused sections, a starter example, and
--- human delivery steps.
+-- Destination authoring guide: index, sections, starter and delivery steps.
 local json = require("json")
 local admission = require("admission")
 

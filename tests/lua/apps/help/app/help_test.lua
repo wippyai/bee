@@ -1,5 +1,4 @@
--- MIT. Keyboard help shows each tab's bindings at both supported frame sizes,
--- scrolls within its table and opens from the desktop context menu.
+-- MIT.
 local test = require("test")
 local view = require("view")
 local menu = require("menu")
@@ -37,7 +36,6 @@ local function define_tests()
         test.it("scrolls a tab that is taller than the window", function()
             local rows = view.capacity(60, 8)
             test.is_true(rows < #view.bindings("workspaces"))
-            -- Two lines down, past the first group's heading and its first binding.
             local shown = table.concat(view.draw(60, 8, appearance.defaults(), "workspaces", 2).rows, "\n")
             test.is_nil((shown:find("Enter ", 1, true)))
             test.contains(shown, view.bindings("workspaces")[2].action)

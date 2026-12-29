@@ -1,10 +1,4 @@
--- MIT. Capability elevation end to end: an agent attempt asks for one
--- host catalog capability, the person approves its catalog wording bound
--- to that thread and attempt, consumption writes one resources grant row
--- for the authenticated thread actor, and placement resolves it for that
--- attempt only. A child attempt resolves nothing. A capability exercised
--- through gateway tools is held as its consumed approval, and only that
--- attempt's tool calls run the approved command.
+-- MIT.
 local shared_authority = require("shared_authority")
 local test = require("test")
 local bounds = require("bounds")
@@ -79,8 +73,6 @@ local function ensure_approver_policy()
     apply(policies_entry)
 end
 type Bound = {binding_id: string, thread_id: string, attempt_id: string}
--- One admitted attempt on a fresh thread, bound to the gateway with these
--- tools and the fixture approver policy for elevation.
 local function attempt_binding(workspace: string, tools: {string}): Bound
     local thread = tostring(call(AGENT, workspace, "bee.threads.binding:create",
         {thread_id = fresh("thread"), idempotency_key = fresh("key"), title = "Elevation"}).thread_id)
@@ -101,16 +93,12 @@ local function attempt_binding(workspace: string, tools: {string}): Bound
         tools = tools, ttl_ms = 600000, idempotency_key = fresh("admit"), surface = surface, workspace_id = workspace})
     return {binding_id = tostring((assert(bounds.object(binding.binding))).binding_id), thread_id = thread, attempt_id = attempt}
 end
--- A workspace on the machine home folder, which exists, and which no display
--- watches: an elevation requested in it presents the approvals app on no
--- desktop, so later suites see the node's desktops as this suite found them.
 local function isolated(): {id: string, path: string}
     local path = assert(env.get("bee.env:machine_home"))
     local added, err = client.call(assert(system.node.id()), "workspace_add", {path = path, label = "elevation"})
     if not added then error("workspace_add: " .. tostring(err)) end
     return {id = tostring(added.workspace), path = path}
 end
--- The approver decides one pending elevation as approved.
 local function approve(workspace: string, approval_id: unknown)
     local read = call(APPROVER, workspace, "bee.approvals.binding:read", {approval_id = approval_id})
     call(APPROVER, workspace, "bee.approvals.binding:decide", {approval_id = approval_id,

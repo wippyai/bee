@@ -1,5 +1,4 @@
--- MIT. Generic workdir-preparer extension point discovery, host authorization,
--- setup execution and cleanup execution.
+-- MIT. Workdir-preparer discovery, host authorization, setup and cleanup.
 local registry = require("registry")
 local funcs = require("funcs")
 local sql = require("sql")
@@ -170,18 +169,13 @@ function M.setup(db: sql.DB, request: types.Spec, attempt_id: string, initial_wo
     return current_work_dir, extra_roots, nil
 end
 
--- An attempt's preparer cleanup runs under its lock: a process name the
--- runtime releases when its holder ends, so one cleanup runs at a time and a
--- crashed holder frees the attempt for the next caller. A process name admits
--- every coroutine of its process, so the attempts a process holds are kept in
--- held as well.
+-- Cleanup runs under a process-name lock released at holder exit; held tracks a
+-- process's own, as names admit all its coroutines.
 M.LOCK = "bee.placement.preparers/"
 M.ENDED = "workdir_preparer.cleanup_ended"
 local held: {[string]: boolean} = {}
--- locked runs the cleanup when the caller takes the attempt's lock and
--- reports busy while another live caller holds it. Each run ends with an
--- M.ENDED evidence line recorded after the lock is free, which wakes every
--- caller waiting on it.
+-- Runs cleanup under the lock, else reports busy; an M.ENDED line after release
+-- wakes waiters.
 local function locked(attempt: types.Attempt, lock: string, after: integer?): (boolean?, string?, boolean)
     seam.call("bee.placement.native.service.workdir_preparers.cleanup_attempted", {attempt_id = attempt.attempt_id})
     seam.hold("bee.placement.native.service.workdir_preparers.cleanup_gate", {attempt_id = attempt.attempt_id})
@@ -209,13 +203,8 @@ local function locked(attempt: types.Attempt, lock: string, after: integer?): (b
     end
     return ok, problem, false
 end
--- cleanup runs the attempt's preparer cleanups in the caller. While another
--- caller holds the attempt's lock this one follows it: the end the holder
--- records, any outcome it records, or the holder process's exit is a reason
--- to try the lock again, and a failure recorded meanwhile is this call's
--- outcome too. A CDC stream subscribes when its channel is first taken, so
--- the follower takes it before it tries the lock again: an end recorded
--- after that try reaches the follower.
+-- Runs cleanups, following another holder's end, outcome or exit; a recorded
+-- failure is this call's. The CDC stream subscribes before the lock retry.
 function M.cleanup(attempt: types.Attempt): (boolean, string?)
     local lock = M.LOCK .. attempt.attempt_id
     local db, open_error = store.open()
@@ -241,9 +230,7 @@ function M.cleanup(attempt: types.Attempt): (boolean, string?)
         local holder = process.registry.lookup(lock, process.registry.LOCAL)
         local holder_id = holder and tostring(holder)
         local follow = holder_id ~= nil
-        -- A holder in this process ends with the M.ENDED row; another
-        -- process's holder is also followed to its exit. A holder that has
-        -- already exited has released the lock, so the caller tries again.
+        -- An exited holder has released the lock, so retry.
         if holder_id and holder_id ~= own and holder_id ~= watched then
             if watched then process.unmonitor(watched) end
             watched = nil
@@ -270,8 +257,7 @@ function M.execute_cleanup(attempt: types.Attempt, after: integer?): (boolean, s
     local db, open_error = store.open()
     if not db then return false, open_error end
     local plans, plans_error = store.preparers(db, attempt.attempt_id)
-    -- A preparer's cleanup runs outside the store: the connection is held
-    -- only to record each outcome.
+    -- The connection is held only to record outcomes.
     db:release()
     if not plans then return false, plans_error end
     local function note(binding: string, outcome: "planned" | "cleaned" | "retained", kind: string, detail: string): string?

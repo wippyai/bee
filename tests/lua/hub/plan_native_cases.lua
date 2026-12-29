@@ -1,4 +1,4 @@
--- MIT. Focused plan test cases.
+-- MIT.
 local test = require("test")
 local plan = require("plan")
 local support = require("support")

@@ -1,5 +1,4 @@
--- MIT. Distribution progress is independent for every destination and CAS
--- fenced so concurrent workers cannot skip an ordered range.
+-- MIT.
 local test = require("test")
 local bounds = require("bounds")
 local uuid = require("uuid")

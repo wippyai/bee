@@ -1,4 +1,4 @@
--- MIT. Native placement cleanup regressions.
+-- MIT.
 local test = require("test")
 local operations = require("operations")
 local bounds = require("bounds")
@@ -29,16 +29,11 @@ local function cleanup_tests()
         test.it("sweeps live attempts in bounded batches that make progress and survives a sweeper restart", function()
             local ids: {string} = {}
             for index = 1, 3 do
-                -- Keep the children live until this case stops them. Their
-                -- liveness must not depend on how fast a loaded host sweeps.
                 local request = native_fixture.launch({"sh", "-c", "exec tail -f /dev/null"}, "direct_process")
                 ids[index] = request.attempt_id
                 native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "prepare", request))
                 test.eq(native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "start", {attempt_id = ids[index]})).execution_state, "running")
             end
-            -- Each sweep takes at most the bound; every live attempt is reached
-            -- within a bounded number of sweeps, and an attempt a sweep settled
-            -- as uncertain or exited is not swept again.
             local previous_bound = service.SWEEP_BOUND
             service.SWEEP_BOUND = 2
             local db = assert(store.open())
@@ -70,8 +65,6 @@ local function cleanup_tests()
             end
             service.SWEEP_BOUND = previous_bound
             test.eq(touched_count(), 3)
-            -- The independently scheduled sweeper may have reconciled a row
-            -- before this process calls sweep, including all three rows.
             local before = process.registry.lookup(resources.SWEEPER)
             if not before then error("sweeper is not registered") end
             local updates = assert(events.subscribe("supervisor", "service.update"))
@@ -122,8 +115,6 @@ local function cleanup_tests()
                 if not native_fixture.wait_for(function()
                     return (native_fixture.value(native_fixture.call(native_fixture.OWNER, "status", {attempt_id = prepared.attempt_id})).attempt).execution_state == "exited"
                 end, 8000) then error("grouped attempt did not exit") end
-                -- A stored state without its runtime completion source and
-                -- without the group its child led cannot authorize cleanup.
                 local db = store.open()
                 if not db then error("store") end
                 local completion_source = assert(store.attempt(db, prepared.attempt_id)).exit_source
@@ -146,7 +137,6 @@ local function cleanup_tests()
                 test.is_true(recorded, table.concat(native_fixture.kinds(prepared.attempt_id), ","))
                 local after = native_fixture.value(native_fixture.call(native_fixture.OWNER, "status", {attempt_id = prepared.attempt_id})).attempt
                 test.eq(after.cleanup_state, "pending")
-                -- Restore the observed proof after the missing-proof assertion so preparers can retire.
                 db = assert(store.open())
                 assert(db:execute("UPDATE bee_attempts SET exit_source = ?, pgid = ? WHERE attempt_id = ?", {completion_source, recorded_group, prepared.attempt_id}))
                 db:release()
@@ -180,9 +170,7 @@ local function cleanup_tests()
                     local event = selected.value
                     if event.kind == process.event.EXIT and tostring(event.from) == runner then break end
                 end
-                -- The runtime ends the child the runner owned when it releases
-                -- the runner's handles, after the runner's EXIT; the empty
-                -- recorded group, not the pid, proves the tree gone.
+                -- The runtime ends the child after the runner's EXIT, so the empty group proves the tree gone.
                 test.is_true(holders.wait(15000), "the released runner's child group ends")
                 test.eq((hostprocess.group_present(group)), false)
                 local outcome = native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "reconcile", {attempt_id = prepared.attempt_id}))
@@ -196,8 +184,6 @@ local function cleanup_tests()
             test.it("proves the exit of a window child whose window owner ended without recording it", function()
                 local request = native_fixture.launch({"sh", "-c", "exit 0"}, "process_group")
                 local prepared = native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "prepare", request))
-                -- The window owner records the attempt as window.lua does, then
-                -- ends with its child before observing the child's exit.
                 local owner = tostring(process.pid()):gsub("|0x%x+}$", "|0x7ffffff0}")
                 local leader = assert(math.tointeger(tonumber((native_fixture.shell("setsid sh -c 'echo $$'"):gsub("%s", "")))))
                 local db = assert(store.open())
@@ -232,8 +218,6 @@ local function cleanup_tests()
                     :with_scope(security.new_scope({assert(security.policy("bee.tests.threads.sessions:await_test_caller"))}))
                 local waiting = assert(caller:async("bee.threads.sessions.binding:await", {subject = work.work, timeout_ms = 5000}))
 
-                -- These are the rows the startup sweep reads after the owning
-                -- runtime and its grouped child have both disappeared.
                 local owner = tostring(process.pid()):gsub("|0x%x+}$", "|0x7ffffff0}")
                 local leader = assert(math.tointeger(tonumber((native_fixture.shell("setsid sh -c 'echo $$'"):gsub("%s", "")))))
                 local db = assert(store.open())
@@ -265,8 +249,6 @@ local function cleanup_tests()
                 local request = native_fixture.retained_launch(window_owner, tostring(opened.session), "detach refused")
                 local attempt = native_fixture.attempt_of(native_fixture.call(window_owner, "prepare", request))
                 harness.value(journal:call("session_attach", {session = opened.session, attempt_id = attempt.attempt_id, operation_key = harness.key()}))
-                -- The window owner recorded its child's exit as window.lua finish
-                -- does, was refused the detach, and ended without acknowledging it.
                 local owner = tostring(process.pid()):gsub("|0x%x+}$", "|0x7ffffff1}")
                 local db = assert(store.open())
                 test.is_true(arrange.put(db, attempt.attempt_id, {execution = "starting", fields = {runner_pid = owner, is_window = 1},
@@ -312,8 +294,6 @@ local function cleanup_tests()
                 test.eq(native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "reconcile", {attempt_id = prepared.attempt_id})).execution_state, "exited")
                 test.is_true(holders.wait(5000), "the group's members end with the stop")
                 test.is_false(native_fixture.alive(grandchild))
-                -- The stop intent is on record before the runner's exit
-                -- observation, however fast the runner sees the kill land.
                 local order: {string} = {}
                 for _, item in ipairs(principals.objects(native_fixture.value(native_fixture.call(native_fixture.OWNER, "evidence", {attempt_id = prepared.attempt_id, limit = 64})).evidence)) do
                     if item.kind == "stop.requested" or item.kind == "child.exited" then order[#order + 1] = tostring(item.kind) end

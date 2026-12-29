@@ -1,5 +1,4 @@
--- MIT. Specs for placement tests: the fields a case names over plain
--- defaults, and the host choices a launch resolution fixes for its policy.
+-- MIT.
 local json = require("json")
 local bounds = require("bounds")
 local types = require("types")
@@ -13,8 +12,6 @@ local M = {}
 type Object = {[string]: unknown}
 local DIGEST = string.rep("b", 64)
 local SELECTION = {"policy_ref", "preferences", "placement_profile_ref"}
--- spec completes the named fields; a policy named alone only labels the
--- configuration rules. The case keeps no alias into the spec.
 function M.spec(fields: Object): types.Spec
     local value: Object = {owner_incarnation = 1, profile_id = "batch", binding_digest = DIGEST, profile_digest = DIGEST,
         placement_binding = {binding_id = "bee.placement.native.binding:binding", binding_digest = DIGEST, placement_kind = "native", methods = {}},
@@ -31,8 +28,6 @@ function M.spec(fields: Object): types.Spec
     value.configuration = value.configuration or {target = "bee.tests.placement.native:fixture_agent_configure", request = {fixture = true, placement = placement}}
     return assert(json.decode(assert(json.encode(value)))) :: types.Spec
 end
--- choose resolves the policy, driver and preferences a case names, as a
--- launch does before placement sees it.
 function M.choose(fields: Object): (types.Spec?, {code: string, message: string}?)
     local preferences = fields.preferences ~= nil and assert(effective_schema.decode(fields.preferences)) or nil
     local choice, fault = resolution.choose(assert(catalog.pin()), {binding_ref = assert(bounds.id(fields.binding_ref)), profile_id = assert(bounds.id(fields.profile_id)),

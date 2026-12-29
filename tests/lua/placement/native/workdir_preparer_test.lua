@@ -1,4 +1,4 @@
--- MIT. Tests for workdir preparers extension point, discovery, setup, and cleanup.
+-- MIT.
 local test = require("test")
 local registry = require("registry")
 local security = require("security")
@@ -22,7 +22,6 @@ local counter = 0
 local owners: {string} = {}
 local attempts: {string} = {}
 local roots: {string} = {}
--- An attempt's log as rows.
 local LOG = [[(SELECT a.attempt_id, json_extract(line.value, '$.sequence') AS sequence, json_extract(line.value, '$.kind') AS kind,
     json_extract(line.value, '$.detail') AS detail FROM bee_attempt_texts a, json_each(a.body) line WHERE a.part = 'log')]]
 local function fresh(prefix: string): string
@@ -176,9 +175,7 @@ local function define_tests()
         end)
 
         for _, outcome in ipairs({"cleaned", "retained", "failed"}) do
-            -- The first caller holds the attempt inside its preparer until the
-            -- second caller reports that it follows that holder, so the two
-            -- cleanups overlap whatever the scheduling.
+            -- The first caller holds the attempt until the second follows it, so cleanups overlap.
             test.it("concurrent cleanups from two processes invoke once and share the " .. outcome .. " outcome", function()
                 local root = temp_dir()
                 local entered = assert(process.listen("bee.test.preparer.entered", {message = true}))
@@ -407,12 +404,10 @@ local function define_tests()
             test.is_true(work_dir:sub(1, #repo) == repo)
             test.is_true(extra_roots ~= nil and #extra_roots >= 1)
 
-            -- Check that state evidence was written
             local rows, q_err = db:query("SELECT kind, detail FROM " .. LOG .. " WHERE attempt_id = ? AND kind = 'workdir_preparer.state'", {attempt_id})
             if q_err or not rows then error(tostring(q_err)) end
             test.eq(#rows, 1)
 
-            -- Transition attempt to exited so cleanup can proceed
             arrange.put(db, attempt_id, {execution = "exited",
                 fields = {exit_code = 0, exit_source = "runner"},
                 evidence = {kind = "child.exited", detail = "exit code 0"},
@@ -425,7 +420,6 @@ local function define_tests()
             local cleaned, clean_err = workdir_preparers.cleanup(att)
             if not cleaned then error(tostring(clean_err)) end
 
-            -- Verify worktree directory was removed
             local _, wt_stat_code = run_cmd({"test", "-d", work_dir})
             test.is_true(wt_stat_code ~= 0)
 
@@ -491,7 +485,6 @@ local function define_tests()
             local work_dir, extra_roots, prep_err = workdir_preparers.setup(db, req, attempt_id, repo, {repo})
             if not work_dir then error(tostring(prep_err)) end
 
-            -- Introduce uncommitted change in workdir
             run_cmd({"sh", "-c", "echo dirty > " .. work_dir .. "/dirty.txt"})
 
             arrange.put(db, attempt_id, {execution = "exited",
@@ -506,7 +499,6 @@ local function define_tests()
             local cleaned, clean_err = workdir_preparers.cleanup(att)
             if not cleaned then error(tostring(clean_err)) end
 
-            -- Verify worktree directory is kept
             local _, wt_stat_code = run_cmd({"test", "-d", work_dir})
             test.eq(wt_stat_code, 0)
 
@@ -712,8 +704,7 @@ local function define_tests()
 end
 
 local cases = test.run_cases(define_tests)
--- The suite's cases are the only cleanup callers: the sweeper stays held off
--- until every attempt they record is settled.
+-- The sweeper is held off, so the suite's cases are the only cleanup callers.
 return {run = function(options)
     local sweeper = sweeper_hold.hold()
     local ok, result = pcall(cases, options)

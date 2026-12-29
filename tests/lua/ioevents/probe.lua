@@ -1,4 +1,4 @@
--- MIT. Opens a watch as the calling actor and reports the refusal it meets.
+-- MIT.
 local fs = require("fs")
 local ioevents = require("ioevents")
 

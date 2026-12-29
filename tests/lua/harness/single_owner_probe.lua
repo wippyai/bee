@@ -1,4 +1,4 @@
--- MIT. Sessions fixtures for one session restored by two windows.
+-- MIT.
 local process = require("process")
 local M = {}
 M.WORKSPACE = string.rep("b", 32)
@@ -10,7 +10,6 @@ function M.list(): {[string]: unknown}
         lifecycle = "active", activity = "idle", queue_count = 0, execution = {state = "quiescent", evidence_at = "2026-09-29T10:00:00.000Z", stale = false},
         continuity = {mode = "fresh"}, actions = {}, thread_ref = M.THREAD, workspace = M.WORKSPACE}}}}
 end
--- A second restorer admits a continuation; the observer counts each one.
 function M.attach(): {[string]: unknown}
     local observer = process.registry.lookup(M.OBSERVER)
     if observer then process.send(tostring(observer), "bee.test.second_restorer", {}) end

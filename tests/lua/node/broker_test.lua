@@ -1,6 +1,4 @@
--- MIT. The node owner brokers its apps: an app titles its window, negotiates
--- its close, asks the display a question, keeps a checkpoint the node gives
--- back when it reopens the app, and navigates to an app already running.
+-- MIT.
 local test = require("test")
 local process = require("process")
 local channel = require("channel")

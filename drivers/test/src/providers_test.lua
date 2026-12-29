@@ -1,6 +1,4 @@
--- MIT. Claude and Codex normalizers against captured fixtures: every
--- observation decodes, answers come only from terminal envelopes, tool
--- failures and denials are evidence, and a truncated stream is uncertain.
+-- MIT.
 local test = require("test")
 local bounds = require("bounds")
 local fs = require("fs")
@@ -28,8 +26,6 @@ local function fixture(path: string): string
     if not content then error(path .. ": " .. tostring(read_error)) end
     return content
 end
--- Feeds a fixture in odd-sized chunks through the transport and the
--- normalizer; optionally stops before the last frame.
 local function run<State>(normalizer: codec_protocol.Protocol<State>, path: string, chunk_size: integer, drop_last: boolean): Run
     local content = fixture(path)
     if drop_last then
@@ -319,9 +315,6 @@ local function define_tests()
             local literal = claude_launch.specification(literal_request)
             test.eq(literal.argv[#literal.argv - 1], "--")
             test.eq(literal.argv[#literal.argv], "--version")
-            -- The exchange launch: the brief is the first stream-json line
-            -- on stdin, canonically encoded, stdin stays open, and prompts
-            -- route to the stdio prompt tool.
             local exchange, exchange_error = claude_launch.decode({profile_id = "batch", brief = "leave a \"marker\"", permission_mode = "manual", permission_exchange = true})
             if not exchange then error(tostring(exchange_error)) end
             local interactive = claude_launch.specification(exchange)

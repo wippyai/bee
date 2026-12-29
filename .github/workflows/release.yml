@@ -80,6 +80,16 @@ jobs:
         GOARCH: ${{ matrix.goarch }}
         CGO_ENABLED: '1'
       run: make release-compile VERSION="${BEE_VERSION#v}"
+    - name: End-to-end UI journeys on the built binary
+      if: matrix.goos == 'linux' && matrix.goarch == 'amd64'
+      run: make e2e BEE=dist/bee
+    - name: Journey frames
+      if: always() && matrix.goos == 'linux' && matrix.goarch == 'amd64'
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      with:
+        name: e2e-journeys
+        path: e2e/.runs/*/*/artifacts
+        if-no-files-found: ignore
     - name: Package with checksum
       run: make release-package TARGET=${{ matrix.goos }}/${{ matrix.goarch }} VERSION="${BEE_VERSION#v}"
     - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

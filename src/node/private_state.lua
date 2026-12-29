@@ -1,13 +1,12 @@
 -- SPDX-License-Identifier: MIT
--- Whether folders may be used as a caller means to, judged against this
--- node's private folders under this function's own policies. It answers
--- allowed or refused and names no private folder.
+-- Judges folders against this node's private ones under its own policies, naming
+-- none.
 local bounds = require("bounds")
 local security = require("security")
 local system = require("system")
 local private_paths = require("private_paths")
 
--- ACTION is held by Bee's own components that route through this check.
+-- Held by Bee components that use this check.
 local ACTION = "bee.node.private_state.ask"
 local RESOURCE = "bee.node:private_state"
 

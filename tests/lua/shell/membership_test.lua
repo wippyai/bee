@@ -1,13 +1,10 @@
--- MIT. A display follows the hive in the order its membership events arrive:
--- a node shows once its owner is found serving after its latest join, and a
--- departure or a later join outdates every check made before it.
+-- MIT.
 local test = require("test")
 local membership = require("membership")
 
 local function joined(node: string): {[string]: unknown} return {kind = "node.joined", path = node} end
 local function left(node: string): {[string]: unknown} return {kind = "node.left", path = node} end
 
--- join applies node's join and returns the check it starts.
 local function join(state: membership.Membership, node: string): membership.Check
     local check = membership.observe(state, joined(node))
     return assert(check)

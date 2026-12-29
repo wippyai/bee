@@ -1,6 +1,4 @@
--- MIT. Canonical JSON reads an empty table's list-or-map allocation exactly as
--- the runtime json module does and orders object keys, so measured bytes and
--- shipped values agree.
+-- MIT.
 local test = require("test")
 local json = require("json")
 local canonical = require("canonical")

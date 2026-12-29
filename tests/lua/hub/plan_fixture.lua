@@ -1,4 +1,4 @@
--- MIT. Plan tests use a pure artifact source; no Hub or registry writer runs.
+-- MIT.
 local test = require("test")
 local plan = require("plan")
 local review = require("review")
@@ -15,8 +15,6 @@ local function root(component: string, version: string): {[string]: unknown}
         data = {component = component, version = version, parameters = {}}}
 end
 
--- state is a registry capture holding the given entries beside the host's own
--- activation ceilings, which a package plan reads.
 local function state(entries: {unknown}, modules: {unknown}?): {[string]: unknown}
     local profiles = assert(registry.get("bee.gov:activation_profiles"))
     local captured: {unknown} = {{id = profiles.id, kind = profiles.kind, meta = profiles.meta, data = profiles.data,

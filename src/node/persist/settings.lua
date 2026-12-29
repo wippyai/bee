@@ -1,10 +1,10 @@
--- MIT. Node settings: named string values kept in the node database.
+-- MIT. Named node settings.
 local sql = require("sql")
 
 local M = {}
 M.DB = "bee:db"
 
--- get returns the value stored under key, or nil when none is stored.
+-- nil when unset.
 function M.get(key: string): (string?, string?)
     local db, err = sql.get(M.DB)
     if not db then return nil, "node database: " .. tostring(err) end
@@ -15,7 +15,7 @@ function M.get(key: string): (string?, string?)
     return tostring(rows[1].value), nil
 end
 
--- set stores every key and value of values together, or none of them.
+-- All or none.
 function M.set(values: {[string]: string}): (boolean, string?)
     local db, err = sql.get(M.DB)
     if not db then return false, "node database: " .. tostring(err) end

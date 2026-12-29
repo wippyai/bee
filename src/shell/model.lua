@@ -1,5 +1,5 @@
--- Pure desktop scene state.  The scene owns placement and focus; application
--- lifecycle and terminal attachments belong to the host and presenter.
+-- Pure desktop scene: placement and focus; lifecycle and attachments stay with
+-- the host and presenter.
 
 type Rect = { x: integer, y: integer, width: integer, height: integer }
 type Mode = "floating" | "fullscreen" | "minimized" | "collapsed"
@@ -31,8 +31,7 @@ local M = {}
 
 local DEFAULT_WIDTH = 64
 local DEFAULT_HEIGHT = 20
--- The compact frame size, where an application draws its action bar and
--- footer; a display that holds it never opens a window smaller.
+-- Compact frame size; displays that hold it open windows at least this large.
 local COMPACT_WIDTH = 80
 local COMPACT_HEIGHT = 24
 local CASCADE_X = 4
@@ -70,7 +69,7 @@ local function copy_windows(values: {Window}): {Window}
 end
 
 local function workspace(width: integer, height: integer): Rect
-    -- Reserve one shared application/status bar. Tiny screens use all rows.
+    -- One shared bar row; tiny screens use all rows.
     if height >= 3 then
         return { x = 1, y = 2, width = width, height = height - 1 }
     end
@@ -120,9 +119,7 @@ local function same_rect(left: Rect, right: Rect): boolean
         and left.width == right.width and left.height == right.height
 end
 
--- A new window takes three quarters of the display, never less than the
--- compact frame size when the display holds one, else the default size the
--- display can hold.
+-- Three quarters of the display, at least compact size when it fits.
 local function default_bounds(area: Rect, index: integer): Rect
     local holds_compact = area.width >= COMPACT_WIDTH and area.height >= COMPACT_HEIGHT
     local least_width = holds_compact and COMPACT_WIDTH or DEFAULT_WIDTH
@@ -221,8 +218,7 @@ function M.new(width: integer, height: integer): Scene
     }
 end
 
--- add places a window on top; it takes focus unless focused is false, which
--- keeps the keyboard where it is.
+-- focused = false keeps the keyboard where it is.
 function M.add(scene: Scene, id: string, instance_id: string, title: string, icon: string?, workspace_id: string?, focused: boolean?): Scene
     if find_index(scene.windows, id) ~= nil then return scene end
 
@@ -249,7 +245,7 @@ function M.display_title(window: Window): string
     return window.title
 end
 
--- announce sets the title the app gives its window; a user label stays.
+-- A user label stays.
 function M.announce(scene: Scene, id: string, title: string): Scene
     local index = find_index(scene.windows, id)
     if index == nil or scene.windows[index].title == title then return scene end
@@ -289,8 +285,7 @@ function M.focus(scene: Scene, id: string): Scene
     local selected_mode = current.mode
     if selected_mode == "minimized" then selected_mode = restore_mode(current) end
 
-    -- Focus changes keyboard ownership and raises within the selected layer.
-    -- Fullscreen and floating windows keep separate ordering histories.
+    -- Focus owns the keyboard and raises within its layer, which keeps its own order.
     local selected_layer = layer(selected_mode)
     local windows: {Window} = {}
     local selected: Window? = nil
@@ -316,17 +311,13 @@ function M.focus(scene: Scene, id: string): Scene
     return commit(scene, scene.width, scene.height, id, windows)
 end
 
--- attend brings forward a window that asks for the person, such as Needs you
--- with a new request. With no window holding the keyboard it takes focus;
--- otherwise it opens directly beneath the focused window, so what the person
--- types keeps reaching the window they are typing in.
+-- Takes focus when no window has it, else opens beneath the focused window.
 function M.attend(scene: Scene, id: string): Scene
     if scene.focus == "" or scene.focus == id or find_index(scene.windows, scene.focus) == nil then return M.focus(scene, id) end
     return M.focus(M.focus(scene, id), scene.focus)
 end
 
--- A snapped window keeps its side and its share of the viewport: the saved
--- bounds only remember the last computed geometry, never the intent.
+-- A snapped window keeps side and share; saved bounds record geometry only.
 local function snapped_bounds(window: Window, area: Rect): Rect
     local ratio = window.snap_ratio or 0.5
     local width = math.floor(area.width * ratio + 0.5)
@@ -369,8 +360,8 @@ function M.place(scene: Scene, id: string, rect: Rect): Scene
 
     local current = scene.windows[index]
     if current.mode == "collapsed" then
-        -- A collapsed title bar moves the saved window without resizing its
-        -- producer or replacing the remembered expanded dimensions.
+        -- A collapsed title bar moves the window, keeping producer size and expanded
+        -- dimensions.
         local placed = collapsed_bounds({x = rect.x, y = rect.y, width = current.bounds.width, height = 1},
             workspace(scene.width, scene.height))
         if same_rect(current.bounds, placed) then return scene end
@@ -533,8 +524,7 @@ end
 function M.visible(scene: Scene): {Window}
     local result: {Window} = {}
 
-    -- A fullscreen layer paints one window. Focus explicitly selects a
-    -- fullscreen window; otherwise the last fullscreen entry is selected.
+    -- One fullscreen window paints: the focused one, else the last.
     local fullscreen_index: integer? = nil
     for index = 1, #scene.windows do
         local window = scene.windows[index]
@@ -546,7 +536,7 @@ function M.visible(scene: Scene): {Window}
 
     if fullscreen_index ~= nil then
         result[#result + 1] = copy_window(scene.windows[fullscreen_index])
-        -- Ordinary floating apps cannot obscure a focused fullscreen app.
+        -- Floating apps stay below a focused fullscreen app.
         if scene.windows[fullscreen_index].id == scene.focus then return result end
     end
 

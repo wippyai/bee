@@ -1,5 +1,4 @@
--- MIT. The one builder of session and agent labels: parts joined by " · ",
--- each part trimmed, none empty.
+-- MIT. Session and agent labels: trimmed parts joined by " · ".
 local M = {}
 
 local SEPARATOR = " · "
@@ -9,7 +8,6 @@ local function trimmed(value: string): string
     return (value:gsub("^%s+", ""):gsub("%s+$", ""))
 end
 
--- join drops absent and blank parts and joins the rest with the separator.
 function M.join(parts: {string?}): string
     local kept: {string} = {}
     for index = 1, #parts do
@@ -22,9 +20,7 @@ function M.join(parts: {string?}): string
     return table.concat(kept, SEPARATOR)
 end
 
--- clean rebuilds a label that already holds separators, so one with a blank
--- part or a dangling separator reads as its parts alone; a machine part
--- ("on bee-a") continues the name before it.
+-- Rebuilds a label with blank parts; an "on <machine>" part continues the name.
 function M.clean(label: string): string
     local parts: {string} = {}
     local from = 1

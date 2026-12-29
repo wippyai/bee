@@ -1,7 +1,4 @@
--- MIT. A process run under the exact scope the broker composes for the
--- inbox application, reporting what that scope lets it reach: the
--- approval store directly, the owner's methods, unlisted owner operations
--- and the store again after an owner call. Test support only.
+-- MIT.
 local principals = require("principals")
 local bounds = require("bounds")
 local sql = require("sql")
@@ -53,8 +50,6 @@ local function main(value: unknown): Object
         end
         local decision_request: Object = {approval_id = approval_id, expected_revision = revision, decision = decision, proposal_digest = digest}
         if input.forge == true then
-            -- Request payload metadata is untrusted and cannot stand in for
-            -- the authenticated process actor's host-issued definition.
             decision_request.metadata = {definition_id = "bee.approvals.inbox.app:app"}
         end
         report.decide = call("bee.approvals.binding:decide", decision_request)

@@ -1,5 +1,4 @@
--- MIT. Keyboard help: the desktop's keys and mouse actions as an app window.
--- view owns geometry.
+-- MIT. Keyboard help window of the desktop's keys and mouse actions.
 local tty = require("tty")
 local channel = require("channel")
 local process = require("process")

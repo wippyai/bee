@@ -1,4 +1,4 @@
--- MIT. SQL access for approval requests and their ordered changes.
+-- MIT. SQL access to approval requests and their ordered changes.
 local sql = require("sql")
 local json = require("json")
 local bounds = require("bounds")
@@ -45,7 +45,7 @@ function M.pending_count(tx: sql.Transaction, requester_id: string): (unknown?, 
     return values.count, nil
 end
 
--- NEXT orders one change of a request after every change recorded before it.
+-- Orders a change after every earlier one.
 local NEXT = "(SELECT COALESCE(MAX(seq), 0) + 1 FROM bee_approval_requests)"
 function M.insert_request(tx: sql.Transaction, value: NewRequest): string?
     return execute(tx, "INSERT INTO bee_approval_requests (approval_id, owner_node, workspace_id, requester_id, requester_key, request_digest, request_kind, policy, proposal_json, proposal_digest, prompt_json, response_schema_json, thread_id, binding_json, revision, state, expires_ms, expires_at, created_at, updated_at, contract_version, contract_json, reviewed_digest, requesting_session, seq) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, " .. NEXT .. ")",
@@ -56,9 +56,8 @@ function M.insert_request(tx: sql.Transaction, value: NewRequest): string?
             value.requesting_session or sql.NULL}, "record approval request")
 end
 
--- transition ends one pending request at its next revision, once: of two
--- decisions racing for it, the later finds nothing pending. notice leaves the
--- outcome owed to the asking session.
+-- Ends a pending request once; the later of racing decisions finds none. notice
+-- owes the session the outcome.
 function M.transition(tx: sql.Transaction, approval_id: string, revision: integer, state: string, decision: string?,
     decider_id: string?, decided_at: string?, response_json: string?, decision_json: string?, updated_at: string, notice: boolean): string?
     local result, err = tx:execute("UPDATE bee_approval_requests SET revision = ?, state = ?, decision = ?, decider_id = ?, decided_at = ?, response_json = ?, decision_json = ?, updated_at = ?, notice_revision = ?, seq = " .. NEXT .. " WHERE approval_id = ? AND state = 'pending' AND revision = ?",
@@ -68,9 +67,8 @@ function M.transition(tx: sql.Transaction, approval_id: string, revision: intege
     return result.rows_affected ~= 1 and "CONFLICT: the request was already decided" or nil
 end
 
--- complete records what became of a decided request's work, once: the same
--- outcome told again changes nothing, another one conflicts, and a request
--- retention already forgot takes none.
+-- Records a decided request's work outcome once; repeats are safe, others
+-- conflict, forgotten requests take none.
 function M.complete(tx: sql.Transaction, approval_id: string, state: string, result_json: string, at: string): string?
     local result, err = tx:execute("UPDATE bee_approval_requests SET revision = revision + 1, effect_state = ?, effect_completed_at = ?, effect_result_json = ?, updated_at = ?, notice_revision = CASE WHEN requesting_session IS NULL THEN NULL ELSE revision + 1 END, seq = " .. NEXT .. " WHERE approval_id = ? AND state = 'decided' AND effect_state IS NULL",
         {state, at, result_json, at, approval_id})
@@ -81,7 +79,7 @@ function M.complete(tx: sql.Transaction, approval_id: string, state: string, res
     if read_error or not row then return read_error end
     return (row.effect_state ~= state or row.effect_result_json ~= result_json) and "CONFLICT: the request already records another outcome" or nil
 end
--- notices lists the outcomes asking sessions have yet to hear, after one change.
+-- Outcomes asking sessions have yet to hear.
 function M.notices(db: sql.DB, after: integer, limit: integer): ({unknown}?, string?)
     local rows, err = db:query("SELECT seq, approval_id, notice_revision, workspace_id, requesting_session, state, decision, prompt_json, response_json, effect_state, effect_result_json FROM bee_approval_requests WHERE notice_revision IS NOT NULL AND seq > ? ORDER BY seq LIMIT ?", {after, limit})
     if not rows or err then return nil, "read approval notices: " .. tostring(err) end
@@ -92,8 +90,7 @@ function M.noticed(db: sql.DB, approval_id: string, revision: integer): string?
     return err and "settle approval notice: " .. tostring(err) or nil
 end
 
--- unannounced lists the requests changed since this node was last told of
--- them; announced marks one told up to a change.
+-- Requests changed since this node was told.
 function M.unannounced(tx: sql.Transaction, limit: integer): ({unknown}?, string?)
     return query(tx, "SELECT * FROM bee_approval_requests WHERE announced_seq < seq ORDER BY seq LIMIT ?", {limit})
 end
@@ -101,8 +98,7 @@ function M.announced(db: sql.DB, approval_id: string, seq: integer): string?
     local _, err = db:execute("UPDATE bee_approval_requests SET announced_seq = ? WHERE approval_id = ?", {seq, approval_id})
     return err and "settle approval announcement: " .. tostring(err) or nil
 end
--- head is the last change recorded. Retention keeps the request that holds
--- it, so a cursor never runs ahead of the head.
+-- The last change; retention keeps its request so cursors stay behind.
 function M.head(tx: sql.Transaction): (integer?, string?)
     local found, err = query(tx, "SELECT COALESCE(MAX(seq), 0) AS seq FROM bee_approval_requests", {})
     local row = found and bounds.object(found[1])
@@ -110,8 +106,7 @@ function M.head(tx: sql.Transaction): (integer?, string?)
     if err or not seq then return nil, err or "approval change order is corrupt" end
     return seq, nil
 end
--- changed_after lists each request changed after one position once, in the
--- order of its last change.
+-- Each changed request once, in last-change order.
 function M.changed_after(tx: sql.Transaction, after: integer, limit: integer, workspace_id: string?): ({unknown}?, string?)
     return query(tx, "SELECT * FROM bee_approval_requests WHERE seq > ? AND (? IS NULL OR workspace_id = ?) ORDER BY seq LIMIT ?",
         {after, workspace_id or sql.NULL, workspace_id or sql.NULL, limit})
@@ -186,8 +181,7 @@ function M.list(tx: sql.Transaction, requester_id: string, workspace_id: string?
         .. " ORDER BY r.created_at DESC, r.approval_id DESC LIMIT ?", params)
 end
 
--- pending_of lists the pending requests one connection asked, or that ask for
--- a session or name it as their subject.
+-- Pending requests of a connection or naming a session.
 function M.pending_of(tx: sql.Transaction, requester: string, instance: string?, limit: integer): ({unknown}?, string?)
     if instance then
         return query(tx, "SELECT * FROM bee_approval_requests WHERE requester_id = ? AND state = 'pending' AND json_extract(contract_json, '$.origin.instance_id') = ? ORDER BY seq LIMIT ?", {requester, instance, limit})
@@ -203,9 +197,7 @@ function M.retained(tx: sql.Transaction, horizon: integer, now: integer, limit: 
         {horizon, now, limit})
 end
 
--- The earliest instant after the given one at which stored work becomes due without a
--- write: a request or grant expiring, or one that ended
--- passing its retention horizon. Work already due is read by the pass that settles it.
+-- Earliest instant stored work falls due without a write.
 function M.next_deadline(db: sql.DB, now: integer, retention_ms: integer): (integer?, string?)
     local rows, err = db:query([[SELECT MIN(at) AS at FROM (
         SELECT MIN(expires_ms) AS at FROM bee_approval_requests WHERE state = 'pending' AND expires_ms > ?1
@@ -234,8 +226,7 @@ end
 function M.waiting(tx: sql.Transaction, thread_id: string, now: integer): ({unknown}?, string?)
     return query(tx, "SELECT approval_id, proposal_json, prompt_json FROM bee_approval_requests WHERE thread_id = ? AND state = 'pending' AND expires_ms > ? AND COALESCE(json_extract(contract_json, '$.presentation'), 'inbox') = 'inbox' ORDER BY created_at, approval_id LIMIT 1", {thread_id, now})
 end
--- review_title is the line that names a request to the person, from its stored
--- proposal and prompt.
+-- The line naming a request to the person.
 function M.review_title(item: {[string]: unknown}): string
     local proposal = type(item.proposal_json) == "string" and bounds.object(json.decode(item.proposal_json))
     local payload = proposal and bounds.object(proposal.payload)
@@ -245,10 +236,8 @@ function M.review_title(item: {[string]: unknown}): string
     return (title or "Review request"):gsub("%c", " "):sub(1, 160)
 end
 
--- session_pending are the requests the person has yet to answer that concern a
--- session, those of the given thread first. asked marks the session's own:
--- ones that speak for it, and ones its owner filed naming it as origin.
--- on_thread marks the given thread's, which M.waiting lists in this order.
+-- Pending requests concerning a session, the given thread first: asked marks its
+-- own, on_thread the thread's.
 function M.session_pending(tx: sql.Transaction, session_ref: string, owner_actor: string, thread_id: string?, now: integer): ({unknown}?, string?)
     local asked = "COALESCE(requesting_session = ?1 OR (requester_id = ?2 AND json_extract(contract_json, '$.origin.session_id') = ?1), 0)"
     return query(tx, "SELECT approval_id, proposal_json, prompt_json, json_extract(contract_json, '$.origin.attempt_id') AS attempt_id, " ..

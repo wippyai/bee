@@ -1,6 +1,4 @@
--- MIT. The protected kernel's exact entry list as the host trust map named it
--- before components declared their own protection, without those retired since.
--- Each stays shipped and protected.
+-- MIT. The protected kernel's entry list, each still shipped and protected.
 return {
     "bee.app.threads.types:protocol",
     "bee.app.threads:client",

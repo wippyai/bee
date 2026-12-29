@@ -1,7 +1,5 @@
--- MIT. Codecs are function entries a driver package registers with meta
--- type bee.driver.codec and meta.codec naming the protocol a CLI descriptor
--- selects. Each answers one normalizer request carrying the descriptor's
--- json_paths.
+-- MIT. Codecs are bee.driver.codec functions with meta.codec, each answering one
+-- normalizer request with the descriptor's json_paths.
 local funcs = require("funcs")
 local bounds = require("bounds")
 local M = {}
@@ -10,7 +8,6 @@ M.TYPE = "bee.driver.codec"
 
 type Object = {[string]: unknown}
 
--- find returns the function entry that registers codec_id.
 function M.find(pinned: registry.Snapshot, codec_id: string): (string?, string?)
     local found, find_error = pinned:find({[".kind"] = "function.lua", ["meta.type"] = M.TYPE, ["meta.codec"] = codec_id})
     if find_error or not found then return nil, "codec registrations are unreadable: " .. tostring(find_error) end
@@ -21,8 +18,7 @@ function M.find(pinned: registry.Snapshot, codec_id: string): (string?, string?)
     return id, nil
 end
 
--- bind returns the normalizer that calls one codec function with the
--- json_paths of the descriptor that selects it.
+-- Calls one codec with its descriptor's json_paths.
 function M.bind(target: string, json_paths: Object): (unknown) -> unknown
     return function(raw: unknown): unknown
         local request = bounds.object(raw)

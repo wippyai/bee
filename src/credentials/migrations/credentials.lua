@@ -1,5 +1,5 @@
--- MIT. Creates the fresh baseline credential store; refuses any
--- pre-existing credential tables plainly without modifying or deleting files.
+-- MIT. Creates the baseline credential store; pre-existing credential tables are
+-- refused and left intact.
 local schema = require("schema")
 
 return require("migration").define(function()

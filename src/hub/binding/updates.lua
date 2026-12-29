@@ -1,4 +1,4 @@
--- MIT. Read live Bee pack selections and compare them with the Hub catalog.
+-- MIT. Compares live Bee pack selections with the Hub catalog.
 local inventory_reader = require("inventory_reader")
 local inventory = require("inventory")
 local catalog = require("catalog")
@@ -16,8 +16,7 @@ local M = {}
 type Pack = {component: string, installed_version: string, locked_version: string, available_version: string, update_available: boolean}
 type BeeUpdate = {installed_version: string, available_version: string, update_available: boolean, needs_new_binary: boolean, reason: string}
 type Result = {modules: {Pack}, bee_update: BeeUpdate, catalog_error: string}
--- latest_versions reads the newest Hub release of each selected pack; a pack
--- Hub cannot answer for keeps no version and names its problem.
+-- An unanswered pack keeps no version and names its problem.
 local function latest_versions(selected: {[string]: boolean}): ({[string]: string}, string)
     local versions: {[string]: string} = {}
     local problems: {string} = {}

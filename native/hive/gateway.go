@@ -20,9 +20,8 @@ const gatewayListener = "bee:gateway_listener"
 
 const listeningPrefix = "service listening on "
 
-// gatewayPublisher keeps the node's current gateway endpoint in its state
-// directory, so a process outside the node reaches the gateway on whatever
-// port this boot selected.
+// gatewayPublisher keeps the gateway endpoint in the state directory for
+// processes outside the node.
 type gatewayPublisher struct {
 	bus   event.Bus
 	id    event.SubscriberID
@@ -32,15 +31,13 @@ type gatewayPublisher struct {
 	after func()
 }
 
-// startGatewayPublisher publishes the listener's endpoint from the moment it
-// reports one until the publisher closes. A listener that already runs is read
-// from the supervisor after the subscription exists, so no report is missed.
+// startGatewayPublisher publishes the listener's endpoint until closed; a
+// running listener is read after subscribing, so no report is missed.
 func startGatewayPublisher(ctx context.Context, bus event.Bus, info supervisor.ServiceInfo, state string) (*gatewayPublisher, error) {
 	return newGatewayPublisher(ctx, bus, info, state, nil)
 }
 
-// newGatewayPublisher is startGatewayPublisher with a function run after each
-// listener event is applied.
+// newGatewayPublisher also runs a function after each applied listener event.
 func newGatewayPublisher(ctx context.Context, bus event.Bus, info supervisor.ServiceInfo, state string, after func()) (*gatewayPublisher, error) {
 	events := make(chan event.Event, 16)
 	id, err := bus.SubscribeP(ctx, supervisor.System, supervisor.ServiceUpdate, events)

@@ -26,16 +26,13 @@ func networkChanged(applied *Hive, current *Hive) bool {
 	return applied == nil || applied.Secret != current.Secret || applied.Advertise != current.Advertise
 }
 
-// hiveWatch restarts the bee when the machine's hive changes under it. The
-// runtime binds its cluster transport at start, so a joined hive reaches a
-// running bee through a clean restart: the bee stops, then starts again
-// as the same command in the same folder, and displays reconnect.
+// hiveWatch restarts the bee when the hive changes: the cluster transport binds
+// at start, so the bee restarts its command and displays reconnect.
 type hiveWatch struct {
 	dir       string
 	applied   *Hive
 	interrupt func()
-	// renamed runs with the hive record whenever it changes without needing a
-	// restart.
+	// renamed receives changes that need no restart.
 	renamed func(*Hive)
 	// newWatcher and pollInterval let tests inject watcher failures and fast ticks.
 	newWatcher   func() (*fsnotify.Watcher, error)
@@ -121,9 +118,7 @@ func (w *hiveWatch) restartRequested() bool {
 	return w.restart
 }
 
-// run compares the hive file with the hive the bee runs, once for a change
-// made before the watch began and again for every event on the file, and acts
-// on each content it has not yet seen.
+// run compares the hive file at start and on each event, acting once per content.
 func (w *hiveWatch) run(ctx context.Context, events <-chan fsnotify.Event) {
 	seen := w.applied
 	for {
@@ -158,8 +153,7 @@ func (w *hiveWatch) next(ctx context.Context, events <-chan fsnotify.Event) bool
 	}
 }
 
-// apply reports whether current asks the bee to restart, and tells the
-// renamed hook about a change that needs none.
+// apply reports whether a restart is needed and passes other changes to renamed.
 func (w *hiveWatch) apply(current *Hive) bool {
 	if !networkChanged(w.applied, current) {
 		if w.renamed != nil && current != nil {

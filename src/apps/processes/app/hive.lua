@@ -1,7 +1,5 @@
--- MIT. The Processes's hive view: each node's runtime numbers, sampled
--- from its owner while the view is open, with a bounded history per node.
--- A node that does not answer keeps its last numbers and shows as away; its
--- series take a gap, never a zero.
+-- MIT. Hive view: bounded per-node history sampled while open. A silent node
+-- shows as away with a gap in its series.
 local viz = require("viz")
 local bounds = require("bounds")
 
@@ -24,8 +22,7 @@ local function number(value: unknown): number?
     return counted
 end
 
--- decode reads one node's stats reply; a refused or malformed reply is the
--- node's error.
+-- A refused or malformed reply is the node's error.
 function M.decode(node: string, value: unknown, problem: string?): Sample
     local object = bounds.object(value)
     if problem or not object then
@@ -37,7 +34,7 @@ function M.decode(node: string, value: unknown, problem: string?): Sample
         apps = number(object.apps), workspaces = number(object.workspaces), error = nil}
 end
 
--- record adds one sampling round; nodes absent from it are away.
+-- Nodes absent from a round are away.
 function M.record(hive: Hive, samples: {Sample})
     local seen: {[string]: boolean} = {}
     for _, sample in ipairs(samples) do
@@ -67,7 +64,7 @@ function M.record(hive: Hive, samples: {Sample})
     end
 end
 
--- nodes lists the hive's nodes: this node first, then by name.
+-- This node first, then by name.
 function M.nodes(hive: Hive): {Node}
     local listed: {Node} = {}
     for _, item in pairs(hive.nodes) do listed[#listed + 1] = item end

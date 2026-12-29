@@ -1,4 +1,4 @@
--- MIT. Observation decoder: the tagged data union and its envelope fields.
+-- MIT. Observation decoder.
 local json = require("json")
 local types = require("types")
 local bounds = require("bounds")

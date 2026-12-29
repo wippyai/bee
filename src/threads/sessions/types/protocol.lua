@@ -1,6 +1,4 @@
--- MIT. Typed values and strict decoders for the bee.sessions owner contracts.
--- Every decoder accepts exactly the closed shapes of the owner schemas and
--- returns the typed value or a description of the first violation.
+-- MIT. Typed values and strict decoders of the bee.sessions owner contracts.
 local bounds = require("bounds")
 local profile_values = require("profile_values")
 local canonical = require("canonical")
@@ -11,16 +9,14 @@ local driver_locate = require("driver_locate")
 local M = {}
 
 M.MAX_TEXT_BYTES = 16384
--- A text input of one work is at most this many bytes. Typed under the sender
--- line Sessions puts above a message, at most 80 bytes, it stays within the
--- 64 KiB that a window's launch prompt, a message typed into its terminal and
--- the agent's prompt hook carry.
+-- Maximum bytes of one text input: with the sender line (at most 80) it fits the
+-- 64 KiB a launch prompt, typed message and prompt hook carry.
 M.MAX_INPUT_BYTES = 65536 - 128
 M.MAX_REF_BYTES = 256
 M.MAX_KEY_BYTES = 128
 M.MAX_CURSOR_BYTES = 2048
 M.MAX_TITLE_BYTES = 512
--- An explicit session name is at most this many bytes of text.
+-- Maximum bytes of an explicit session name.
 M.MAX_NAME_BYTES = 128
 M.MAX_CODE_BYTES = 128
 M.MAX_VALUE_BYTES = 65536
@@ -53,11 +49,9 @@ type WorkState = {work: string, session: string, sender: Sender, revision: integ
 type ControlReceipt = {operation: string, subject: string, state: "requested",
     effect: "cancel" | "close"}
 type Cleanup = "complete" | "pending" | "uncertain"
--- A removal is removing while the agent of a session that was not closed is
--- stopped, and removed once the session is gone.
+-- Removing while a live session's agent stops, removed once it is gone.
 type Removal = {operation: string, session: string, state: "removed" | "removing"}
--- A rename answers the title the session shows and its explicit name; a
--- rename back to the automatic title answers no name.
+-- The shown title and explicit name; renaming to automatic answers no name.
 type Rename = {operation: string, session: string, title: string, name: string?}
 type ControlResult = {effect: "cancel", state: "stopped" | "already_terminal", work: string, evidence: Evidence}
     | {effect: "close", state: "closed", session: string, cleanup: Cleanup}
@@ -110,7 +104,7 @@ local fault_metatable = {__tostring = function(value: unknown): string
     return tostring(fault.code or "FAULT") .. ": " .. tostring(fault.message or "session operation failed")
 end}
 
--- raised gives a fault an owner answered its readable text.
+-- Gives an owner's fault its readable text.
 function M.raised(value: Fault): Fault
     return setmetatable(value, fault_metatable)
 end
@@ -163,7 +157,7 @@ function M.position(value: unknown): integer?
     return number
 end
 
--- A JSON value the owner admits inline: bounded bytes and depth.
+-- An inline JSON value is bounded in bytes and depth.
 function M.json(value: unknown): boolean
     if value == nil then return false end
     local encoded = canonical.encode(value, M.MAX_VALUE_BYTES, M.MAX_VALUE_DEPTH)
@@ -890,7 +884,7 @@ function M.decode_catalog_page(value: unknown): (CatalogPage?, string?)
         diagnostics = faults}, nil
 end
 
--- The closed owner envelope: {ok = true, value} or {ok = false, error}.
+-- The closed owner envelope.
 type Reply = {ok: true, value: unknown} | {ok: false, error: Fault}
 function M.decode_reply(value: unknown): (Reply?, string?)
     local object = bounds.object(value)

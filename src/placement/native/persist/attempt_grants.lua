@@ -1,6 +1,5 @@
--- MIT. The folders an attempt holds, as rows of the one grants table. They are
--- written with the attempt, name the folder itself, belong to that attempt
--- alone and end with it. Every use of one of them checks it here.
+-- MIT. The folders an attempt holds, as grants-table rows written with it and
+-- ended with it. Every use checks them here.
 local sql = require("sql")
 local bounds = require("bounds")
 local clock = require("clock")
@@ -11,10 +10,8 @@ local types = require("types")
 local spec_codec = require("spec")
 local M = {}
 type Held = {grant_id: string, workspace_id: string, name: string, root_ref: string, subpath: string, access: types.Access, directory: string}
--- write gives the attempt every folder its spec names, in the transaction
--- that records it. A file scope of a saved profile rests on that profile's
--- own grant and ends with it. An attempt outside every workspace is the
--- node's own.
+-- Grants every folder the spec names in the recording transaction. A profile file
+-- scope rests on the profile's grant; a workspace-less attempt is the node's own.
 function M.write(tx: sql.Transaction, spec: types.Spec): (string?, string?)
     local node, node_error = identity.node()
     if not node then return "UNAVAILABLE", node_error or "node identity is unavailable" end
@@ -38,8 +35,7 @@ function M.write(tx: sql.Transaction, spec: types.Spec): (string?, string?)
     end
     return nil, nil
 end
--- check reads one folder of an attempt as it stands: still granted to that
--- attempt, and still the directory the host admits.
+-- Reads one folder: still granted and still the admitted directory.
 function M.check(db: sql.DB | sql.Transaction, attempt_id: string, grant_id: string): (Held?, string?)
     local grant, read_error = grants.read(db, grant_id)
     if not grant then return nil, read_error or "the folder grant is missing" end

@@ -1,5 +1,4 @@
 -- SPDX-License-Identifier: MIT
--- The Docker owner checks the person's environment consent under its own declared authority.
 local test = require("test")
 local registry = require("registry")
 local security = require("security")
@@ -57,7 +56,6 @@ local function define_tests()
             local requested = approved(digest, workspace)
             local checked = probe({approval_id = requested.approval_id, digest = digest, network = network, workspace = workspace})
             test.is_nil(checked.error, tostring(checked.error))
-            -- Every launch checks the consent; the environment it admits is one use.
             test.is_nil(probe({approval_id = requested.approval_id, digest = digest, network = network, workspace = workspace}).error)
             local grant = assert(bounds.object(value(owner():call("bee.approvals.binding:grant", {operation = "read", workspace_id = workspace,
                 grant_id = tostring(requested.approval_id) .. ":grant"})).grant))

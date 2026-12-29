@@ -1,5 +1,5 @@
--- MIT. Creates the fresh baseline node store; refuses any
--- pre-existing node tables plainly without modifying or deleting files.
+-- MIT. Creates the baseline node store; pre-existing node tables are refused and
+-- left intact.
 local schema = require("schema")
 
 return require("migration").define(function()

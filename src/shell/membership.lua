@@ -1,18 +1,12 @@
--- MIT. The hive as a display sees it: the members it learned of, from the
--- cluster's membership events in the order they arrive and from the members
--- read after subscribing, and which of them have an owner serving desktops.
--- Every join and departure outdates the checks made before it, so a late
--- check never brings back a node that left or rejoined since.
+-- MIT. Hive membership seen by a display from cluster events and a later read;
+-- each join or departure outdates earlier serving checks.
 local bounds = require("bounds")
 
--- A Member is a node of the hive: generation is the latest check of it,
--- serving whether that check found its owner.
+-- generation: latest check; serving: found an owner.
 type Member = {generation: integer, serving: boolean}
 type Membership = {members: {[string]: Member}, generation: integer}
--- A Check asks whether node's owner serves desktops; its answer counts only
--- while it is the node's latest.
+-- An answer counts while it is the node's latest.
 type Check = {node: string, generation: integer}
--- A Change is a node starting or stopping to serve.
 type Change = {node: string, serving: boolean}
 
 local M = {}
@@ -21,7 +15,6 @@ function M.new(): Membership
     return {members = {}, generation = 0}
 end
 
--- member records node as a member of the hive and returns the check to run.
 function M.member(state: Membership, node: string): Check
     state.generation = state.generation + 1
     local current = state.members[node]
@@ -30,8 +23,7 @@ function M.member(state: Membership, node: string): Check
     return {node = node, generation = state.generation}
 end
 
--- observe applies a cluster event: a join returns the check to run, a
--- departure the change when the node served.
+-- A join returns a check; a departure of a server returns the change.
 function M.observe(state: Membership, event: unknown): (Check?, Change?)
     if type(event) ~= "table" then return nil, nil end
     local node = bounds.id(event.path)
@@ -45,7 +37,6 @@ function M.observe(state: Membership, event: unknown): (Check?, Change?)
     return nil, nil
 end
 
--- served applies the answer to check and returns the change it makes.
 function M.served(state: Membership, check: Check, serving: boolean): Change?
     local current = state.members[check.node]
     if not current or current.generation ~= check.generation or current.serving == serving then return nil end
@@ -53,7 +44,6 @@ function M.served(state: Membership, check: Check, serving: boolean): Change?
     return {node = check.node, serving = serving}
 end
 
--- nodes lists the members whose owner serves desktops, by identity.
 function M.nodes(state: Membership): {string}
     local found: {string} = {}
     for node, member in pairs(state.members) do

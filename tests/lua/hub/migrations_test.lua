@@ -1,4 +1,4 @@
--- MIT. The Hub migration adapter is tested through its own typed runner surface.
+-- MIT.
 local test = require("test")
 local migrations = require("migrations")
 local limits = require("limits")

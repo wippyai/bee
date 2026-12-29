@@ -47,9 +47,7 @@ end
 
 type Subject = {actor: security.Actor, exposure: security.Scope, scope: security.Scope, peer: string, workspace: string, mapped: Object}
 
--- subject asks the exposure's authorizer once for the caller and builds the
--- security context every operation of the exposure is evaluated in. An
--- inspection without an operation maps the caller for the whole exposure.
+-- Asks the authorizer once and builds the context of the exposure's operations.
 local function subject(selected: Object, asked: Request, operation: string?, caller: string, peer: string, inspection: boolean): (Subject?, string?)
     local authorizer = bounds.id(selected.authorizer)
     if not authorizer then return nil, "invalid host exposure" end
@@ -120,9 +118,7 @@ local function inspected(app: string, workspace: string, service: string, operat
         idempotency_key = nil, origin = nil, address = nil}
 end
 
--- exposed authorizes caller once for a host exposure and returns the
--- invocation of each of its operations the caller may inspect, with the
--- aliases the operations declare.
+-- Authorizes once and returns invocations of inspectable operations with aliases.
 function M.exposed(selected: Object, caller: string, peer: string): ({{alias: string, invocation: Invocation}}?, string?)
     local app = bounds.id(selected.application_ref)
     local refs = bounds.ids(selected.operations, true)

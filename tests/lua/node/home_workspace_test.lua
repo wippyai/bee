@@ -1,5 +1,4 @@
--- MIT. The folder's own workspace follows the folder: a moved folder keeps
--- the workspace its sessions, profiles and applications are kept in.
+-- MIT.
 local test = require("test")
 local sql = require("sql")
 local workspaces = require("workspaces")

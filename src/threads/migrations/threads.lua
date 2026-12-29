@@ -1,5 +1,5 @@
--- MIT. Creates the fresh baseline thread store; refuses any
--- pre-existing threads tables plainly without modifying or deleting files.
+-- MIT. Creates the baseline thread store; pre-existing threads tables are refused
+-- and left intact.
 local schema = require("schema")
 
 return require("migration").define(function()

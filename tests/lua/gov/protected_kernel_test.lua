@@ -1,5 +1,4 @@
--- MIT. The protected kernel is built from the declarations kernel components
--- ship with their entries, never from a central id list.
+-- MIT.
 local test = require("test")
 local registry = require("registry")
 local protected_kernel = require("protected_kernel")

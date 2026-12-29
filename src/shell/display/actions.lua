@@ -1,8 +1,5 @@
--- MIT. What a display asks of its node and does on the person's behalf: node
--- calls run in coroutines and report back on the display's results channel,
--- tagged with the connection they belong to, so the display answers input and
--- cancellation while it waits. Menu and window-control actions, app dialogs,
--- copying and the workspace menu's node browsing start here.
+-- MIT. A display's requests of its node: node calls run in coroutines and report
+-- tagged with their connection, so input and cancellation stay live.
 local process = require("process")
 local funcs = require("funcs")
 local bounds = require("bounds")
@@ -34,8 +31,7 @@ function M.run(state: State, job: () -> Result)
 end
 local run = M.run
 
--- check asks whether the node probe names serves desktops; the answer comes
--- on the display's served channel.
+-- The answer arrives on the served channel.
 function M.check(state: State, probe: membership.Check?)
     if not probe then return end
     local served = state.served
@@ -44,16 +40,14 @@ function M.check(state: State, probe: membership.Check?)
     end)
 end
 
--- refresh_machines reads the names of the hive's machines from the cluster,
--- which advertises each machine's current name, and shows them on the bar and
--- in an open Bees menu.
+-- Shows cluster-advertised machine names on the bar and Bees menu.
 function M.refresh_machines(state: State)
     state.machines = machines.read()
     local open = state.workspaces_open
     if open then workspace_menu.name_machines(open, state.machines) end
 end
 
--- label_node asks node for the folder it runs in, which names its tab.
+-- The node's folder names its tab.
 local function label_node(state: State, node: string)
     run(state, function(): Result
         local value = client.call(node, "workspaces", {})
@@ -76,12 +70,11 @@ function M.follow(state: State, pid: string): Binding
     return {ok = true}
 end
 
--- follow_hive keeps an open Bees menu on the nodes that serve desktops.
 function M.follow_hive(state: State, change: membership.Change)
     local open = state.workspaces_open
     if not open then return end
     if change.serving then
-        -- A strip of one node has no tabs to label until a second joins.
+        -- Tabs are labelled from the second node on.
         workspace_menu.join(open, change.node)
         for _, node in ipairs(open.nodes) do
             if not open.labels[node] then label_node(state, node) end
@@ -100,8 +93,7 @@ local function attach(state: State, id: string)
 end
 M.attach = attach
 
--- show attaches the apps next_desktop runs and drops windows of apps that
--- stopped while the display showed another desktop.
+-- Attaches next_desktop's apps and drops stopped ones.
 function M.show(state: State, next_desktop: string)
     if next_desktop ~= state.desktop then display_state.detach(state) end
     state.desktop = next_desktop
@@ -119,10 +111,8 @@ function M.show(state: State, next_desktop: string)
     end
 end
 
--- connect watches target again from a new connection: results of the
--- earlier one are dropped and events wait for the new snapshot.
--- leaving names a node to leave first, in the same job, so the leave
--- always reaches it before the display could watch it again.
+-- Watches target from a new connection, dropping earlier results; leaving is
+-- left first in the same job so it precedes the watch.
 function M.connect(state: State, requested: string, leaving: string?)
     state.generation = state.generation + 1
     state.synced, state.pending, state.pending_from = false, {}, {}
@@ -136,9 +126,7 @@ function M.connect(state: State, requested: string, leaving: string?)
 end
 local connect = M.connect
 
--- retarget shows the desktops of another node in the hive: the display
--- leaves this node, unless it is gone, and watches that one, on the
--- desktop requested when one is.
+-- Leaves this node unless gone and watches the other on the requested desktop.
 function M.retarget(state: State, node: string, gone: boolean?, requested: string?)
     if node == state.target then return end
     local left: string? = state.target
@@ -160,8 +148,7 @@ function M.retarget(state: State, node: string, gone: boolean?, requested: strin
     connect(state, requested or "", left)
 end
 
--- switch shows next_desktop once the node has recorded that the display
--- shows it, so the node never closes a desktop a display is switching to.
+-- Switches once the node records it, so it keeps the target desktop.
 function M.switch(state: State, next_desktop: string)
     if next_desktop == state.desktop then return end
     local chosen = next_desktop
@@ -172,9 +159,7 @@ function M.switch(state: State, next_desktop: string)
     end)
 end
 
--- open_app asks the node to start app on this desktop; the node's opened
--- event brings the window. A singleton app already running there comes
--- back as the existing instance, which the display focuses.
+-- The node's opened event brings the window; a running singleton is focused.
 function M.open_app(state: State, app: string, arguments: {string}?)
     local shown = state.desktop
     run(state, function(): Result
@@ -187,8 +172,7 @@ function M.open_app(state: State, app: string, arguments: {string}?)
 end
 local open_app = M.open_app
 
--- launch_command opens the app the command names on this desktop, with
--- its arguments, full-pane when the command says so.
+-- Opens the command's app, full-pane when it says so.
 function M.launch_command(state: State, given: Launch)
     local shown = state.desktop
     run(state, function(): Result
@@ -202,7 +186,6 @@ function M.launch_command(state: State, given: Launch)
     end)
 end
 
--- call runs op on the display's node with args.
 function M.call(state: State, op: string, args: {[string]: unknown})
     local call_job = state.jobs.call_job
     run(state, function(): Result return call_job(op, args) end)
@@ -215,8 +198,7 @@ function M.close_app(state: State, id: string)
 end
 local close_app = M.close_app
 
--- copied applies a copy outcome: events for the window's app, text for
--- the clipboard and the status that tells the person what happened.
+-- App events, clipboard text and status.
 function M.copied(state: State, id: string?, outcome: copy.Outcome)
     local view = id and state.views[id]
     if view then for _, item in ipairs(outcome.forward) do view:send(item) end end
@@ -238,8 +220,7 @@ function M.ask(state: State, spec: dialog.Spec)
     state.modal = dialog.open(spec)
 end
 
--- show_app_dialog opens the next dialog an app on this desktop asks, when
--- no other dialog is open.
+-- One dialog at a time.
 function M.show_app_dialog(state: State)
     if state.modal then return end
     for _, instance in ipairs(state.running) do
@@ -252,7 +233,6 @@ function M.show_app_dialog(state: State)
     end
 end
 
--- drop_app_dialog forgets an app's dialog and closes it if it is shown.
 function M.drop_app_dialog(state: State, id: string)
     local item = state.app_dialogs[id]
     state.app_dialogs[id] = nil
@@ -272,7 +252,6 @@ function M.retire(state: State, id: string)
     M.drop_app_dialog(state, id)
 end
 
--- answer_app sends the person's answer to the dialog spec_id names.
 function M.answer_app(state: State, spec_id: string, action: string, value: string, gesture: string?)
     local id, request_id = spec_id:sub(#display_state.APP_DIALOG + 1):match("^([^:]+):(.+)$")
     if not id or not request_id then return end
@@ -280,8 +259,6 @@ function M.answer_app(state: State, spec_id: string, action: string, value: stri
     call(state, "answer", {id = id, request_id = request_id, action = action, value = value, gesture = gesture})
 end
 
--- new_desktop creates a desktop working in the shown desktop's workspace
--- and shows it on the display.
 function M.new_desktop(state: State)
     local folder: string? = nil
     for _, item in ipairs(state.desktops) do
@@ -297,13 +274,10 @@ function M.new_desktop(state: State)
     end)
 end
 
--- use_workspace makes the shown desktop work in workspace.
 function M.use_workspace(state: State, workspace: string)
     call(state, "desktop_workspace", {id = state.desktop, workspace = workspace})
 end
 
--- browse_node feeds the open workspace menu node's catalog: this node's
--- from what the display holds, another node's from its answer.
 function M.browse_node(state: State, node: string?)
     local open = state.workspaces_open
     if not node or not open then return end
@@ -320,8 +294,7 @@ function M.browse_node(state: State, node: string?)
     end)
 end
 
--- check_failures asks whether the node kept a failure the person has not
--- opened, which a shell started after it shows as its notice.
+-- Failures kept from before this shell start become its notice.
 function M.check_failures(state: State)
     run(state, function(): Result
         local raw, call_error = funcs.call("bee.diagnostics:recent", {summary = true})
@@ -330,10 +303,9 @@ function M.check_failures(state: State)
     end)
 end
 
--- load_failures reads the node's kept failures for the open panel.
 function M.load_failures(state: State)
     run(state, function(): Result
-        -- Opening the list is how the person sees what it holds.
+        -- Opening the list marks it seen.
         local raw, call_error = funcs.call("bee.diagnostics:recent", {seen = true})
         local reply = bounds.object(raw)
         if call_error or not reply or reply.ok ~= true then
@@ -352,7 +324,6 @@ function M.load_failures(state: State)
     end)
 end
 
--- invoke runs a menu or control action on target or the focused window.
 function M.invoke(state: State, action: string, selected_target: string?)
     local start = state.start
     local id = selected_target or (start and start.target) or display_state.input_focus(state)

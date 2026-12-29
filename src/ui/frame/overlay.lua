@@ -1,7 +1,5 @@
--- MIT. The shared overlay of an application frame: the More and Help screens
--- and a row's action menu, drawn over a painted view from the controls the
--- screen declared, and the input routing that answers them before the app
--- sees an event. The app retains one menu state between redraws.
+-- MIT. The frame overlay: More, Help and row-action menus and their input
+-- routing; the app retains the menu state.
 local tty = require("tty")
 local appearance = require("appearance")
 local popup = require("popup")
@@ -16,15 +14,14 @@ type View = paint.View
 type MenuItem = popup.Item
 type PopupState = popup.State
 type Panel = popup.Panel
--- context is the row whose actions are open; state anchors the popup and
--- panel is where it was last drawn.
+-- The row whose actions are open, with popup state and panel.
 type Context = {kind: string, key: string, index: integer, state: PopupState, panel: Panel?}
 type Menu = {mode: string, selected: integer, offset: integer, controls: Controls, hits: {Hit}, signature: string, count: integer, context: Context?}
 
 local function maximum(a: integer, b: integer): integer if a > b then return a end; return b end
 local function minimum(a: integer, b: integer): integer if a < b then return a end; return b end
 
--- An app-owned More and Help state; the app retains it between redraws.
+-- The app retains it.
 function M.menu(): Menu
     local controls: Controls = {buttons = {}, overflow = {}, hints = {}, status = "", rows = {}}
     return {mode = "", selected = 1, offset = 0, controls = controls, hits = {}, signature = "", count = 0}
@@ -53,8 +50,7 @@ local function context_items(buttons: {Button}): {MenuItem}
     return items
 end
 
--- The row's actions drawn over the screen at the context's anchor; false
--- when the row offers none.
+-- False when the row offers none.
 local function render_context(view: View, menu: Menu, preferences: appearance.Preferences): boolean
     local context = menu.context
     local buttons = choices(menu)
@@ -70,7 +66,7 @@ local function render_context(view: View, menu: Menu, preferences: appearance.Pr
     return true
 end
 
--- Paints a shared overlay from this screen's declared buttons and hints.
+-- Paints from declared buttons and hints.
 function M.render(view: View, menu: Menu, preferences: appearance.Preferences)
     local controls: Controls
     if view.controls then controls = view.controls
@@ -98,8 +94,7 @@ function M.render(view: View, menu: Menu, preferences: appearance.Preferences)
     if menu.mode ~= "help" then
         for _, button in ipairs(items) do add((button.key and (button.key .. "  ") or "") .. button.label, not button.enabled) end
     else
-        -- Help names each key once: a button's label wins over a hint for
-        -- the same key, tabs share one line and keyless buttons are clicked.
+        -- One entry per key; button labels win over hints.
         local tabs: {string} = {}
         for _, button in ipairs(items) do if button.tab then tabs[#tabs + 1] = button.label end end
         if #tabs > 0 then add("Tabs  " .. table.concat(tabs, " · ")) end
@@ -143,9 +138,7 @@ function M.render(view: View, menu: Menu, preferences: appearance.Preferences)
     menu.hits = view.hits
 end
 
--- dispatch closes the overlay and hands the chosen button to the app as a
--- press on a target of the button's kind, placed first so the app's hit
--- test finds it, carrying the row's index and key for a row action.
+-- Hands the chosen button to the app as a press on a target of its kind.
 local function dispatch(menu: Menu, button: Button, index: integer, key: string): tty.TTYEvent
     table.insert(menu.hits, 1, {kind = button.kind, index = index, key = key, x = 1, y = 1, width = 1, height = 1})
     menu.mode, menu.context = "", nil
@@ -160,7 +153,6 @@ local function choose(menu: Menu, index: integer): tty.TTYEvent?
     return dispatch(menu, button, 0, "")
 end
 
--- open_context opens the actions of the row at target, anchored at (x, y).
 local function open_context(menu: Menu, row: RowActions, x: integer, y: integer)
     menu.mode = "context"
     local first = 1
@@ -177,7 +169,6 @@ local function row_at(menu: Menu, hit: Hit): RowActions?
     return nil
 end
 
--- context_input answers one event while a row's actions are open.
 local function context_input(menu: Menu, event: tty.TTYEvent): tty.TTYEvent?
     local context = menu.context
     local buttons = choices(menu)
@@ -200,7 +191,6 @@ local function coordinate(value: unknown): integer?
     if type(value) ~= "number" or value ~= value or value < 1 or value > 2147483647 or value ~= math.floor(value) then return nil end
     return math.floor(value)
 end
--- decode narrows an untyped value back to the terminal event it holds.
 function M.decode(value: unknown): tty.TTYEvent?
     if type(value) ~= "table" then return nil end
     if value.ctrl ~= nil and type(value.ctrl) ~= "boolean" then return nil end
@@ -225,8 +215,7 @@ function M.decode(value: unknown): tty.TTYEvent?
     return nil
 end
 
--- Returns nil for consumed input. Selected actions reuse the app's mouse path.
--- text_entry preserves letters and '?' while a form or editor owns input.
+-- nil consumed; text_entry keeps letters and '?' for editors.
 function M.route(menu: Menu, value: unknown, text_entry: boolean?): (tty.TTYEvent?, boolean)
     local event = M.decode(value)
     if not event then return nil, false end
@@ -235,7 +224,6 @@ function M.route(menu: Menu, value: unknown, text_entry: boolean?): (tty.TTYEven
         if event.type == "key" and event.action == "release" then return nil, true end
         return context_input(menu, event), true
     end
-    -- Shift+F10 opens the selected row's actions under the row.
     if menu.mode == "" and event.type == "key" and event.action ~= "release" and not event.ctrl and not event.alt
         and event.key_type == "f10" and event.shift then
         for _, row in ipairs(menu.controls.rows) do
@@ -310,22 +298,19 @@ end
 
 local KEYS = {up = "up", down = "down", left = "left", right = "right", enter = "enter", tab = "tab", backtab = "backtab", space = "space", backspace = "backspace",
     backspace2 = "backspace", pgup = "pgup", pgdown = "pgdown", esc = "esc", escape = "esc"}
--- pressed names a key press: its key, or its letter with ctrl+ before it.
--- Any other event, and a letter typed with Alt, has no name.
+-- ctrl+ prefix; Alt letters have no name.
 function M.pressed(event: tty.TTYEvent): string
     if event.type ~= "key" or event.action ~= "press" then return "" end
     local named = event.key == " " and "space" or KEYS[event.key_type]
     if named or event.alt then return named or "" end
     return (event.ctrl and "ctrl+" or "") .. event.key:lower()
 end
--- clicked is the target under a left press.
 function M.clicked(event: tty.TTYEvent, hits: {Hit}): Hit?
     if event.type ~= "mouse" or event.action ~= "press" or event.button ~= "left" then return nil end
     return paint.hit(hits, event.x, event.y)
 end
 
--- A double click is a second press on the same target within
--- DOUBLE_CLICK_MS of the first; the press that completes one starts over.
+-- The press completing a double click starts over.
 M.DOUBLE_CLICK_MS = 400
 type Clicks = {kind: string, index: integer, at_ms: integer}
 function M.clicks(): Clicks

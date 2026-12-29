@@ -1,4 +1,4 @@
--- MIT. Grants an approval gave: their use, reading and revocation.
+-- MIT. Use, reading and revocation of approval grants.
 local sql = require("sql")
 local hash = require("hash")
 local security = require("security")
@@ -20,10 +20,8 @@ local text = part_values.text
 local load = part_records.load
 local authenticated_definition = part_authority.authenticated_definition
 local eligible = part_authority.eligible
--- consume spends one use of an approved request's grant on one operation of
--- its holder. The same operation spends it once however often it asks. The
--- caller names what it is about to do: the exact proposal the person read, or
--- the scope of a grant that covers more than one use.
+-- One use of an approved grant per operation; repeats spend once. The caller
+-- names the exact proposal, or a multi-use grant's scope.
 local function op_consume(tx: sql.Transaction, actor: string, object: Object, now: integer, prepared: Object?): Result
     local unknown_field = bounds.fields(object, {"approval_id", "workspace_id", "proposal_digest", "scope", "effect_key", "reviewed_digest"})
     if unknown_field then return failure("INVALID_ARGUMENT", unknown_field) end
@@ -47,8 +45,7 @@ local function op_consume(tx: sql.Transaction, actor: string, object: Object, no
     if replayed == nil then return grant_failure(use_error, "approval use denied") end
     return success({approval_id = row.approval_id, effect_key = effect_key, grant_id = grant.grant_id}, replayed)
 end
--- grant lists, reads, checks and revokes grants. A holder acts under its own;
--- the person who gave one and a manager of its workspace also read and end it.
+-- A holder acts on its own grants; the giver and workspace manager read and end them.
 local function op_grant(tx: sql.Transaction, actor: string, object: Object, now: integer, prepared: Object?): Result
     local extra = bounds.fields(object, {"operation", "grant_id", "expected_revision", "workspace_id", "domain", "after_id"})
     if extra then return failure("INVALID_ARGUMENT", extra) end
@@ -71,7 +68,7 @@ local function op_grant(tx: sql.Transaction, actor: string, object: Object, now:
             local context_error = grants.observe(tx,record)
             if context_error then return storage(context_error) end
             record.state = grants.state(record,now)
-            -- A folder of an agent that ended by itself is over, not refused.
+            -- A folder of an agent that exited on its own is over, not refused.
             if record.domain ~= grants.ATTEMPT or record.state == "active" or record.revoked_at then records[#records + 1] = record end
         end
         return success({grants = records,more = more,next_id = more and rows[#rows].grant_id or nil},false)
@@ -96,8 +93,7 @@ local function op_grant(tx: sql.Transaction, actor: string, object: Object, now:
         return success({grant = record}, false)
     end
     if object.operation == "revoke" then
-        -- A window answers for the person who opened it, so another approver
-        -- of the same policy cannot close it.
+        -- A window answers for its opener, so other approvers cannot close it.
         if not owns and record.approval_id and record.domain ~= "approval_window" then
             local source = load(tx, record.approval_id)
             if source then owns = eligible(actor, source) == true end

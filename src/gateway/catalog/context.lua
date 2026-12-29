@@ -1,5 +1,4 @@
--- MIT. Pure, bounded MCP context values. Context is ordinary call data, not
--- an authorization mechanism; the host supplies fixed values separately.
+-- MIT. Pure, bounded MCP context values: ordinary call data.
 local bounds = require("bounds")
 local json = require("json")
 local M = {}
@@ -135,15 +134,13 @@ local function checked_values(value: unknown): (Values?, string?)
     return copied, nil
 end
 
--- Decode an untrusted dynamic context map to a bounded, independently owned
--- value. A missing map is an empty context.
+-- An owned bounded copy of an untrusted context map; missing is empty.
 function M.decode(value: unknown): (Values?, string?)
     return checked_values(value)
 end
 
--- Merge caller metadata into host-selected context. Dynamic names must be
--- explicitly admitted, and a caller cannot replace any host-owned value.
--- Both inputs are copied and the final encoded size is checked after merging.
+-- Merges caller metadata into host context: names are admitted, host values stay,
+-- and the merged size is bounded.
 function M.compose(fixed_value: unknown, dynamic_value: unknown, allowed_dynamic: {string}): (Context?, string?)
     local fixed, fixed_error = checked_values(fixed_value)
     if not fixed then return nil, "host context: " .. tostring(fixed_error) end
@@ -171,11 +168,8 @@ function M.compose(fixed_value: unknown, dynamic_value: unknown, allowed_dynamic
     return checked, nil
 end
 
--- The endpoint supplies these identities from its authenticated binding, never
--- from tool arguments. This fixed-size record is outside the configurable
--- context quota. It identifies the call; actor and scope still authorize it.
--- The binding's workspace is the host-inherited workspace of every call the
--- bound subject makes, tool or hook alike.
+-- Identities from the authenticated binding, outside the context quota; actor and
+-- scope authorize. The binding's workspace applies to every tool and hook call.
 function M.bind(values: unknown, identity: Attribution): (Context?, string?)
     local copied, copy_error = checked_values(values)
     if not copied then return nil, copy_error end

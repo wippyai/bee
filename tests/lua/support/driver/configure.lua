@@ -1,5 +1,4 @@
--- MIT. A shipped driver's configure method called as the host calls it: the
--- request carries the declaration of the binding's CLI descriptor.
+-- MIT.
 local registry = require("registry")
 local M = {}
 type Object = {[string]: unknown}

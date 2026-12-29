@@ -1,5 +1,4 @@
 -- SPDX-License-Identifier: MIT
--- Requirement target ownership and security-path refusal enforced by admission.
 local test = require("test")
 local admission = require("admission")
 local artifact = require("artifact")

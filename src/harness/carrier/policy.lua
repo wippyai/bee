@@ -1,6 +1,5 @@
--- MIT. The launch policy: a host-selected protected entry that decides
--- what a managed launch requires of its placement and binds executables.
--- The caller and the driver never choose it; the owner pins its digest.
+-- MIT. The launch policy: a protected host entry setting placement requirements
+-- and executables; the owner pins its digest.
 local vocabulary = require("vocabulary")
 local hash = require("hash")
 local registry = require("registry")
@@ -22,8 +21,7 @@ M.MAX_AGENT_DELEGATES = 16
 M.MAX_AGENT_MODELS = 16
 M.SCHEMA = "bee.launch-policy@3"
 M.TYPE = placement_types.LAUNCH_POLICY_TYPE
--- The launch overrides a host policy may admit. A request override takes
--- effect only when the definition allows it and its policy admits it too.
+-- Overrides a policy may admit; the definition must allow them too.
 M.OVERRIDES = {"workdir", "thread", "placement"}
 local function decode_map(value: unknown, name: string, empty: boolean?): ({[string]: string}?, string?)
     local result: {[string]: string} = {}
@@ -37,10 +35,8 @@ local function decode_map(value: unknown, name: string, empty: boolean?): ({[str
     end
     return result, nil
 end
--- executable_env resolves only named env.variable entries. It is deliberately
--- separate from registry interpolation: plain registry.entry data is opaque,
--- and an absent optional component must make its policy unavailable rather
--- than fail registry boot. The resolved value is included in the policy digest.
+-- Resolves named env.variable entries only, so an absent optional component makes
+-- its policy unavailable while the registry boots. Values enter the digest.
 local function decode_executable_env(value: unknown, executables: {[string]: string}, resolve: vocabulary.EnvironmentResolver): string?
     if value == nil then return nil end
     local object = bounds.object(value)
@@ -59,7 +55,7 @@ local function decode_executable_env(value: unknown, executables: {[string]: str
     return nil
 end
 local function optional_environment(ref: string): (string?, string?)
-    -- A missing OS value is ordinary; a misspelled resource or denied read is not.
+    -- A missing OS value is normal; a bad resource or denied read is an error.
     local entry, entry_error = registry.get(ref)
     if entry_error or not entry or entry.kind ~= "env.variable" then return nil, "environment reference unavailable" end
     local value, value_error = env.get(ref)
@@ -67,8 +63,8 @@ local function optional_environment(ref: string): (string?, string?)
     if value_error then return nil, tostring(value_error) end
     return value, nil
 end
--- Host-selected nonsecret environment references are measured with the policy.
--- Empty defaults mean the user has not set an override; leave that variable absent.
+-- Nonsecret environment references are measured with the policy; an empty default
+-- leaves the variable unset.
 local function decode_environment_refs(value: unknown, environment: {[string]: string}, host_environment: {[string]: string}, resolve: vocabulary.EnvironmentResolver): string?
     if value == nil then return nil end
     local refs, refs_error = decode_map(value, "environment_refs")
@@ -86,9 +82,7 @@ local function decode_environment_refs(value: unknown, environment: {[string]: s
     end
     return nil
 end
--- Decode the policy's declared gateway tools as a sorted dense list. The same
--- field is read before a preference replaces it, for the surface, and after,
--- for what reaches the child.
+-- Read twice: before a preference narrows it, for the surface, and after, for the child.
 local function decode_gateway_tools(data: {[string]: unknown}, ref: string): ({string}?, string?)
     if data.gateway_tools == nil then return {}, nil end
     local declared, tools_error = bounds.ids(data.gateway_tools, true)
@@ -96,12 +90,9 @@ local function decode_gateway_tools(data: {[string]: unknown}, ref: string): ({s
     table.sort(declared)
     return declared, nil
 end
--- access_surface composes the surface that offers traits as requestable
--- access over the launch's tools: a tool a requestable host trait carries is
--- reached through that trait, every other tool is a base tool. Any other
--- requestable trait is an installed application's trait, carried with its
--- declaration; a seeded one joins where the surface offers the application
--- tools trait.
+-- Tools carried by a requestable host trait are reached through it, others are
+-- base tools. Other requestable traits are installed apps' traits; a seeded one
+-- joins where the surface offers application tools.
 local function access_surface(approver: string, offered: {string}, hosts: {[string]: trait_access.Declaration}, tools: {string}, seeds: {string}?): ({[string]: unknown}?, string?)
     local traits: {string} = {}
     local seen: {[string]: boolean} = {}
@@ -221,16 +212,11 @@ function M.decode(ref: string, entry: {[string]: unknown}, resolver: vocabulary.
     if not encoded then return nil, ref .. ": " .. tostring(encode_error) end
     local digest, hash_error = hash.sha256(encoded)
     if hash_error or not digest then return nil, ref .. ": digest failed" end
-    -- The policy's own tool list is the host's declaration of what a launch
-    -- under it admits, and the surface states what that declaration permits.
-    -- A saved profile replaces the tool list with the narrower set it offers
-    -- the child, so the surface must be measured against this declaration,
-    -- read before any preference narrows it: a profile that leaves out a tool
-    -- chooses what to offer, it does not unsay what the host declared.
+    -- The policy tool list is the host's declaration, so the surface is measured
+    -- before a profile narrows it.
     local admitted_tools, admitted_error = decode_gateway_tools(data, ref)
     if not admitted_tools then return nil, admitted_error end
-    -- Credentials bind the host policy; the launch separately measures the
-    -- preferences and resulting configuration under that policy.
+    -- Credentials bind the host policy; preferences and configuration are measured apart.
     if selected then
         local wanted: {string} = {}
         for _, id in ipairs(selected.active_traits or {}) do wanted[#wanted + 1] = id end
@@ -252,9 +238,7 @@ function M.decode(ref: string, entry: {[string]: unknown}, resolver: vocabulary.
         if not effective then return nil, ref .. ": " .. tostring(preference_error) end
         data = effective
     end
-    -- Host-owned options for the driver's prepare: scalar values the
-    -- driver decodes under its own rules (permission mode, turn bound,
-    -- sandbox); the caller never chooses them.
+    -- Host-owned scalar options of the driver's prepare.
     local prepare_options, prepare_options_error = preferences.decode_prepare_options(data.prepare_options)
     if not prepare_options then return nil, ref .. ": " .. tostring(prepare_options_error) end
     local instructions, instructions_error = configuration.instructions(data.instructions)
@@ -273,9 +257,7 @@ function M.decode(ref: string, entry: {[string]: unknown}, resolver: vocabulary.
         placement_binding = bounds.id(data.placement_binding)
         if not placement_binding then return nil, ref .. ": placement_binding is not an identifier" end
     end
-    -- Component-owned options are measured here, then decoded by the selected
-    -- placement before it records an intent. The harness does not interpret
-    -- container, VM or native execution settings.
+    -- Placement options are measured here and decoded by the placement.
     local placement_options: {[string]: unknown}? = nil
     if data.placement_options ~= nil then
         if not placement_binding then return nil, ref .. ": placement_options requires an explicit placement_binding" end
@@ -376,8 +358,7 @@ function M.decode(ref: string, entry: {[string]: unknown}, resolver: vocabulary.
     elseif selected and (#(selected.active_traits or {}) > 0 or #(selected.requestable or {}) > 0) then
         return nil, ref .. ": trait outside launch ceiling: " .. ((selected.active_traits or {})[1] or (selected.requestable or {})[1])
     end
-    -- A policy that lists no allowed_overrides leaves the overrides its
-    -- definitions declare in force; a list restricts them to its members.
+    -- Without allowed_overrides the definitions' overrides apply.
     local allowed_overrides: {string}? = nil
     if data.allowed_overrides ~= nil then
         local listed, overrides_error = bounds.ids(data.allowed_overrides, true)

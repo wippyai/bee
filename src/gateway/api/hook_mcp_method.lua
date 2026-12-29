@@ -55,8 +55,8 @@ local function handle(): nil
         local fault = reply.error or {code = "STORAGE", message = "hook"}
         answer(response, http.STATUS.OK, mcp.failure(call.id, mcp.INVALID_PARAMS, fault.code .. ": " .. fault.message)); return nil
     end
-    -- Codex reads a hook tool's text content as hook stdout: Stop requires
-    -- JSON there, so an empty content list is the proven answer.
+    -- Codex reads hook tool text as hook stdout: Stop requires JSON there, so the
+    -- content list is empty.
     local outcome = reply.value
     local context, boundary_error = boundary.deliver(binding, outcome, bounds.object(arguments), "hook_mcp")
     if not context then

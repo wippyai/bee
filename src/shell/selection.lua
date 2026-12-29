@@ -14,7 +14,7 @@ type Binding = {
 type Point = {x: integer, y: integer}
 type Span = {start: Point, finish: Point}
 type Snapshot = {binding: Binding, rows: {string}}
--- lines widens the range to whole rows, as a line-wise selection does.
+-- Line-wise.
 type State = {snapshot: Snapshot, anchor: Point?, focus: Point?, dragging: boolean, lines: boolean}
 
 local MAX_VIEWPORT_CELLS: integer = 262144
@@ -40,8 +40,7 @@ local function copy_point(point: Point?): Point?
 end
 
 local function copy_state(value: State, anchor: Point?, focus: Point?, dragging: boolean, lines: boolean?): State
-    -- Strings are immutable and this snapshot was copied during capture. Drag
-    -- updates must not recopy a full viewport for every pointer motion.
+    -- The snapshot is copied once; drags reuse it.
     local line_wise = value.lines
     if lines ~= nil then line_wise = lines end
     return {snapshot = value.snapshot, anchor = copy_point(anchor), focus = copy_point(focus), dragging = dragging,
@@ -70,7 +69,7 @@ function M.capture(binding: Binding, rows: {string}): (State?, string?)
     if not binding_valid(binding) then return nil, "Selection geometry or identity is out of bounds" end
     if #rows ~= binding.height then return nil, "Viewport rows do not match selection geometry" end
 
-    -- Reserve separators too, so an extracted multiline value remains bounded.
+    -- Separators count toward the bound.
     local bytes = 0
     local maximum_raw_bytes = MAX_SNAPSHOT_BYTES - binding.height + 1
     for index = 1, binding.height do
@@ -97,8 +96,7 @@ function M.valid(value: State?, binding: Binding): boolean
         and captured.width == binding.width and captured.height == binding.height
 end
 
--- Validation runs for every pointer event. Copy only the small identity record;
--- callers that need rows use snapshot(), which intentionally copies them.
+-- Copies only the identity record; snapshot() copies rows.
 function M.binding(value: State): Binding
     return copy_binding(value.snapshot.binding)
 end
@@ -108,7 +106,7 @@ function M.snapshot(value: State): Snapshot
 end
 
 function M.press(value: State, x: integer, y: integer): State
-    -- A later press begins a fresh range in the same explicit selection mode.
+    -- A later press starts a fresh range.
     local pressed = point(value, x, y)
     return copy_state(value, pressed, pressed, true)
 end
@@ -118,7 +116,6 @@ function M.drag(value: State, x: integer, y: integer): State
     return copy_state(value, value.anchor, point(value, x, y), value.dragging)
 end
 
--- dragging is whether a press began a range the pointer still moves.
 function M.dragging(value: State): boolean return value.dragging end
 
 function M.motion(value: State, x: integer, y: integer): State
@@ -132,11 +129,8 @@ function M.release(value: State, x: integer, y: integer): State
     return copy_state(moved, moved.anchor, moved.focus, false)
 end
 
--- whole_cells widens the cell interval [first, last) of row to whole
--- characters: a wide character the selection only partly covers is taken
--- whole, as a terminal selects it. text.cut keeps only characters wholly
--- inside its range, so the width of the cut before a cell shows where the
--- character covering that cell starts.
+-- Widens [first, last) to whole characters; a cut's width shows where the
+-- covering character starts.
 local function whole_cells(row: string, first: integer, last: integer, width: integer): (integer, integer)
     local start = text.width(text.cut(row, 0, first))
     local finish = last
@@ -155,13 +149,11 @@ function M.range(value: State): Span?
     return {start = {x = first.x, y = first.y}, finish = {x = last.x, y = last.y}}
 end
 
--- span selects from anchor to focus, both clamped to the snapshot; lines
--- makes the selection line-wise.
+-- Both ends are clamped.
 function M.span(value: State, anchor: Point, focus: Point, lines: boolean): State
     return copy_state(value, point(value, anchor.x, anchor.y), point(value, focus.x, focus.y), false, lines)
 end
 
--- clear drops the range and keeps the snapshot.
 function M.clear(value: State): State
     return copy_state(value, nil, nil, false, false)
 end
@@ -169,19 +161,15 @@ end
 function M.width(value: State): integer return value.snapshot.binding.width end
 function M.height(value: State): integer return value.snapshot.binding.height end
 
--- plain is row y of the snapshot without styling.
 function M.plain(value: State, y: integer): string
     return text.plain(value.snapshot.rows[y] or "")
 end
 
--- cell is the first cell of byte offset index in plain row text.
 local function cell(row: string, index: integer): integer
     return text.width(row:sub(1, index - 1)) + 1
 end
 
--- find returns the cell where the next match of query starts after from, or
--- before it when step is -1, wrapping around the snapshot. A query without
--- capitals matches case-insensitively.
+-- Next or previous (step -1) match with wrap; lowercase queries ignore case.
 function M.find(value: State, query: string, from: Point, step: integer): Point?
     if query == "" then return nil end
     local folded = query:lower() == query

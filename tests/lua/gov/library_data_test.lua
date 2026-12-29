@@ -1,7 +1,4 @@
 -- SPDX-License-Identifier: MIT
--- A library keeps its data in one database the host provides for it alone: its
--- requirements take that database, its migrations run only there, and the
--- database outlives the library.
 local test = require("test")
 local json = require("json")
 local bounds = require("bounds")
@@ -22,7 +19,6 @@ type Object = {[string]: unknown}
 
 local function database_of(component: string): string return admission.library_database(component).id end
 
--- published serves the published definitions of Wippy's libraries.
 local function published(): (graph.Source, {[string]: any})
     local packages: any = json.decode(libraries.encoded)
     local by_name: {[string]: any} = {}
@@ -52,7 +48,6 @@ end
 
 local HOST: {requirements.Parameter} = {{name = "wippy.llm:process_host", value = "bee:workers"}}
 
--- judged admits what a plan installs beside the node's own entries.
 local function judged(prepared: plan.Prepared, component: string): (string, string)
     local changes: {[string]: string} = {}
     for _, item in ipairs(prepared.plan.modules) do changes[item.component] = item.change end
@@ -67,7 +62,6 @@ local function step(id: string, target: string, body: string, timestamp: string)
                 .. body .. ' end) end) end) end)'}}
 end
 
--- called asks for a library's data under the named policies alone.
 local function called(policies: {string}, request: Object): Object
     local held: {security.Policy} = {}
     for _, id in ipairs(policies) do held[#held + 1] = assert(security.policy(id)) end
@@ -137,7 +131,6 @@ local function define_tests()
             test.contains(tables(id), "kept")
             test.eq(tables("bee:db"), before)
             test.eq(table.concat(assert(bounds.object(hub({operation = "applied", component = component}).value)).migrations :: {string}, ","), ns .. ":first")
-            -- The stage is gone, the database stays installed and holds its data.
             test.is_nil((registry.get(ns .. ":first")))
             test.not_nil((registry.get(id)))
             local db = assert(sql.get(id)); assert(db:execute("INSERT INTO kept VALUES ('one')")); db:release()
@@ -145,8 +138,6 @@ local function define_tests()
             db = assert(sql.get(id)); test.eq(#assert(db:query("SELECT value FROM kept")), 1); db:release()
             test.eq(assert(store.get_databases({workspace = admission.LIBRARY_WORKSPACE, name = "hub:" .. component}))[1].id, id)
 
-            -- A failing migration says why and leaves no stage; one changed after
-            -- it ran, or aimed elsewhere, does not run.
             entries[3] = step(ns .. ":second", id, 'error("no such luck")', "2026-01-02T00:00:00Z")
             local failed = hub({operation = "migrate", component = component, entries = entries})
             test.eq(failed.ok, false)
@@ -159,7 +150,6 @@ local function define_tests()
                 local aimed = hub({operation = "migrate", component = component, entries = {step(ns .. ":third", target, "return true", "2026-01-03T00:00:00Z")}})
                 test.eq(assert(bounds.object(aimed.error)).code, "DATABASE_DENIED")
             end
-            -- The migration's scope opens no database but the library's.
             local reaching = step(ns .. ":reach", id, 'local other, refused = require("sql").get("bee:db") assert(not other, "opened Bee\'s database") error(tostring(refused))', "2026-01-04T00:00:00Z")
             assert(bounds.object(reaching.data)).modules = {"sql"}
             test.contains(tostring(assert(bounds.object(hub({operation = "migrate", component = component, entries = {entries[2], reaching}}).error)).message), "not allowed to access database: bee:db")

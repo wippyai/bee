@@ -16,7 +16,7 @@ local effects = require("effects")
 local seam = require("seam")
 local logger = require("logger")
 local NAME = "bee.gateway.external"
--- The approval owner announces every committed change of a request here.
+-- The approval owner announces committed request changes here.
 local ATTENTION = "bee.attention"
 type Waiting = {request: protocol.Forwarded, client: string}
 local function main()
@@ -108,8 +108,7 @@ local function main()
             cases[#cases + 1] = deadline:case_receive()
         end
         local selected = channel.select(cases)
-        -- A stream ends when more changes pile up than it holds. It opens
-        -- again before what it left is read below.
+        -- An overflowing stream reopens before what it left is read.
         if selected.channel == changes and (not selected.ok or type(selected.value) ~= "table") then
             stream:close(); stream, changes = follow()
         elseif selected.channel == attention:channel() and not selected.ok then

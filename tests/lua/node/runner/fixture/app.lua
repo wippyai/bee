@@ -1,5 +1,4 @@
--- MIT. The fixture application: a bee.app entry the node admits so the test
--- runner has an application whose authority its tests run under.
+-- MIT.
 local process = require("process")
 
 local function main()

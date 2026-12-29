@@ -1,7 +1,4 @@
--- MIT. A supervisor admits an operation only from a dispatch function, whose
--- invocations the runtime of their node names by the function's registry ID
--- and pool generation: this node's, or another node's, which then speaks for
--- that node.
+-- MIT.
 local test = require("test")
 local protocol = require("protocol")
 

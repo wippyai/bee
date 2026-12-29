@@ -1,5 +1,4 @@
--- MIT. A stateless bee.sessions owner: replies follow the request, and a ref's
--- last segment selects the observation the owner reports for it.
+-- MIT.
 local principals = require("principals")
 local bounds = require("bounds")
 local sessions = require("sessions")

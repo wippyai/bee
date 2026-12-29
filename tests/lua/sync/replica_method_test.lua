@@ -1,5 +1,4 @@
--- MIT. The public replica receiver derives the caller actor from the
--- authenticated execution context and authorizes the exact source owner.
+-- MIT.
 local test = require("test")
 local bounds = require("bounds")
 local funcs = require("funcs")

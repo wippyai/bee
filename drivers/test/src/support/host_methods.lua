@@ -1,6 +1,4 @@
--- MIT. A shipped driver's methods called as a host calls them: the binding's
--- declared method, with a request that names the binding's descriptor, and
--- configure receiving the descriptor's declaration.
+-- MIT.
 local registry = require("registry")
 local funcs = require("funcs")
 local M = {}

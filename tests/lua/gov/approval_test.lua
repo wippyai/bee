@@ -1,6 +1,4 @@
 -- SPDX-License-Identifier: MIT
--- The install request: its prompt names the title, version and migrations,
--- and it is filed only for the generation it was reviewed at.
 local test = require("test")
 local fixtures = require("fixtures")
 local bounds = require("bounds")
@@ -64,7 +62,6 @@ local function define_tests()
             test.contains(seen_prompt, "It reads the login ~/.gem/creds.json in your home folder.")
             test.contains(seen_prompt, "notes")
 
-            -- Stale generation is refused (G1 fence).
             local stale, serr = approval.propose({slot = slot, expected_generation = base_gen, artifact = art.digest, review = review},
                 {executor = fake})
             test.is_nil(stale)

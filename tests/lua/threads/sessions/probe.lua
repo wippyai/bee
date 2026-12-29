@@ -1,4 +1,4 @@
--- MIT. Runs the ambient client inside an application handler scope.
+-- MIT.
 local sessions = require("sessions")
 local bounds = require("bounds")
 local M = {}

@@ -28,10 +28,9 @@ M.LOGIN_PROVIDER_REF = "bee.drivers:provider_login"
 M.OPTIONS_PROVIDER_REF = "bee.drivers:profile_options"
 M.INSTRUCTIONS_PROVIDER_REF = "bee.drivers:profile_instructions"
 
--- Profile guidance is separate from a turn brief and grants no authority.
+-- Profile guidance, separate from the turn brief.
 M.instructions = instructions.decode
--- endpoint admits an https URL, plain http to the 127.0.0.1 loopback fixture,
--- or, when plain_http says the host chose it, plain http to any host.
+-- https, loopback http fixtures, or any http when the host chose plain_http.
 function M.endpoint(value: unknown, allow_loopback: boolean, field: string?, plain_http: boolean?): (string?, string?)
     local name = field or "endpoint"
     local url = bounds.text(value, M.MAX_ENDPOINT_BYTES)
@@ -77,10 +76,7 @@ local function decode_gateway(value: unknown): (vocabulary.GatewayInput?, string
     if not item then return nil, "configuration request.gateway must be an object" end
     local unexpected = bounds.fields(item, {"endpoint", "action_id", "tools", "hooks", "token_environment", "hook_token_environment", "hook_command"})
     if unexpected then return nil, "configuration request.gateway: " .. unexpected end
-    -- Gateway chooses and validates its listener before it constructs this
-    -- host-selected configuration input. Driver only carries the bounded
-    -- opaque endpoint to a provider's configuration renderer; it does not
-    -- own network-address policy or gain a Gateway dependency.
+    -- Gateway picks and validates the listener; Driver carries the bounded endpoint.
     local endpoint = bounds.text(item.endpoint, 512)
     if not endpoint or endpoint == "" or endpoint:find("%c") then return nil, "configuration request.gateway.endpoint must be bounded text" end
     local action_id = bounds.id(item.action_id)
@@ -336,8 +332,8 @@ function M.decode_delivery(value: unknown): (vocabulary.Delivery?, string?)
     end
     return {environment = environment, arguments = arguments, files = files}, nil
 end
--- Native placement appends the writable roots declaration of the selected
--- driver profile's descriptor. Provider configure replies cannot supply it.
+-- Placement appends the profile descriptor's writable roots; configure replies
+-- supply none.
 function M.decode_stored_delivery(value: unknown): (vocabulary.Delivery?, string?)
     local item = bounds.object(value)
     if not item then return nil, "delivery must be an object" end
@@ -540,9 +536,8 @@ function M.digest(binding_ref: string?, request_value: unknown, target: string, 
     if hash_error or not digest then return nil, "configuration digest failed" end
     return digest, nil
 end
--- call renders a binding's configuration under the configure function's
--- authority. A refused request is an INVALID error; a malformed delivery is
--- INTERNAL; a failed call keeps the runtime's own error.
+-- Renders under the configure function's authority: refusal is INVALID, a
+-- malformed delivery INTERNAL, other failures keep the runtime error.
 function M.call(binding_ref: string?, target: string, request_value: unknown): (vocabulary.Delivery?, error?)
     local raw, err = funcs.call("bee.drivers.binding:configure", {binding_ref = binding_ref, target = target, request = request_value})
     if err then return nil, err end

@@ -1,10 +1,6 @@
--- MIT. The host acceptance record for a permission exchange: a
--- host-approved binding of the driver binding and profile measurements,
--- the adapter digest, the proof fixture digest and the proof revision. A
--- profile's adapter pin makes it eligible; only a matching acceptance
--- record lets admission enable the exchange, and any changed measurement
--- needs renewed acceptance. Fixtures named by entries are never executed
--- during discovery or ordinary admission.
+-- MIT. The host's acceptance of a permission exchange: binding, profile, adapter,
+-- fixture and revision measurements. Admission needs a matching record; any change
+-- requires renewed acceptance. Named fixtures are never executed.
 local hash = require("hash")
 local bounds = require("bounds")
 local canonical = require("canonical")
@@ -23,11 +19,8 @@ type Acceptance = {
     adapter_ref: string,
     adapter_digest: string,
     fixture_digest: string,
-    -- The executable the exchange was proven with, as placement measures
-    -- it: the measurement revision, what the digest covers (elf covers the
-    -- native image; script covers the script file, never its interpreter;
-    -- other covers bytes of no known form) and the content digest. A path
-    -- is not an identity.
+    -- Executable measurement: elf covers the native image, script the script file,
+    -- other unknown forms; a path is no identity.
     executable_revision: string,
     executable_kind: string,
     executable_digest: string,
@@ -80,7 +73,6 @@ function M.decode(acceptance_id: string, value: unknown): (Acceptance?, string?)
     return {acceptance_id = acceptance_id, schema_revision = M.REVISION, binding_id = binding_id, profile_id = profile_id, binding_digest = binding_digest, profile_digest = profile_digest,
         adapter_ref = adapter_ref, adapter_digest = adapter_digest, fixture_digest = fixture_digest, executable_revision = executable_revision, executable_kind = executable_kind, executable_digest = executable_digest, proof_revision = M.PROOF_REVISION, accepted_by = accepted_by, accepted_at = accepted_at, digest = sum}, nil
 end
--- matches: names the first measurement outside the record.
 function M.matches(acceptance: Acceptance, measured: Measurements): string?
     if acceptance.binding_id ~= measured.binding_id then return "acceptance covers binding " .. acceptance.binding_id .. ", not " .. measured.binding_id end
     if acceptance.profile_id ~= measured.profile_id then return "acceptance covers profile " .. acceptance.profile_id .. ", not " .. measured.profile_id end

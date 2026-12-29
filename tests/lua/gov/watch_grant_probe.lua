@@ -1,5 +1,4 @@
--- MIT. Tries every filesystem operation on a granted folder and its watch
--- source under the caller's scope and reports what the runtime allowed.
+-- MIT.
 local fs = require("fs")
 local security = require("security")
 type Request = {folder: string, source: string}

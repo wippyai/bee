@@ -1,11 +1,9 @@
--- MIT. The linked references the approval owner resolves at runtime: its
--- SQL resource and the host's approver policies.
+-- MIT. The approval owner's SQL resource and host approver policies.
 local registry = require("registry")
 local bounds = require("bounds")
 local M = {}
 M.POLICIES_REF = "bee.approvals.env:policies_ref"
--- An approver is an actor id, an application definition, or the hive's
--- peers: every node of this hive deciding through the approvals route.
+-- An approver is an actor id, an application definition or the hive's peers.
 type DefinitionSelector = {definition_id: string}
 type HivePeers = {hive_peers: true}
 type Approver = string | DefinitionSelector | HivePeers
@@ -28,8 +26,7 @@ local function list(value: unknown, maximum: integer, label: string): ({unknown}
     if not result then return nil, label .. " " .. tostring(array_error or "is not a list") end
     return result, nil
 end
--- The host's approver policies: each names the principals who may decide
--- under it and the longest lifetime a request under it may ask for.
+-- Who may decide under a policy and the longest lifetime asked.
 function M.policies(): ({[string]: Policy}?, string?)
     local target, target_error = reference(M.POLICIES_REF, "approver policies")
     if not target then return nil, target_error end
@@ -53,8 +50,7 @@ function M.policies(): ({[string]: Policy}?, string?)
         if #approvers == 0 then return nil, "approver policy " .. name .. " has no approvers" end
         local ttl = bounds.integer(item.max_ttl_ms)
         if not ttl or ttl < 1 or ttl > M.MAX_TTL_MS then return nil, "approver policy " .. name .. " has invalid max_ttl_ms" end
-        -- How long a request under the policy waits for its approvers when its
-        -- requester names no lifetime: a person's decision waits for the person.
+        -- Wait for approvers without a named lifetime; a person's decision waits.
         local request_ttl: integer? = nil
         if item.request_ttl_ms ~= nil then
             request_ttl = bounds.integer(item.request_ttl_ms)
@@ -62,9 +58,8 @@ function M.policies(): ({[string]: Policy}?, string?)
                 return nil, "approver policy " .. name .. " has invalid request_ttl_ms"
             end
         end
-        -- A host may demand an explicit confirmation for a policy; the default
-        -- is a standard decision. The owner records the value so a consumer
-        -- such as the super-edit admission can require it.
+        -- A policy may demand explicit confirmation; consumers such as super-edit admission
+        -- require it.
         local confirm: Confirmation = "standard"
         if item.confirm ~= nil then
             if item.confirm == "standard" then confirm = "standard"

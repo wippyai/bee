@@ -1,4 +1,4 @@
--- MIT. Candidate retrieval matters: exact pins must not list release history.
+-- MIT. Exact pins must not list release history.
 local test = require("test")
 local graph = require("graph")
 local inspect = require("inspect")
@@ -64,7 +64,6 @@ local function define_tests()
                 test.eq(result.packages[1].requirements.requirements[1].default, false)
                 test.eq(result.packages[2].requirements.requirements[1].default, false)
             end
-            -- The linker keeps a default the package declares itself.
             own_default = "own"
             local _, replaced = chain()
             test.contains(assert(replaced), "replaces the default of")

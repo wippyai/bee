@@ -1,6 +1,4 @@
--- MIT. The one liveness rule of a gateway binding, read through its SQL
--- conditions and through its Lua predicates over every combination of its
--- facts, the recorded values a binding can hold and those it must not.
+-- MIT.
 local test = require("test")
 local sql = require("sql")
 local time = require("time")
@@ -27,14 +25,12 @@ local MISSING = "row missing"
 local STATES: {string} = {"intended", "starting", "running", "uncertain", "stopping", "exited", "start_failed",
     "paused", "Running", "running" .. string.rep("g", 40), MISSING}
 local CONNECTED: {[string]: boolean} = {intended = true, starting = true, running = true, uncertain = true}
--- What an attempt row records of a stop: the request to stop it, or the exit
--- of its agent.
 local STOPS: {{name: string, reason: string?, exit: string?}} = {
     {name = "never stopped"},
     {name = "asked to stop", reason = "stop.requested: by the case"},
     {name = "agent ended", exit = "runner"},
 }
--- What a binding records of its provenance; only 1 and 0 say anything.
+-- Only 1 and 0 carry meaning.
 local PROVENANCE: {{name: string, value: unknown}} = {
     {name = "placement", value = 1},
     {name = "synthetic", value = 0},
@@ -74,7 +70,6 @@ local function define_tests()
             local held: {[string]: boolean} = {}
             local open_for_intake: {[string]: boolean} = {}
             local cases = 0
-            -- The rule also refuses what the store never accepts.
             assert(db:execute("PRAGMA ignore_check_constraints = ON"))
             local tx = assert(db:begin())
             for _, expiry in ipairs(EXPIRIES) do

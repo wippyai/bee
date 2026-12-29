@@ -1,6 +1,4 @@
 -- SPDX-License-Identifier: MIT
--- Artifact tests cover exact full-definition measurements only; no registry,
--- filesystem, authority or overlay operation is involved.
 local test = require("test")
 local artifact = require("artifact")
 

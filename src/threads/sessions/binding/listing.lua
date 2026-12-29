@@ -1,4 +1,4 @@
--- MIT. The listing of the sessions a caller sees, and what needs attention.
+-- MIT. The listing of sessions a caller sees and what needs attention.
 local sql = require("sql")
 local bounds = require("bounds")
 local access = require("access")
@@ -16,8 +16,7 @@ local object = bounds.object
 local fail, unavailable, succeed = replies.fail, replies.unavailable, replies.succeed
 local request_input, ref = replies.request_input, replies.ref
 local MAX_CURSOR_BYTES = 2048
--- LIST_PAGE_BYTES is the published bound of one reply value; a page carries
--- as many sessions as fit under it with its cursor.
+-- Published bound of one reply value.
 M.LIST_PAGE_BYTES = 65536
 local LIST_PAGE_OVERHEAD_BYTES = 512
 function M.list(raw_request: unknown): Reply
@@ -40,8 +39,7 @@ function M.list(raw_request: unknown): Reply
     if (workspace ~= nil and not bounds.id(workspace)) or (definition ~= nil and not ref(definition)) then return fail("INVALID", "workspace or definition filter is invalid") end
     local cursor = request.cursor == nil and nil or bounds.line(request.cursor, MAX_CURSOR_BYTES)
     if request.cursor ~= nil and not cursor then return fail("INVALID", "cursor is invalid") end
-    -- Every session of the page is read in one snapshot; the registry says
-    -- after it whether each one's driver receives work.
+    -- One snapshot; the registry says afterwards whether each driver receives work.
     local found: {session_store.Description} = {}
     local following: string? = nil
     local read = replies.read(function(tx: sql.Transaction, who: Principal): Result
@@ -57,8 +55,7 @@ function M.list(raw_request: unknown): Reply
     end)
     if not read.ok then return replies.answer(read) end
     local items: {protocol.SessionSnapshot} = {}
-    -- The page stays within one published reply value: once the next session
-    -- would not fit, the page ends after the last session scanned.
+    -- The page ends before the session that would exceed the bound.
     local size = LIST_PAGE_OVERHEAD_BYTES
     local scanned: string? = nil
     local delivers: {[string]: boolean} = {}
@@ -85,7 +82,7 @@ function M.list(raw_request: unknown): Reply
     return succeed({items = items, next = following})
 end
 
--- Read-only display summary for the caller's workspace. No control actions.
+-- Read-only counts for the caller's workspace.
 function M.attention_count(raw_request: unknown): Reply
     local request, refused = request_input(raw_request)
     if not request then return assert(refused) end

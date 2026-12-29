@@ -1,6 +1,5 @@
--- MIT. What an agent's own hooks tell its session: the prompt it submits
--- takes a turn, its stop ends one, and its tool calls and permission requests
--- are answered by the hooks and the person Bee asks.
+-- MIT. What an agent's hooks tell its session: a submitted prompt takes a turn,
+-- stop ends it, and tool calls and permission requests are answered.
 local sql = require("sql")
 local bounds = require("bounds")
 local json = require("json")
@@ -27,8 +26,7 @@ local EVENTS = {"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse",
 local POINTS: {[string]: string} = {SessionStart = "session.start", UserPromptSubmit = "prompt.submit", PreToolUse = "tool.before", PostToolUse = "tool.after", Status = "prompt.report"}
 local BOUNDARY = {"session", "binding_id", "event", "operation_key", "attempt_id", "permission", "input", "answer", "hook_payload"}
 
--- turn_ended settles the turn its agent ended and plans the next message. A
--- turn another attempt took is not this agent's to end.
+-- Settles the ended turn of this attempt and plans the next message.
 local function turn_ended(stored: session_store.Description, attempt: string, result: work_store.Settled, event_key: string): Reply
     local plan: Plan = {kind = "none"}
     local ended = replies.write(function(tx: sql.Transaction, who: Principal): Result
@@ -53,9 +51,7 @@ local function turn_ended(stored: session_store.Description, attempt: string, re
     return problem and unavailable(problem, event_key) or succeed({})
 end
 
--- prompt_reported records what the agent shows at its prompt and types the
--- waiting message once it waits there. A turn already in flight and a held
--- queue plan nothing to type.
+-- Records what the agent shows at its prompt and types the waiting message.
 local function prompt_reported(session: string, attempt: string, fact: PromptFact, standing: boolean, event_key: string): Reply
     local plan: Plan = {kind = "none"}
     local reported = replies.write(function(tx: sql.Transaction, who: Principal): Result
@@ -76,9 +72,8 @@ local function prompt_reported(session: string, attempt: string, fact: PromptFac
     return problem and unavailable(problem, event_key) or succeed({})
 end
 
--- prompt_taken records a prompt the agent submits: the message Bee typed for
--- the reserved turn, which accepts that turn, or the person's own prompt,
--- which becomes the session's work when no turn is in flight.
+-- Records a submitted prompt: the typed message accepts its turn; the person's
+-- own prompt becomes work when no turn is in flight.
 local function prompt_taken(session: string, attempt: string, input: string?, event_key: string): Result
     return replies.write(function(tx: sql.Transaction, who: Principal): Result
         local row, _, missing = delivery.session_row(tx, who, session)
@@ -98,7 +93,7 @@ local function prompt_taken(session: string, attempt: string, input: string?, ev
     end)
 end
 
--- prompt_denied rejects the message Bee typed for the reserved turn.
+-- Rejects the message typed for the reserved turn.
 local function prompt_denied(session: string, attempt: string, reason: string, event_key: string): Result
     return replies.write(function(tx: sql.Transaction, who: Principal): Result
         local row, _, missing = delivery.session_row(tx, who, session)
@@ -139,8 +134,7 @@ function M.hook_boundary(raw_request: unknown): Reply
         return answered and succeed(answered) or unavailable(failure or "managed hook unavailable", event_key)
     end
     if route.native_attempt_id ~= attempt then return fail("STALE", "hook belongs to an earlier native attachment", event_key) end
-    -- The turn's result is the agent's final message; a harness whose stop
-    -- carries no message ended its turn with the reply only on its screen.
+    -- The result is the final message; a stop without one left the reply on screen.
     if event == "Stop" or event == "StopFailure" then
         local ended: work_store.Settled = {state = "succeeded", schema = work_store.OUTPUT,
             value = {text = answer or "The agent ended its turn; its reply is shown in its terminal"}}
@@ -187,7 +181,7 @@ function M.hook_boundary(raw_request: unknown): Reply
         local reported = prompt_reported(session, attempt, fact, event == "Status", event_key)
         if reported.ok ~= true then return reported end
     end
-    -- A Status report has no answer to give the agent.
+    -- Status reports take no answer.
     if event == "Status" then return succeed({}) end
     return succeed({extension_response = extension, hook_driver = route.provider})
 end

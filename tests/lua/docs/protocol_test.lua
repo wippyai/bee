@@ -1,5 +1,4 @@
--- MIT. The docs request boundary: every operation, every field and every bound
--- is refused with a stable message before the corpus is consulted.
+-- MIT.
 local test = require("test")
 local protocol = require("protocol")
 local bounds = require("bounds")
@@ -84,8 +83,6 @@ local function define_tests()
             test.eq(section, "section must be a heading anchor")
         end)
         test.it("keeps the tool schema and the decoder in one place", function()
-            -- The advertised bounds are the decoder's own constants, so the
-            -- description an agent reads cannot drift from what is accepted.
             test.eq(protocol.MAX_LIST, 64)
             test.eq(protocol.MAX_RESULTS, 16)
             test.eq(protocol.MAX_READ_BYTES, 16384)

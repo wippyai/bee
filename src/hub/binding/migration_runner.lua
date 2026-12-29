@@ -1,5 +1,5 @@
--- MIT. Execute the standard migration function contract under host-selected
--- permissions. Package functions own their DSL and ledger transactions.
+-- MIT. Runs the migration function contract under host permissions; package
+-- functions own their DSL and ledger transactions.
 local sql = require("sql")
 local funcs = require("funcs")
 local security = require("security")
@@ -93,7 +93,7 @@ function M.allowed(entries: {migrations.Entry}, bindings: Bindings?): (boolean, 
     return true, nil
 end
 
--- Query only the selected IDs. Checking an absent ledger never creates it.
+-- Queries only selected IDs; checking an absent ledger creates nothing.
 local function read_applied(target: string, ids: {string}): ({Applied}?, string?)
     local db, open_error = sql.get(target)
     if not db then return nil, tostring(open_error) end
@@ -151,10 +151,8 @@ function M.is_applied(target: string, id: string, binding: Binding?): (boolean?,
     return #rows == 1, nil
 end
 
--- execution_policies, when given, are the whole scope the migrations run in:
--- governed content runs with exactly the grants its owner names. A Hub
--- package's migrations run in the Hub execution scope without its private
--- policies.
+-- execution_policies are the whole scope of governed content; Hub packages run in
+-- the Hub scope without private policies.
 function M.source(entries: {migrations.Entry}, bindings: Bindings?,
     execution_policies: PolicyIds?): migrations.Source
     local by_id: {[string]: migrations.Entry} = {}
@@ -213,8 +211,7 @@ function M.source(entries: {migrations.Entry}, bindings: Bindings?,
         if call_error then error(tostring(call_error)) end
         if type(result) ~= "table" or type(result.status) ~= "string" then error("invalid migration function result") end
         if result.status == "error" then error(type(result.error) == "string" and result.error or "migration function failed") end
-        -- The standard DSL wraps its per-migration result; standalone
-        -- migration functions may return the same result directly.
+        -- The DSL wraps its result; standalone functions return it directly.
         local value: unknown = result
         if type(result.migrations) == "table" and #result.migrations > 0 then value = result.migrations[1] end
         if type(value) ~= "table" or type(value.status) ~= "string" then error("invalid migration result row") end

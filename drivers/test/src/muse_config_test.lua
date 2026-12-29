@@ -1,6 +1,4 @@
--- MIT. Muse configuration: one private settings.json with the scoped MCP
--- server and command hooks, strict rejection of provider configuration
--- and profile instructions, and deterministic SHA-256 measurement.
+-- MIT.
 local test = require("test")
 local principals = require("principals")
 local bounds = require("bounds")

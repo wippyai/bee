@@ -1,6 +1,6 @@
--- MIT. Messages between the service, the runner and the bound recipient.
--- Output and input carry separate sequence spaces; acknowledgments name
--- what they consumed or accepted; EOF and exit are separate from chunks.
+-- MIT. Messages between service, runner and recipient. Output and input have
+-- separate sequences, acknowledgments name what was consumed, and EOF and exit
+-- are separate from chunks.
 local M = {}
 local bounds = require("bounds")
 M.TOPIC_CONTROL = "bee.placement.control"
@@ -15,24 +15,21 @@ M.TOPIC_FENCED = "bee.placement.fenced"
 M.TOPIC_STATUS = "bee.placement.status"
 M.TOPIC_STDIN = "bee.placement.stdin"
 M.FENCE_TIMEOUT_MS = 2000
--- How long a runner keeps a lost carrier's gateway binding alive for a
--- replacement to take over; past it the binding is retired.
+-- How long a lost carrier's binding waits for a replacement before retirement.
 M.TAKEOVER_GRACE_MS = 3000
 M.MAX_CHUNK_BYTES = 16384
 M.MAX_WRITE_BYTES = 65536
 M.MAX_OUTSTANDING_CHUNKS = 16
 M.MAX_SPOOL_BYTES = 262144
 M.MAX_REMEMBERED_WRITES = 256
--- What the runner itself observes: supervision evidence, never exit or
--- cleanup proof. The reply echoes the probe that asked.
+-- Supervision evidence, not exit or cleanup proof; the reply echoes the probe.
 type Execution = "starting" | "running" | "stopping" | "exited"
 type RunnerStatus = {attempt_id: string, generation: integer, probe: string, execution: Execution, exit_code: integer?, eof_seen: integer, pending_outputs: integer, remembered_writes: integer, truncated: boolean}
 type StatusProbe = {runner: string, attempt_id: string, generation: integer, probe: string}
--- The runner's answer to the owner's stdin closure after settlement:
--- closed, or why not; evidence carries the same fact.
+-- Answer to stdin closure: closed, or why.
 type StdinReply = {attempt_id: string, generation: integer, probe: string, closed: boolean, reason: string?}
 type Attached = {attempt_id: string, generation: integer}
--- State notifications are hints; recipients read the authenticated owner value.
+-- State notifications are hints; read the authenticated owner value.
 function M.decode_state_hint(raw: unknown): Attached?
     local value = bounds.object(raw)
     if not value or bounds.fields(value, {"attempt_id", "generation"}) then return nil end
@@ -44,11 +41,10 @@ type Fenced = {attempt_id: string, generation: integer, fenced: boolean}
 type WriteStatus = {attempt_id: string, generation: integer, write_id: string, status: "accepted" | "unknown"}
 type Input = {write_id: string, generation: integer, data: string}
 type Ack = {generation: integer, consumed_through: integer}
--- An eof marked truncated ends a stream the runner closed at the drain
--- deadline: forced truncation, not observed end of output.
+-- A truncated eof ends a stream the runner closed at the drain deadline.
 type Output = {attempt_id: string, generation: integer, stream: "stdout" | "stderr", sequence: integer, data: string?, eof: boolean, truncated: boolean?}
 type InputAck = {attempt_id: string, generation: integer, write_id: string, accepted: boolean, reason: string?}
--- stopped: the child ended after a stop its placement was asked for.
+-- stopped: the child ended after a requested stop.
 type Exit = {attempt_id: string, generation: integer, code: integer?, signal: integer?, uncertain: boolean, stopped: boolean?}
 function M.decode_exit(raw: unknown): Exit?
     local value = bounds.object(raw)
@@ -112,9 +108,8 @@ function M.decode_write_status(raw: unknown): WriteStatus?
     if status ~= "accepted" and status ~= "unknown" then return nil end
     return {attempt_id = attempt_id, generation = generation, write_id = write_id, status = status}
 end
--- A status reply counts only from the placement-recorded runner, for the
--- attempt and attachment generation the service holds, answering the
--- probe it sent; anything else is unauthenticated traffic.
+-- A status reply counts only from the recorded runner, for the held attempt and
+-- generation, answering the sent probe.
 local function probed(sender: string, reply: unknown, expected: StatusProbe, fields: {string}): ({[string]: unknown}?, string?)
     if sender ~= expected.runner then return nil, "reply from " .. sender .. ", not the recorded runner" end
     local object = bounds.object(reply)

@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: MIT
--- Library governed install, remove, go-back, share, and follow actions.
+-- Library governed install, remove, go-back, share and follow.
 local uuid = require("uuid")
 local funcs = require("funcs")
 local confirmation = require("confirmation")
@@ -82,8 +82,7 @@ function M.new(state: model.State, review: confirmation.State, _wake: () -> (), 
             or "That did not go through; Technical says why"
     end
 
-    -- recover_now installs again what an application left out was approved for,
-    -- once what it waited for is back.
+    -- Reinstalls an approved, left-out application once what it waited for returns.
     local function recover_now(row: model.Row)
         if not row.app then return end
         local answer = invoke(governed.recover_request(gov, row.app))

@@ -1,8 +1,5 @@
--- MIT. Schema of the node store: the workspaces and their folder names, the
--- desktops and app instances a node restores when it starts, node settings
--- and application test runs. A desktop or instance an agent asked for names
--- its opener and the key of the request.
--- TABLES lists them in drop order.
+-- MIT. Node store schema: workspaces and folder names, desktops and instances,
+-- settings and test runs. Agent-made rows name opener and key.
 local M = {}
 local STATEMENTS: {string} = {
     [[CREATE TABLE bee_node_workspaces (

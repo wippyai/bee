@@ -1,4 +1,4 @@
--- MIT. Encode a TOML basic string, escaping quotes, slashes and control bytes.
+-- MIT. TOML basic string encoding.
 local M = {}
 
 function M.string(value: string): string

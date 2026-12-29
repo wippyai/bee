@@ -58,8 +58,7 @@ func TestHandshakeRejectsMalformedDecisionObjects(t *testing.T) {
 	}
 }
 
-// A decision bounded by its own deadline is still delivered within the
-// connection's deadline, even when the handler waited for all of it.
+// A decision using its whole deadline is still delivered in time.
 func TestHandlerDeadlineLeavesTimeForTheAnswer(t *testing.T) {
 	hive := identity(t)
 	address := listen(t, hive, func(ctx context.Context, _ ed25519.PublicKey, _ Request) Decision {
@@ -85,9 +84,8 @@ func TestDialReceivesALargeAdmissionAfterASlowRedemption(t *testing.T) {
 	}
 }
 
-// The listener states where the joiner connected from, from the accepted
-// socket alone, and the joiner receives it in the admission. A value the wire
-// claimed is discarded.
+// The listener reports the joiner address from the accepted socket and discards
+// wire claims.
 func TestListenerReportsTheObservedJoinAddress(t *testing.T) {
 	hive := identity(t)
 	var observed, local string
@@ -112,9 +110,7 @@ func TestListenerReportsTheObservedJoinAddress(t *testing.T) {
 	}
 }
 
-// An admission's observed address is validated before it is trusted: an
-// absent value is allowed for an older hive node, a bare IP literal is
-// allowed, and anything else is refused.
+// An observed address is absent or a bare IP literal.
 func TestValidObservedAcceptsOnlyBareIPLiterals(t *testing.T) {
 	for value, want := range map[string]bool{
 		"": true, "127.0.0.1": true, "203.0.113.4": true, "fd7a:115c:a1e0::1": true,
@@ -126,8 +122,7 @@ func TestValidObservedAcceptsOnlyBareIPLiterals(t *testing.T) {
 	}
 }
 
-// An admission without an observed address is still accepted, so an older
-// hive node keeps working.
+// An admission without an observed address is accepted.
 func TestDialAcceptsAnAdmissionWithoutAnObservedAddress(t *testing.T) {
 	hive := identity(t)
 	address := listen(t, hive, func(context.Context, ed25519.PublicKey, Request) Decision {

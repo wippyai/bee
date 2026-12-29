@@ -1,17 +1,14 @@
 -- SPDX-License-Identifier: MIT
--- What placement records and answers for an error Bee did not write. Such text
--- can quote a credential, an environment value, a command argument or a path,
--- so it is kept for the person in bee.diagnostics alone, and the record names
--- the step that failed and how it ended.
+-- Errors Bee did not write may quote secrets, so they go to bee.diagnostics only;
+-- the record names the step and outcome.
 local logger = require("logger")
 local bounds = require("bounds")
 local store = require("store")
 local titles = require("titles")
 local keep = require("keep")
 local M = {}
--- raise: an error raised while a runner starts its attempt. command_start and
--- terminal_start: the executor's error for a child it did not start.
--- process_end: the EXIT result of a runner.
+-- raise: an error starting an attempt; command_start and terminal_start: a child
+-- not started; process_end: a runner's EXIT.
 type Source = "raise" | "command_start" | "terminal_start" | "process_end"
 local RAISED = "it raised an unexpected error"
 local COMMAND_UNSTARTED = "the executor could not start the command"
@@ -19,8 +16,7 @@ local TERMINAL_UNSTARTED = "the executor could not start the terminal"
 local ERRORED = "it ended with an error"
 local CANCELLED = "it was cancelled"
 local RETURNED = "it returned without recording an outcome"
--- label names an attempt to the person: its driver's title and the profile
--- and role title its spec froze, never anything the failure carries.
+-- The person's name of an attempt from frozen spec titles.
 local function label(attempt_id: string): string
     local named = ""
     local db = store.open()
@@ -33,10 +29,8 @@ local function label(attempt_id: string): string
     if named == "" then named = "Agent attempt" end
     return named
 end
--- recorded answers the text to record. cause is the error, or for process_end
--- the EXIT result; cancelled says the runner was asked to end. An EXIT result
--- carries an error or none, and nothing typed tells a kill from a crash, so
--- one reason names every error. A cause that is no result is an error.
+-- The text to record. cancelled: the runner was asked to end. An untyped EXIT
+-- cannot tell kill from crash, so one reason names every error.
 function M.recorded(attempt_id: string, source: Source, cause: unknown, cancelled: boolean?): string
     local raw: unknown = cause
     local text = source == "command_start" and COMMAND_UNSTARTED or source == "terminal_start" and TERMINAL_UNSTARTED or RAISED
@@ -46,16 +40,14 @@ function M.recorded(attempt_id: string, source: Source, cause: unknown, cancelle
         if raw == nil then return cancelled and CANCELLED or RETURNED end
         text = ERRORED
     end
-    -- A runner contained ends with the recorded reason as its error, which
-    -- holds no cause of its own.
+    -- A contained runner's error is the recorded reason.
     if tostring(raw) == RAISED then return text end
     if not keep.keep({kind = "attempt", id = attempt_id, stage = source, label = label(attempt_id), reason = text, cause = raw}) then
         logger:error("Unexpected error text was not kept", {attempt_id = attempt_id, recorded = text})
     end
     return text
 end
--- contained runs work of a process that holds an attempt. An error it raises
--- leaves as the recorded reason, so no monitor of the process receives its text.
+-- Raises leave as the recorded reason, so monitors get no error text.
 function M.contained(attempt_id: string, work: () -> ())
     local completed, failure = pcall(work)
     if not completed then error(M.recorded(attempt_id, "raise", failure), 0) end

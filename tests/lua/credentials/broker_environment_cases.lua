@@ -1,4 +1,4 @@
--- MIT. Focused broker test cases.
+-- MIT.
 local test = require("test")
 local bounds = require("bounds")
 local principals = require("principals")

@@ -1,4 +1,4 @@
--- MIT. Capabilities for the gateway authority.
+-- MIT. Gateway capabilities.
 local part_listener = require("part_listener")
 local bounds = require("bounds")
 local elevation = require("elevation")
@@ -15,10 +15,8 @@ local fail = part_values.fail
 local actor = part_values.actor
 local open = part_values.open
 local binding_by_id = part_records.binding_by_id
--- Capability elevation and installation requests run as the bound subject:
--- the binding row is rechecked on every call, and only the bound subject may
--- act for its own attempt. Elevation takes its approval policy from the
--- binding's own surface access; installation from the host configuration.
+-- Elevation and installation run as the bound subject, rechecked per call.
+-- Elevation takes its policy from the surface; installation from host config.
 local function own_binding(value: unknown): (Binding?, Reply?)
     local object = bounds.object(value)
     if not object then return nil, fail("INVALID", "request must be an object") end
@@ -59,8 +57,7 @@ function M.capability_status(value: unknown): Reply
     local object = bounds.object(value) or {}
     return elevation.status(binding, policy_name, object.approval_id)
 end
--- A tool exercises only the approved capability this attempt holds; the
--- held approval is checked again on every call.
+-- A tool exercises only the held capability, checked on every call.
 local function held(value: unknown, tool: string): (Binding?, elevation.Held?, Reply?)
     local binding, refusal = own_binding(value)
     if not binding then return nil, nil, refusal or fail("UNAVAILABLE", "binding is unavailable") end
@@ -121,9 +118,8 @@ function M.hub_install(value: unknown): Reply
     if operation == "status" then return M.install_status(value) end
     return fail("INVALID", "operation must be install, uninstall or status")
 end
--- The bound-subject door for the sibling publication tool surface: those
--- tools live in their own module (this one is at the checker's inference
--- budget) and resolve their caller through this shared door.
+-- Shared door for the publication tool module, split off for the checker's
+-- inference budget.
 function M.own_binding(value: unknown): (Binding?, Reply?)
     return own_binding(value)
 end

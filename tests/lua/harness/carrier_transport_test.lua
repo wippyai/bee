@@ -1,4 +1,4 @@
--- MIT. Window plans cannot acquire a headless carrier or its durable effects.
+-- MIT.
 local test = require("test")
 local carrier_fixtures = require("carrier_fixtures")
 local spec_fixture = require("spec_fixture")

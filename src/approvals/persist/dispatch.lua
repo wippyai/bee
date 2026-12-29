@@ -1,6 +1,5 @@
--- MIT. Tells an agent session what became of a request it asked for. The
--- outcome owed is a mark on the request, written with the change it tells of;
--- a repeated send carries the same operation key, so a session hears it once.
+-- MIT. Tells an agent session the outcome of its request: a mark written with
+-- the change, sent under one operation key.
 local sql = require("sql")
 local json = require("json")
 local funcs = require("funcs")
@@ -10,7 +9,7 @@ local logger = require("logger")
 local bounds = require("bounds")
 local store = require("store")
 local M = {}
--- An approved request whose work is done is worded by its outcome.
+-- Done approved work is worded by its outcome.
 local OUTCOMES: {[string]: string} = {approved = "was approved", denied = "was denied", expired = "expired",
     withdrawn = "was withdrawn", superseded = "was superseded", invalidated = "was invalidated",
     succeeded = "was approved and completed", failed = "was approved but failed", canceled = "was approved but canceled"}
@@ -31,9 +30,8 @@ function M.message(event: {[string]: unknown}, prompt: {[string]: unknown}?): st
     return message
 end
 type Notice = (session: string, workspace: string, key: string, message: string) -> (unknown, unknown)
--- A refusal that describes the recipient settles the notice quietly; one that
--- means Bee built a bad request or lacks authority settles it too and is
--- logged as an error. Any other failure leaves the notice for a later pass.
+-- A recipient refusal settles quietly; a malformed or unauthorized notice settles
+-- and logs an error; other failures retry.
 local RECIPIENT: {[string]: boolean} = {CONFLICT = true, NOT_FOUND = true, STALE = true}
 local DEFECT: {[string]: boolean} = {DENIED = true, INVALID = true, INVALID_ARGUMENT = true}
 function M.send_notice(session: string, workspace: string, key: string, message: string): (unknown, unknown)
@@ -46,8 +44,7 @@ function M.send_notice(session: string, workspace: string, key: string, message:
     return scoped:call("bee.threads.sessions.binding:send", {session = session, operation_key = "approval:" .. key, input = message})
 end
 local NOTICE_PAGE = 64
--- tell sends one waiting notice and settles it once the session heard or
--- refused it. It returns why the notice stays for a later pass.
+-- Returns why the notice stays for a later pass.
 local function tell(db: sql.DB, send: Notice, row: {[string]: unknown}): string?
     local id, revision = bounds.id(row.approval_id), bounds.integer(row.notice_revision)
     local session, workspace = bounds.id(row.requesting_session), bounds.id(row.workspace_id)
@@ -68,9 +65,7 @@ local function tell(db: sql.DB, send: Notice, row: {[string]: unknown}): string?
     if told or (not send_error and code and (RECIPIENT[code] or DEFECT[code])) then return store.noticed(db, id, revision) end
     return reason
 end
--- notify_sessions tells every waiting session once per pass. A notice that
--- cannot be told stays without holding back those behind it; the first
--- such cause is returned.
+-- One pass over waiting sessions; returns the first failure without blocking others.
 function M.notify_sessions(db: sql.DB, notice: Notice?): string?
     local after = 0
     local failure: string? = nil

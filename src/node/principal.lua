@@ -1,7 +1,6 @@
--- MIT. The identity an app instance runs as: one application principal per
--- workspace and instance, derived only from the node owner's launch values.
--- The execution generation changes when the producer is replaced; the
--- logical actor ID stays stable for the workspace and app instance.
+-- MIT. One application principal per workspace and instance from the owner's
+-- launch values; the generation changes on producer replacement, the actor id
+-- stays.
 local bounds = require("bounds")
 local M = {}
 

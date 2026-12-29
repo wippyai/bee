@@ -1,4 +1,4 @@
--- MIT. Grok retained homes keep projected login and conversation state across turns.
+-- MIT.
 local test = require("test")
 local bounds = require("bounds")
 local principals = require("principals")
@@ -141,8 +141,6 @@ local function turn(db: sql.DB, workspace: string, profile: string, session_ref:
         {kind = "native", capability = "direct_process", exit_observation = "eof_gated"})
     test.is_true(intended.ok)
     local runner = runner_fixture.claim("bee.tests.placement.native:materialization_runner_process", request, 0)
-    -- A sweep inside the materialization window finds the hosted runner
-    -- present and leaves its attempt starting.
     test.is_true(placement_service.sweep().ok)
     test.eq(assert(store.attempt(db, attempt_id)).execution_state, "starting")
     local outcome = runner_fixture.prepare(runner)

@@ -1,10 +1,8 @@
 -- SPDX-License-Identifier: MIT
--- Agent-requested Hub publication. The agent names a package version and
--- source; the worker seals the source tree into one .wapp file and files one
--- approval showing module, version, pack digest, visibility, organization and
--- source. The agent never writes the registry or touches the publishing
--- credential: once the person approves, the owner worker uploads the sealed
--- file through the Hub facade under the publication apply policy.
+-- Agent-requested Hub publication: the worker seals the source tree into a .wapp
+-- and asks approval of module, version, digest, visibility, organization and
+-- source. The agent holds no registry or publishing authority; the
+-- owner worker uploads after approval.
 local bounds = require("bounds")
 local publishing = require("publishing")
 local hub_change = require("hub_change")
@@ -22,7 +20,7 @@ local KIND: hub_change.Kind = {
     call_policy = "bee.gateway.security:publication_policy", read_policy = "bee.gateway.security:publication_read_policy",
     apply_policy = "bee.gateway.security:publication_apply_policy",
     verify = publishing.verify, decision = publishing.decision, status = publishing.status, result = publishing.effect_result,
-    -- The digest comes from the recorded proposal, never from the agent.
+    -- The digest comes from the recorded proposal.
     apply = function(port: Port, _binding: Binding, raw: unknown, _proposal: Object): Object
         local verified = raw :: publishing.Verified
         return port.hub({operation = "publish_apply", request = {component = verified.request.component}, expected_digest = verified.digest}, true)
@@ -32,8 +30,7 @@ M.CONFIGURATION_REF = KIND.configuration
 function M.approval_policy(): (string?, Reply?) return hub_change.policy(KIND) end
 function M.port(binding: Binding): Port return hub_change.port(KIND, binding, nil) end
 
--- request: seal the source tree into one pack file, then file one approval
--- for that file's digest. Filing changes nothing on the Hub.
+-- Filing changes nothing on the Hub.
 function M.request(port: Port, binding: Binding, policy: string, raw: unknown): Reply
     local decoded, decode_error = publishing.decode(raw)
     if not decoded then return fail("INVALID", decode_error or "invalid publication request") end

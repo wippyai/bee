@@ -1,5 +1,4 @@
--- MIT. One driver launch over the host's resolved choices, frozen as the
--- spec its attempt runs.
+-- MIT. A driver launch over the host's resolved choices, frozen as the spec.
 local gateway_configuration = require("gateway_configuration")
 local bounds = require("bounds")
 local driver_types = require("driver_types")
@@ -13,7 +12,7 @@ local resolution = require("resolution")
 local readiness = require("readiness")
 local effective_schema = require("effective_schema")
 local M = {}
--- The home of the person who runs this node, for an agent without its own.
+-- Home of the node's person, for agents without their own.
 M.PERSON_HOME = "bee.env:machine_home"
 type Object = {[string]: unknown}
 type Reply = service_reply.Reply
@@ -75,8 +74,7 @@ local function executable_measurement(value: unknown, expected_path: string): (p
     local decoded: placement_types.ExecutableMeasurement = {revision = revision, kind = decoded_kind, digest = digest, identity = identity}
     return decoded, nil
 end
--- ask is one owner's answer, or its refusal in its own words and its code; no
--- code means that nobody answered. must also names who refused.
+-- A refusal in the owner's words with its code; no code means no answer.
 local function ask(io: IO, target: string, request: unknown): (unknown, string?, string?)
     local raw, call_error = io.call(target, request)
     local reply, reply_error = reply_of(raw, call_error)
@@ -88,12 +86,10 @@ local function must(io: IO, target: string, request: unknown): (unknown, string?
     local value, err, code = ask(io, target, request)
     return value, err and target .. ": " .. err, code
 end
--- measure_executable: the host-selected executable is measured by placement,
--- read-only, and the runner verifies the measurement again before exec. An
--- enabled exchange stands on an acceptance record that names that
--- measurement of a native image, so it needs a bound absolute path and a
--- runtime that can measure it; a fixture policy proceeds without. The second
--- value is why the exchange cannot run, the third why the launch cannot.
+-- Placement measures the executable and the runner verifies it before exec. An
+-- exchange needs an acceptance record of a native image, so an absolute path and
+-- a measuring runtime; a fixture policy proceeds without. Second value: why the
+-- exchange cannot run; third: why the launch cannot.
 function M.measure_executable(io: IO, choice: Choice, path: string): (placement_types.ExecutableMeasurement?, string?, string?)
     local exchange, methods = choice.exchange, choice.placement_binding.methods
     local production = exchange ~= nil and not choice.policy.fixture
@@ -138,11 +134,8 @@ function M.measure_executable(io: IO, choice: Choice, path: string): (placement_
     end
     return measurement, reason, nil
 end
--- A launch may declare a host file it needs before it starts. Bee never
--- copies the owner's configuration or credentials into a private home, so a
--- launch that needs one is only available where the profile inherits the
--- host user's home. The refusal names the declared file without assuming a
--- provider-specific configuration format.
+-- Bee keeps the owner's configuration out of private homes, so a launch needing
+-- a host file requires a profile that inherits the host home.
 function M.required_file_refusal(launch: driver_types.Launch, private_home: boolean): string?
     if not private_home or not launch.required_files or #launch.required_files == 0 then return nil end
     local file = launch.required_files[1]
@@ -150,7 +143,7 @@ function M.required_file_refusal(launch: driver_types.Launch, private_home: bool
     return "the required host file " .. file.path ..
         " is only available where Bee inherits the user's home; a private home does not carry it"
 end
--- option_refusal is why the installed CLI cannot take the selected options.
+-- Why the installed CLI cannot take the selected options.
 local function option_refusal(choice: Choice): string?
     local descriptor, selection = choice.descriptor, choice.selection
     if choice.policy.fixture or not descriptor then return nil end
@@ -164,9 +157,8 @@ local function option_refusal(choice: Choice): string?
     local _, invalid = effective_schema.compile(descriptor, choice.policy_data, probed.result and probed.result.capabilities or {}, values, nil, nil, nil, choice.placement)
     return invalid
 end
--- A launch line may allow gateway tools by name only within the admitted
--- set: neither the client's own allow list nor a tool annotation is
--- authorization. Session is the gateway's reserved control tool.
+-- Launch lines name only admitted gateway tools; session is the gateway's
+-- reserved control tool.
 function M.tool_refusal(argv: {string}, gateway: placement_types.Gateway?): string?
     local prefix = "^mcp__" .. gateway_configuration.SERVER
     for index, item in ipairs(argv) do
@@ -182,10 +174,8 @@ function M.tool_refusal(argv: {string}, gateway: placement_types.Gateway?): stri
     end
     return nil
 end
--- plan: take the driver's declarative launch for the resolved choices, bind
--- its executable and requirements from the host policy, and freeze them. A
--- window may start its agent with a prompt: the message waiting for it,
--- which is not the admitted brief.
+-- Binds the driver's declarative launch to host executables and requirements and
+-- freezes it. A window may take the waiting message as its prompt.
 function M.plan(io: IO, request: Request, prompt: string?): (Spec?, string?)
     local choice = request.choice
     local binding, profile, launch_policy, placement_binding, exchange = choice.binding, choice.profile, choice.policy, choice.placement_binding, choice.exchange
@@ -199,8 +189,7 @@ function M.plan(io: IO, request: Request, prompt: string?): (Spec?, string?)
         hooks = input.hooks, hook_destination = input.hook_token_environment} or nil
     local prepare_target, normalize_target = binding.methods.prepare, binding.methods.normalize
     if not prepare_target or not normalize_target then return nil, "binding " .. binding.binding_id .. " binds no prepare or normalize" end
-    -- A resumed conversation is dispatched into, never told its first prompt
-    -- again. A session whose earlier agent began none starts a new one.
+    -- A resumed conversation takes input; a session without one starts afresh.
     local resume = request.resume
     if resume and profile.mode == "window" and request.brief ~= "" then return nil, "window continuation cannot replay a brief" end
     local resume_ref = resume and resume.conversation or nil
@@ -230,11 +219,9 @@ function M.plan(io: IO, request: Request, prompt: string?): (Spec?, string?)
         prepare_request.brief = prompt
     end
     prepare_request.resume_ref = resume_ref
-    -- The host enabled an interactive permission exchange: the driver
-    -- prepares the launch shape that keeps stdin open for the responses.
+    -- With an exchange enabled the driver keeps stdin open.
     if exchange and (exchange.transport == nil or exchange.transport == "stdio") then prepare_request.permission_exchange = true end
-    -- The driver shapes its launch to reach the admitted gateway tools and
-    -- to load the hook adapter the runner writes.
+    -- The driver shapes the launch for gateway tools and the hook adapter.
     if gateway then
         prepare_request.gateway_tools = gateway.tools
         if #gateway.hooks > 0 then prepare_request.gateway_hooks = gateway.hooks end
@@ -249,8 +236,7 @@ function M.plan(io: IO, request: Request, prompt: string?): (Spec?, string?)
     local decoded_launch, launch_error = driver_reply.launch(prepared_reply.launch)
     if not decoded_launch then return nil, "driver prepare: " .. tostring(launch_error) end
     local launch: driver_types.Launch = decoded_launch
-    -- The provider home the driver declares follows the HOME this launch
-    -- selected, never the driver's own default.
+    -- The driver's provider home follows the launch's HOME.
     if launch.provider_home then launch.provider_home.private = private_home end
     refusal = M.required_file_refusal(launch, private_home) or M.tool_refusal(launch.argv, gateway)
     if refusal then return nil, refusal end
@@ -280,9 +266,8 @@ function M.plan(io: IO, request: Request, prompt: string?): (Spec?, string?)
     local environment: {[string]: string} = {}
     for name, value in pairs(request.environment) do environment[name] = value end
     for name, value in pairs(launch_policy.environment) do
-        -- A resumed session keeps the configuration root in which its provider
-        -- recorded the conversation. Fresh sessions still inherit every
-        -- host-selected override from the current profile.
+        -- A resumed session keeps the configuration root holding its conversation; fresh
+        -- sessions inherit the profile's host overrides.
         if not (resume and resume.private_home) or launch_policy.host_environment[name] == nil then environment[name] = value end
     end
     if placement_binding.placement_kind == "docker" then

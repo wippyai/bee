@@ -1,6 +1,4 @@
--- MIT. An installed application whose granted folder is missing stays out of
--- a restarted node with the reason the person reads in the Library; the node
--- boots, and the application returns once the folder is back.
+-- MIT.
 local test = require("test")
 local bounds = require("bounds")
 local json = require("json")
@@ -39,7 +37,6 @@ local function rows(workspace: string)
     return library.rows(shown, "installed")
 end
 
--- The person's Library on a viewport of the workspace.
 type Screen = {shown: (string) -> (), press: (string, string?) -> (), close: () -> ()}
 local function open_library(workspace: string): Screen
     local viewport = assert(tty.viewport({width = 150, height = 35}))
@@ -70,9 +67,7 @@ local function define_tests()
     test.describe("boot recovery of an application whose granted folder is missing", function()
         test.after_all(test_fixtures.registry_cleanup(true))
         test.it("boots without the application, shows why in the Library and restores it once the folder is back", function()
-            -- A granted folder lies outside Bee's private state; the suites'
-            -- own folders lie beneath it, so the workspace is placed in the
-            -- shared folder the delivery suites use for file grants.
+            -- The shared folder of the delivery suites lies outside Bee's private state.
             local workspace, path = harness.isolated(OVERLAY, "/tmp")
             local folders = assert(fs.get("bee.tests.gov:bundle_files"))
             local directory = path:sub(#"/tmp/" + 1)

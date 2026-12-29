@@ -1,7 +1,6 @@
 -- SPDX-License-Identifier: MIT
--- SQLite persistence for gov_artifact, gov_install, gov_slot_lock, and gov_database.
--- Cross-process slot mutations serialize via short-transaction durable leases with
--- monotonic fencing tokens; external I/O executes outside SQLite write locks.
+-- SQLite persistence of artifacts, installs, slot locks and databases. Slot
+-- mutations serialize through fenced leases; external I/O runs outside write locks.
 local sql = require("sql")
 local json = require("json")
 local time = require("time")
@@ -65,7 +64,6 @@ type Patch = {
     problem: Refusal?, set_problem: boolean?,
     follow: boolean?, set_follow: boolean?,
     bump_generation: boolean?,
-    -- what became of the approved change this patch closes
     outcome: ApprovalOutcome?,
 }
 
@@ -276,7 +274,7 @@ local function check_expectation_tx(tx: sql.Transaction, slot: Slot, exp: FenceE
     return current, nil
 end
 
--- Durable cross-process per-slot lease with monotonic fence and TTL crash recovery.
+-- Durable per-slot lease with monotonic fence and TTL recovery.
 function M.acquire_slot(slot_raw: Slot, operation: string, opts: SlotOptions?): (SlotLease?, Refusal?)
     local slot = valid_slot(slot_raw)
     if not slot or not bounds.id(operation) then
@@ -340,7 +338,7 @@ function M.release_slot(lease: SlotLease, opts: SlotOptions?): (boolean, Refusal
     return err == nil, err
 end
 
--- Verify live lease ownership, renew TTL, and prove exact generation/digest/review before external effects.
+-- Verifies and renews the lease and proves generation, digest and review.
 function M.prove_slot_fence(lease: SlotLease, expected: FenceExpectation?, opts: SlotOptions?): (boolean, Refusal?)
     local cfg = opts or {}
     local ts, ttl = now_ms(cfg.now_ms), lease_ttl(cfg.ttl_ms)
@@ -356,9 +354,8 @@ function M.prove_slot_fence(lease: SlotLease, expected: FenceExpectation?, opts:
     return err == nil, err
 end
 
--- Run an external effect outside any DB write transaction while marking the
--- slot lease non-stealable (effect_active = 1) until the effect returns or
--- exclusive startup recovery runs clear_stale_leases.
+-- Runs an effect outside a write transaction, marking the lease unstealable until
+-- it returns or startup recovery clears it.
 function M.run_slot_effect(lease: SlotLease, expected: FenceExpectation?, opts: SlotOptions?, fn: () -> (boolean, Refusal?)): (boolean, Refusal?)
     local cfg = opts or {}
     local ok_f, ferr = M.prove_slot_fence(lease, expected, {
@@ -376,7 +373,7 @@ function M.run_slot_effect(lease: SlotLease, expected: FenceExpectation?, opts: 
     return eff_ok == true, eff_err
 end
 
--- Boot crash recovery: invalidate any abandoned slot leases and bump their fence tokens.
+-- Invalidates abandoned leases and bumps their fences.
 function M.clear_stale_leases(opts: SlotOptions?): (integer?, Refusal?)
     local cfg = opts or {}
     local ts = now_ms(cfg.now_ms)
@@ -410,7 +407,6 @@ function M.with_slot_lock(slot_raw: Slot, operation: string, opts: SlotOptions?,
     return out, ref_err
 end
 
--- Immutable artifacts.
 function M.save_artifact(art: ArtifactRow, resource: string?): (string?, Refusal?)
     local ts = now_ms(nil)
     local _, err = in_write_tx(resource, art.digest, function(tx: sql.Transaction): transaction.Result
@@ -467,9 +463,8 @@ function M.list_all_installs(resource: string?): ({InstallRow}?, Refusal?)
     return list_install_rows(resource, "SELECT " .. INSTALL_COLS .. " FROM gov_install ORDER BY workspace ASC, slot ASC")
 end
 
--- The install rows one approval decides, inside the transaction deciding it.
--- approve authorizes the exact generation and review the person read; close
--- returns the slot to what is installed and says why.
+-- Install rows one approval decides, in its transaction: approve the read
+-- generation and review, or close back to installed with the reason.
 type ApprovalRows = {
     approve: (approval_id: string, slot: Slot, generation: integer, review_digest: string) -> string?,
     close: (approval_id: string, problem: Refusal) -> string?,
@@ -497,7 +492,7 @@ end
 
 type CasOptions = string | SlotOptions
 
--- Generation-fenced and lease-fenced CAS update (increments generation by 1 on intent change).
+-- CAS under generation and lease; an intent change increments the generation.
 function M.cas_install(slot_raw: Slot, expected_generation: integer, patch: Patch, resource_or_opts: CasOptions?): (InstallRow?, Refusal?)
     local slot = valid_slot(slot_raw)
     local exp_gen = bounds.integer(expected_generation)
@@ -562,7 +557,7 @@ function M.cas_install(slot_raw: Slot, expected_generation: integer, patch: Patc
     return val :: InstallRow, nil
 end
 
--- Durable dedicated SQLite database identities (outlive app removal).
+-- Dedicated database identities outlive app removal.
 function M.save_databases(slot_raw: Slot, databases: {DatabaseRow}, resource: string?): (boolean, Refusal?)
     local slot = valid_slot(slot_raw)
     if not slot then return false, refuse("INVALID", "slot identifier is invalid") end
@@ -579,7 +574,7 @@ function M.save_databases(slot_raw: Slot, databases: {DatabaseRow}, resource: st
     return err == nil, err
 end
 
--- record_migrations replaces the slot's records of the bodies its migrations run with.
+-- Replaces the slot's recorded migration bodies.
 function M.record_migrations(slot_raw: Slot, bodies: {[string]: string}, resource: string?): (boolean, Refusal?)
     local slot = valid_slot(slot_raw)
     if not slot then return false, refuse("INVALID", "slot identifier is invalid") end
@@ -596,7 +591,7 @@ function M.record_migrations(slot_raw: Slot, bodies: {[string]: string}, resourc
     return err == nil, err
 end
 
--- applied_ids lists what the ledger of an application's own database names.
+-- Ids an app database ledger names.
 function M.applied_ids(database_id: string): ({string}?, Refusal?)
     local db, open_err = sql.get(database_id)
     if not db then return nil, refuse("UNAVAILABLE", "cannot open app database: " .. tostring(open_err), database_id) end
@@ -612,11 +607,8 @@ function M.applied_ids(database_id: string): ({string}?, Refusal?)
     return out, nil
 end
 
--- applied_migrations returns the body each migration of the slot ran with. The
--- ledger in the application's database decides what ran and the record holds
--- its body, so a record the ledger does not name counts for nothing; `stale`
--- reports one. While a database is not provided its ledger cannot be read and
--- the records stand.
+-- The body each migration ran with: the ledger decides, the record holds the body,
+-- and unnamed records are stale. Without a database the records stand.
 function M.applied_migrations(slot_raw: Slot, resource: string?): ({[string]: string}?, Refusal?, boolean?)
     local slot = valid_slot(slot_raw)
     if not slot then return nil, refuse("INVALID", "slot identifier is invalid") end
@@ -639,8 +631,7 @@ function M.applied_migrations(slot_raw: Slot, resource: string?): ({[string]: st
     return out, nil, stale
 end
 
--- settle_migrations drops the records of migrations that did not run, before
--- the application's database stops being provided.
+-- Drops records of unrun migrations before the database is removed.
 function M.settle_migrations(slot: Slot, resource: string?): (boolean, Refusal?)
     local ran, err, stale = M.applied_migrations(slot, resource)
     if not ran then return false, err end

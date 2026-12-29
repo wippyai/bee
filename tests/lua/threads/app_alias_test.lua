@@ -1,7 +1,4 @@
--- MIT. Stable application alias: the broker attests each instance it opens
--- for the app's stable identity, and a reopened instance without its own
--- row still belongs through that stable family. A different app, an
--- unattested instance, or a left family stays refused.
+-- MIT.
 local test = require("test")
 local bounds = require("bounds")
 local harness = require("harness")

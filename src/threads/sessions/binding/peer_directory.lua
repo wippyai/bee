@@ -1,11 +1,6 @@
--- MIT. The node's holder of the other bees' Sessions listings. It reads a
--- peer's listing when it starts, when the peer joins the hive and when the
--- peer's holder says its exposure changed, and it says the same to the other
--- bees' holders when this node's registry or grants change. It also announces
--- every change of this node's sessions, to the windows here and to the other
--- bees' holders, which pass it to their windows. Windows read the held
--- listing and read a session when told it changed; nothing asks a peer on a
--- timer.
+-- MIT. Holds the other bees' Sessions listings. It reads a peer's listing at
+-- start, on join and on an exposure change, announces this node's exposure and
+-- session changes to local windows and peer holders, and reads on events.
 local process = require("process")
 local channel = require("channel")
 local cdc = require("cdc")
@@ -69,8 +64,7 @@ local function main()
         table.sort(found, function(a: listing.Entry, b: listing.Entry): boolean return a.node < b.node end)
         return found
     end
-    -- read reads the listing of node; a request that arrives while its read is
-    -- in flight is read again once, as the reply may predate the change.
+    -- A request during an in-flight read reads once more, as the reply may predate it.
     local function read(node: string)
         if running[node] then again[node] = true; return end
         running[node] = true
@@ -111,8 +105,7 @@ local function main()
             session_changes:case_receive(), sessions_notices:case_receive()})
         local source = selected.channel
         if not selected.ok then
-            -- A stream ends when more commits pile up than it holds; what
-            -- they changed is told as one change.
+            -- An overflowing stream ends; what it changed is told as one change.
             if source == grants then
                 stream:close()
                 stream = follow(GRANTS)

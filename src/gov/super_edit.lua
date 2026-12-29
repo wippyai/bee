@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: MIT
--- Person-confirmed, time-bounded Edit mode (super-edit) for opened Bee areas
--- and headless startup fallback that clears all expiring overlays.
+-- Person-confirmed time-bounded super-edit for Bee areas, with a headless startup
+-- fallback clearing expired overlays.
 local registry = require("registry")
 local security = require("security")
 local system = require("system")
@@ -258,7 +258,7 @@ function M.disable_all(config_raw: unknown): (Object?, {string}?, string?)
     return copy_with_profiles(cfg, result), owners, nil
 end
 
--- Decode and validate explicit activation profiles for Settings UI and backend.
+-- Decodes activation profiles for Settings.
 function M.decode_profiles(raw: unknown): ({profiles: {Object}}?, string?)
     local data = bounds.object(raw)
     if not data then return nil, "activation profiles are malformed" end
@@ -316,7 +316,7 @@ function M.decode_profiles(raw: unknown): ({profiles: {Object}}?, string?)
     return {profiles = out}, nil
 end
 
--- Backend handler for Settings super-edit and headless boot recovery.
+-- Settings super-edit and headless boot recovery backend.
 function M.backend(raw: unknown): transaction.Result
     local req = bounds.object(raw)
     local op = req and bounds.id(req.operation) or nil
@@ -435,7 +435,7 @@ function M.backend(raw: unknown): transaction.Result
     return transaction.success({changed = true, message = notice}, false)
 end
 
--- Public Settings facade (checks broker-minted Settings application actor and exact workspace).
+-- Public Settings facade: broker-minted Settings actor and exact workspace.
 function M.facade(raw: unknown): transaction.Result
     local req = bounds.object(raw)
     local fields = req and bounds.fields(req, {"operation", "workspace_id", "input"})

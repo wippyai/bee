@@ -1,7 +1,5 @@
--- MIT. The MCP tool protocol as JSON-RPC 2.0 over one HTTP request, pure:
--- requests are decoded strictly, replies are built as the protocol shapes
--- them, with the built-in tool descriptions. Configured component tools join
--- these at admission. Nothing here executes a tool or reads a store.
+-- MIT. The MCP tool protocol as JSON-RPC 2.0 over one HTTP request, pure: strict
+-- decoding, protocol-shaped replies and built-in tool descriptions.
 local bounds = require("bounds")
 local docs_protocol = require("docs_protocol")
 local author = require("author")
@@ -29,8 +27,7 @@ type ListedTool = {name: string, description: string, inputSchema: Object, outpu
 type ToolList = {tools: {ListedTool}}
 local READ_ANNOTATIONS: Object = {readOnlyHint = true, destructiveHint = false, idempotentHint = true, openWorldHint = false}
 local WRITE_ANNOTATIONS: Object = {readOnlyHint = false, destructiveHint = false, idempotentHint = true, openWorldHint = false}
--- The component owns these links; the host fills each one through a typed
--- requirement. A built-in description never hard-codes a host policy ID.
+-- The host fills each link through a typed requirement.
 type ToolPolicyRefs = {question: string, session: string, read: string, message: string, overlay: string, docs: string, components: string, delivery: string, publish: string, application_open: string, tests: string, app_tools: string, capabilities: string, capability: string, install: string, hub_publish: string, workspace: string}
 local TOOL_POLICY_REFS: ToolPolicyRefs = {
     question = "bee.gateway.env:tool_question_policy_ref",
@@ -55,8 +52,7 @@ local BUILTIN_POLICY_REFS: {[string]: boolean} = {}
 for _, reference in pairs(TOOL_POLICY_REFS) do BUILTIN_POLICY_REFS[reference] = true end
 M.TOOL_POLICY_REFS = TOOL_POLICY_REFS
 function M.is_tool_policy_reference(value: string): boolean return BUILTIN_POLICY_REFS[value] == true end
--- operation_schema: the input schema of a tool that takes one operation and
--- the fields that operation names; every other field is refused.
+-- Input schema of a one-operation tool; other fields are refused.
 local function operation_schema(tool: string, properties: Object, required: {[string]: {string}}, examples: {Object}?): Object
     local fields = part_arguments.OPERATION_FIELDS[tool] or {}
     local operations = tool_folds.OPERATIONS[tool] or {}
@@ -272,15 +268,14 @@ local TOOLS: {Tool} = {
             {{operation = "desktop_create", title = "API", workspace = "0198f1c20000700080000000000000aa", key = "api-desktop"},
                 {operation = "window_open", desktop = "0198f1c2-0000-7000-8000-000000000000", app = "bee.apps.terminal.app:app", key = "api-terminal"}})},
 }
--- The ten default session tools project the bee.sessions owner contracts.
+-- The ten default session tools project the bee.sessions contracts.
 for _, tool in ipairs(session_tools.tools(TOOL_POLICY_REFS.session, READ_ANNOTATIONS, WRITE_ANNOTATIONS)) do
     TOOLS[#TOOLS + 1] = tool
 end
 M.TOOLS = TOOLS
--- The typed output contract every tool result shares: ok names success, value
--- carries the operation's ids, cursors, statuses or diagnostics, and error is
--- the normalized shape {code, message, field, retryable, remedy} naming the
--- next call. Results travel both as text JSON and as structured content.
+-- Every tool result: ok, value with ids, cursors, statuses or diagnostics, and
+-- error as {code, message, field, retryable, remedy}; returned as text JSON and
+-- structured content.
 local ERROR_SCHEMA: Object = {type = "object", additionalProperties = false,
     properties = {
         code = {type = "string"}, message = {type = "string"},
@@ -388,14 +383,12 @@ local OUTPUT_SCHEMAS: {[string]: Object} = {
 }
 for name, schema in pairs(session_tools.OUTPUT_SCHEMAS) do OUTPUT_SCHEMAS[name] = schema end
 M.OUTPUT_SCHEMAS = OUTPUT_SCHEMAS
--- Each advertised tool carries its own annotations.
 M.WRITE_ANNOTATIONS = WRITE_ANNOTATIONS
 function M.tool(name: string): Tool?
     for _, tool in ipairs(TOOLS) do if tool.name == name then return tool end end
     return nil
 end
--- Decodes one JSON-RPC request. A batch, a notification without an id, or
--- a wrong version is refused; the caller answers with a protocol error.
+-- Batches, notifications without id and other versions are refused.
 function M.decode(value: unknown): (Call?, string?)
     local object = bounds.object(value)
     if not object then return nil, "request must be one JSON-RPC object" end
@@ -428,10 +421,8 @@ M.INTERNAL_ERROR = -32603
 function M.failure(id: RpcId?, code: integer, message: string): Object
     return {jsonrpc = "2.0", id = id, error = {code = code, message = message}}
 end
--- The orientation a connecting agent reads once: where answers live and the
--- one path an application or driver takes to the person's desktop. Each tool
--- it names is in the catalog; the session tool says how to reach one this
--- session does not list.
+-- The orientation a connecting agent reads once. Each tool it names is in the
+-- catalog; the session tool reaches unlisted ones.
 M.INSTRUCTIONS = table.concat({
     "Bee is the terminal desktop this session runs in; the person sees its windows and approves what you deliver.",
     "Look an answer up before reading source or guessing a signature: docs searches the platform documentation bundled with Bee"
@@ -446,8 +437,8 @@ M.INSTRUCTIONS = table.concat({
         .. " one and request_access asks the person for one that is not allowed.",
 }, "\n\n")
 
--- The refusal for a tool the binding does not list: the traits that carry the
--- tool and may be requested, and the exact session call that asks for one.
+-- Refusal for an unlisted tool: the traits carrying it and the session call that
+-- asks for one.
 function M.unadmitted_message(name: string, traits: {{id: string, tools: {string}}}, requestable: {string}): string
     local owners: {string} = {}
     for _, trait in ipairs(traits) do
@@ -461,15 +452,12 @@ function M.unadmitted_message(name: string, traits: {{id: string, tools: {string
         .. "], an idempotency_key and a reason, then poll operation access_status with the returned approval_id"
 end
 
--- Trait selection changes the admitted tool set, so the list changes.
--- Clients re-list after session select; select names the new revision.
+-- Trait selection changes the admitted tools, so clients re-list.
 function M.initialize(instructions: string?): Object
     return {protocolVersion = M.PROTOCOL, capabilities = {tools = {listChanged = true}}, serverInfo = M.SERVER,
         instructions = instructions}
 end
--- The tools a binding may call: the closed catalog filtered by the
--- binding's admitted tool names, in catalog order, each with its input and
--- output contracts.
+-- The admitted closed catalog in catalog order with input and output contracts.
 function M.list(admitted: {string}): ToolList
     local allowed: {[string]: boolean} = {}
     for _, name in ipairs(admitted) do allowed[name] = true end
@@ -489,9 +477,7 @@ type AppTool = {alias: string, ref: string, definition_id: string, description: 
     input_schema: Object, output_schema: Object?, annotations: Object}
 type AppDiagnostic = {code: string, tool: string, message: string}
 type AppProjection = {listed: {Object}, tools: {[string]: AppTool}, diagnostics: {AppDiagnostic}}
--- app_projection: the application tools a discovery offers, under their own
--- names, as listed tools. A name a gateway tool or another surface tool
--- already holds is not projected and is reported instead.
+-- Application tools under their own names; a name already taken is reported.
 function M.app_projection(discovered: unknown, taken: {string}): AppProjection
     local used: {[string]: boolean} = {session = true, call_tool = true}
     for _, name in ipairs(taken) do used[name] = true end
@@ -539,8 +525,7 @@ function M.app_listing(projection: AppProjection, node: unknown?): Object
     end
     return {tools = tools, diagnostics = projection.diagnostics}
 end
--- app_tool_arguments: the call's arguments, when they conform to the input
--- schema the tool advertises.
+-- The call's arguments when they conform to the advertised input schema.
 function M.app_tool_arguments(tool: AppTool, params: Object): (Object?, string?)
     local arguments = bounds.object(params.arguments == nil and {} or params.arguments)
     if not arguments then return nil, "tool arguments must be an object" end
@@ -548,8 +533,8 @@ function M.app_tool_arguments(tool: AppTool, params: Object): (Object?, string?)
     if failure then return nil, failure end
     return arguments, nil
 end
--- app_tool_reply: nil when the application's reply is bounded and, on
--- success, conforms to the output schema the tool advertises.
+-- nil when the application's reply is bounded and, on success, conforms to the
+-- output schema.
 function M.app_tool_reply(tool: AppTool, reply: unknown): string?
     local encoded = canonical.encode(reply, M.MAX_APP_TOOL_REPLY_BYTES)
     if not encoded or #encoded > M.MAX_APP_TOOL_REPLY_BYTES then
@@ -563,8 +548,6 @@ function M.app_tool_reply(tool: AppTool, reply: unknown): string?
     end
     return nil
 end
--- configured_arguments: a configured tool's arguments, when they conform to
--- the schema it advertises.
 function M.configured_arguments(tool: Tool, params: Object): (Object?, string?)
     local arguments = bounds.object(params.arguments)
     if not arguments then return nil, "tool arguments must be an object" end
@@ -572,25 +555,21 @@ function M.configured_arguments(tool: Tool, params: Object): (Object?, string?)
     if failure then return nil, failure end
     return arguments, nil
 end
--- folded_arguments: a folded tool's arguments, when its operation takes each
--- field and they conform to the advertised schema.
+-- A folded tool's arguments, checked against its operation and schema.
 function M.folded_arguments(tool: Tool, params: Object): (Object?, string?)
     local operation, _, invalid = part_arguments.operation_arguments(tool.name, params)
     if not operation then return nil, invalid end
     return M.configured_arguments(tool, params)
 end
 M.profile_arguments = M.folded_arguments
--- A tool result carries one text content block with the operation's JSON
--- reply plus the same reply as structured content; a refused call is a tool
--- error, not a protocol error.
+-- One text block with the reply JSON plus structured content; a refused call is a
+-- tool error, not a protocol error.
 function M.tool_result(text: string, is_error: boolean, structured: unknown?): Object
     local content: Object = {content = {{type = "text", text = text}}, isError = is_error}
     if structured ~= nil then content.structuredContent = structured end
     return content
 end
--- One normalized tool error: code and message name the failure, field the
--- offending argument when one exists, retryable whether a retry may help,
--- and remedy the next call that unblocks the agent.
+-- One normalized tool error; remedy names the next call.
 function M.tool_error(code: string, message: string, field: string?, retryable: boolean, remedy: string?): Object
     local error: Object = {code = code, message = message, retryable = retryable}
     if field ~= nil then error.field = field end

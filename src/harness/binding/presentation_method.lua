@@ -6,8 +6,7 @@ local M = {}
 local function execution_scope(): security.Scope
     return assert(security.named_scope("bee.harness.security:presentation_execution_scope"))
 end
--- The execution scope with the person's consent authority. An app's own scope
--- may select a named scope and reads no policy.
+-- The person's consent authority scope; an app scope selects a named scope.
 local function consent_scope(): security.Scope
     return assert(security.named_scope("bee.harness.security:presentation_consent_scope"))
 end
@@ -18,9 +17,8 @@ local function execute(target: string, value: unknown, scope: security.Scope): {
     if err or not result then return {ok = false, error = {code = "UNAVAILABLE", message = tostring(err or "presentation reply unavailable")}} end
     return result
 end
--- Opening is where the person is asked to trust a folder, so a caller who asks
--- and decides approvals of its workspace keeps that authority across the
--- boundary.
+-- Opening asks the person to trust a folder, so a caller who decides approvals of
+-- its workspace keeps that authority across the boundary.
 function M.open(value: unknown): {[string]: unknown}
     local scope = execution_scope()
     local actor = security.actor()

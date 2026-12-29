@@ -1,9 +1,6 @@
--- MIT. The Muse settings file: the one file the private config home needs
--- for the admitted gateway. Muse offers no argv delivery for MCP servers,
--- hooks or instructions, so configure renders settings.json under the
--- private HOME. Hook handlers are commands: the host-selected
--- hook executable receives each event as JSON on stdin. Token bytes never
--- enter the content; placement injects them through secret_fields.
+-- MIT. Muse settings.json of the private HOME, its only way to take MCP, hooks
+-- and instructions; hook commands get events on stdin and tokens arrive through
+-- secret_fields.
 local configure_protocol_types = require("configure_protocol_types")
 local hash = require("hash")
 local canonical = require("canonical")
@@ -17,8 +14,7 @@ M.BASE_PATH = ".config/muse/.bee-global-settings.json"
 M.MAX_CONFIGURATION_BYTES = 8192
 M.HOOK_TIMEOUT = hook_limits.COMMAND_SECONDS
 M.HOOK_TOKEN_DIRECTORY = ".config/muse/.bee-hooks"
--- Every event here is accepted by muse 1.3.0 at startup; anything else is
--- refused rather than rendered into a skipped handler group.
+-- Events muse 1.3.0 accepts; others are refused.
 M.HOOK_EVENTS = {"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PermissionRequest", "Stop"}
 type Gateway = configure_protocol_types.GatewayInput
 type Configuration = configure_protocol_types.Configuration

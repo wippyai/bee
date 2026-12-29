@@ -1,7 +1,6 @@
--- MIT. What a start needs of its host before it is admitted: the workspace's
--- folder names and the credentials its definition declares. The host selects
--- every root; a caller chooses only a folder under an admitted one, where the
--- definition and its launch policy both allow that.
+-- MIT. Host preconditions of a start: folder names and declared credentials. The
+-- host selects roots; a caller picks a folder under one where definition and
+-- policy allow.
 local funcs = require("funcs")
 local hash = require("hash")
 local registry = require("registry")
@@ -28,8 +27,7 @@ end
 function M.workspace_folder(workspace: string): (string?, string?)
     return definition.workspace_folder(workspace, read_workspace, folders.directory)
 end
--- project_root places the workspace's own folder under the configured root,
--- or under the folder the node was given when the standard root lies elsewhere.
+-- The workspace folder under the configured root, or under the node's folder.
 local function project_root(workspace_dir: string, configured: string): (string?, string?, string?)
     local subpath, refused = definition.workspace_subpath(workspace_dir, configured, folders.directory)
     if subpath then return configured, subpath, nil end
@@ -60,9 +58,7 @@ local function host_place(workspace: string, name: string, project: boolean): (P
     if not root_ref or not subpath then return nil, refused end
     return {name = name, root_ref = root_ref, subpath = subpath}, nil
 end
--- chosen_place is the folder a caller or its saved profile names, where the
--- host admits it. The name is derived from that folder, so one folder is one
--- name however often and however it is chosen.
+-- A folder named by caller or profile where admitted; its name derives from it.
 local function chosen_place(folder: part_request.Folder): (Place?, resolution.Reply?)
     local placed, code, refused = folders.place(folder.root_ref, folder.path, "workdir", "write")
     if not placed then return nil, fail(code or "DENIED", refused or "the working folder is unavailable") end
@@ -70,9 +66,7 @@ local function chosen_place(folder: part_request.Folder): (Place?, resolution.Re
     if not digest then return nil, fail("UNAVAILABLE", "the working folder could not be named") end
     return {name = "folder-" .. digest:sub(1, 32), root_ref = placed.root_ref, subpath = placed.subpath}, nil
 end
--- work_place is where an agent of this plan works, before it has a name. The
--- session's open and every start of its agent ask it, so a folder the host
--- refuses is refused at open.
+-- Session open and agent starts share it, so a refused folder fails at open.
 function M.work_place(plan: resolution.Plan, workspace: string, workdir: part_request.Workdir?): (Place?, resolution.Reply?)
     local folder: part_request.Workdir? = workdir or plan.effective_profile.workdir
     if type(folder) == "table" then
@@ -92,15 +86,12 @@ function M.work_place(plan: resolution.Plan, workspace: string, workdir: part_re
     if not place then return nil, fail("UNAVAILABLE", refused or "workspace folder unavailable") end
     return place, nil
 end
--- consent asks the person to trust the working folder where the driver wants
--- its folder trusted and the person is the one who starts. opening is the
--- person's own opening of the session.
+-- Asks the person's folder trust where the driver requires it and the person starts.
 function M.consent(plan: resolution.Plan, workspace: string, place: Place?, opening: boolean): resolution.Reply?
     local refused = place and folder_consent.run(plan, workspace, place.root_ref, place.subpath, opening) or nil
     return refused and fail("DENIED", refused) or nil
 end
--- run readies the host for one start and names its working folder. A caller
--- without the right to set the host up starts with what is there.
+-- A caller without setup rights starts with what exists.
 function M.run(plan: resolution.Plan, workspace: string, workdir: part_request.Workdir?): (string?, resolution.Reply?)
     if not security.can("bee.harness.setup", workspace) then
         if type(workdir) == "table" then return nil, fail("FORBIDDEN", "setup is not authorized") end

@@ -45,7 +45,6 @@ local function define_tests()
                 end
                 process.cancel(tostring(service), "node stopping")
                 for _ = 1, 2 do next_event(cancelled) end
-                -- The service is still running: each runner exits first.
                 for _, pid in ipairs(runners_running) do assert(process.send(pid, "bee.test.runner.release", {})) end
                 local order: {string} = {}
                 while #order < 3 do

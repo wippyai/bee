@@ -1,5 +1,4 @@
--- MIT. Native placement acceptance for a provider configured through a third
--- driver binding. The denied paths must leave no durable placement intent.
+-- MIT.
 local test = require("test")
 local spec_fixture = require("spec_fixture")
 local bounds = require("bounds")
@@ -34,7 +33,6 @@ local function fresh(prefix: string): string
     return prefix .. "-third-driver-" .. tostring(counter) .. "-" .. tostring(math.floor(time.now():unix_nano() / 1000))
 end
 
--- A caller is bound to the workspace it acts in, as host-issued principals are.
 local function caller(actor: string, workspace_id: unknown)
     local policies: {security.Policy} = {}
     for index, name in ipairs({"bee.tests.placement.native:client_test_policy", "bee.harness.security:attempt_run_policy", "bee.credentials.security:credential_manage_policy", "bee.credentials.security:credential_issue_policy"}) do
@@ -131,9 +129,7 @@ local function assert_provider_argument_isolated()
     local delivery, delivery_error = configuration_protocol.call(nil, "bee.tests.placement.native:fixture_agent_configure", {provider_ref = PROVIDER, provider = provider, fixture = true})
     if not delivery then error(tostring(delivery_error or "fixture configuration failed")) end
     test.is_true(#delivery.files == 1)
-    -- The fixture mutates request.provider.data. Check the exact table held by
-    -- this caller after the cross-function call, rather than re-reading the
-    -- registry (which may itself return a copy).
+    -- Checks the caller's table, as re-reading the registry may return a copy.
     test.is_nil((assert(bounds.object(held_data))).mutation_probe)
 end
 

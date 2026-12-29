@@ -1,6 +1,5 @@
 local history_values = require("history_values")
--- MIT. Compact process views keep their mode and health visible, and native
--- sampler text cannot inject terminal controls.
+-- MIT.
 local test = require("test")
 local appearance = require("appearance")
 local probe = require("probe")

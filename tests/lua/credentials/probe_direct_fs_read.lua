@@ -1,4 +1,4 @@
--- MIT. Test probe attempting direct filesystem access on login file sources.
+-- MIT.
 local fs = require("fs")
 
 type Reply = {ok: boolean, stage: string, value: string?}

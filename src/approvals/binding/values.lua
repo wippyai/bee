@@ -1,4 +1,4 @@
--- MIT. Values for the approvals authority.
+-- MIT. Approval values.
 local hash = require("hash")
 local system = require("system")
 local bounds = require("bounds")

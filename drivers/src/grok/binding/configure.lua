@@ -1,4 +1,4 @@
--- MIT. Grok configuration delivers admitted MCP and command hooks.
+-- MIT. Grok MCP and command hooks.
 local configuration = require("configuration")
 local configure_protocol = require("configure_protocol")
 local universal = require("universal")

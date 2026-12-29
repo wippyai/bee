@@ -2,6 +2,7 @@ package journeys
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/wippyai/bee/e2e/bee"
@@ -81,6 +82,13 @@ func (j *journey) client(t *testing.T, d *bee.Display, name string) *bee.Client 
 		t.Fatal(err)
 	}
 	j.see(t, d, "the bar asks for the person", term.HasText("1 Needs you"))
+	listed := j.do(t, d, "Needs you lists the pairing", choose(t, d, "Needs you"), ui.WindowShows("Needs you", "Read Bee documentation"))
+	var unnamed error
+	if w, _ := ui.Find(listed, "Needs you"); !strings.Contains(w.Body(listed), name) {
+		unnamed = fmt.Errorf("the list does not say %s asks", name)
+	}
+	j.expect(t, "the list names who asks", listed, unnamed)
+	j.closeWindow(t, d)
 	j.review(t, d, "Read Bee documentation", "Pair external MCP client "+name, "Bee shows its configuration once")
 	j.approve(t, d)
 	client, err := pairing.Client(deadline(t))

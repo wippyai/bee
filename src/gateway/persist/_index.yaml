@@ -68,6 +68,8 @@ entries:
   kind: library.lua
   source: file://external_store.lua
   modules: [sql]
+  imports:
+    bounds: bee.drivers.values:bounds
 - name: hub_changes
   kind: library.lua
   source: file://hub_changes.lua

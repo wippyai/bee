@@ -1,4 +1,5 @@
 -- SPDX-License-Identifier: MIT
+local bounds = require("bounds")
 local M = {}
 function M.insert(db: sql.DB, id: string, name: string, workspace: string, caller: string, binding: string)
     return db:execute("INSERT INTO bee_gateway_external_clients(client_id, name, workspace_id, caller, binding_id, created_at) VALUES (?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))", {id, name, workspace, caller, binding})
@@ -12,6 +13,13 @@ function M.read(db: sql.DB, id: string)
 end
 function M.by_binding(db: sql.DB | sql.Transaction, binding: string)
     return db:query("SELECT client_id, name FROM bee_gateway_external_clients WHERE binding_id = ?", {binding})
+end
+-- The name of the external client a binding belongs to, nil for any other binding.
+function M.client_name(db: sql.DB | sql.Transaction, binding: string): (string?, string?)
+    local rows, err = M.by_binding(db, binding)
+    if not rows or err then return nil, "read external client" end
+    local row = #rows == 1 and bounds.object(rows[1]) or nil
+    return row and bounds.line(row.name, 80) or nil, nil
 end
 function M.claim(db: sql.DB, id: string)
     return db:execute([[UPDATE bee_gateway_external_clients SET issued = 1 WHERE client_id = ? AND issued = 0

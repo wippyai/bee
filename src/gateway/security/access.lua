@@ -31,7 +31,7 @@ local function proposal(binding: Binding, configuration: surface.Surface, digest
             configuration_digest = digest, capability = capability, fixed_context = configuration.fixed_context,
             session_ref = trait_access.session(binding), declarations = declarations, unlisted = unlisted or nil}}
 end
-function M.request(binding: Binding, configuration: surface.Surface, digest: string, raw: unknown): Reply
+function M.request(binding: Binding, configuration: surface.Surface, digest: string, raw: unknown, requester_name: string?): Reply
     local request = bounds.object(raw)
     if not request or bounds.fields(request, {"idempotency_key", "traits", "reason"}) then return fail("INVALID", "access request needs idempotency_key, traits and reason") end
     local access = configuration.access
@@ -88,6 +88,7 @@ function M.request(binding: Binding, configuration: surface.Surface, digest: str
     local payload = assert(bounds.object(requested_proposal.payload))
     local question = unlisted and "Add " .. table.concat(review_titles, ", ") .. ", not on this agent's profile, to this session?"
         or "Let this agent session use " .. table.concat(review_titles, ", ") .. "?"
+    payload.requester_name = requester_name
     payload.review = {title = question,
         access = table.concat(review_titles, ", "), reason = reason, exposure = exposure}
     return subject_call.approvals(binding, M.ACCESS_CALL_POLICY)("request", {workspace_id = workspace_id, idempotency_key = "mcp:" .. request_key,

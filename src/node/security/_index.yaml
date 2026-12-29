@@ -57,6 +57,14 @@ entries:
     actions: [system.read]
     resources: [node]
     effect: allow
+- name: machine_read
+  kind: security.policy
+  meta:
+    comment: Reads the machine's name and whether it has a hive
+  policy:
+    actions: [machinename.read]
+    resources: [machine]
+    effect: allow
 - name: owner_registry
   kind: security.policy
   meta:

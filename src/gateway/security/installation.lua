@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: MIT
--- Bound Hub changes use person-approved plans; applications use Library governance.
+-- Person-approved Hub changes; applications go through Library governance.
 local bounds = require("bounds")
 local installation = require("installation")
 local library = require("library")
@@ -36,9 +36,8 @@ function M.port(binding: Binding): Port
     end)
 end
 
--- request: resolve the plan and file one approval. kind is install or
--- uninstall; an install of a component this installer already holds is an
--- update, and an install without a version selects the newest release.
+-- Resolves the plan and files one approval. Installing a held component updates it;
+-- no version means newest.
 function M.request(port: Port, binding: Binding, policy: string, kind: "install" | "uninstall", raw: unknown): Reply
     if not binding.workspace_id then return fail("DENIED", "this binding names no workspace to install into") end
     local decoded, decode_error = installation.decode(kind, raw)

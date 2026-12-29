@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: MIT
--- Bound Hub requests for governed applications use the unified bee.gov destination.
+-- Bound Hub requests for governed applications use the bee.gov destination.
 local bounds = require("bounds")
 local installation = require("installation")
 local canonical = require("canonical")

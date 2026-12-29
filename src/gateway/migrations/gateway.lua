@@ -1,5 +1,5 @@
--- MIT. Creates the fresh baseline gateway store; refuses any
--- pre-existing gateway tables plainly without modifying or deleting files.
+-- MIT. Creates the baseline gateway store; pre-existing gateway tables are refused
+-- and left intact.
 local schema = require("schema")
 
 return require("migration").define(function()

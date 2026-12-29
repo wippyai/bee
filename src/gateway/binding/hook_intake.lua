@@ -1,4 +1,4 @@
--- MIT. Hook intake for the gateway authority.
+-- MIT. Gateway hook intake.
 local sql = require("sql")
 local time = require("time")
 local uuid = require("uuid")
@@ -89,23 +89,18 @@ local function hook_status(value: unknown): (HookStatus?, string?)
     return {status = status, event = event, occurrence = occurrence, ambiguous = ambiguous == 1, sequence = sequence,
         claimed_epoch = claimed_epoch, rejected_reason = rejected_reason}, nil
 end
--- submit_hook: an observation the attempt reports about itself, queued in
--- the gateway store under the binding's identity until a carrier commits
--- it. The payload's identifiers are recorded as claims; nothing content
--- bearing is kept; control fields are dropped first. Identity is the
--- occurrence the event carries: an identical replay answers the queued or
--- committed event again, a changed submission under the same occurrence
--- conflicts, and an event without a unique occurrence is recorded per
--- delivery as ambiguous. An observed event passes the same admission and
--- answers without being queued.
+-- Queues an attempt's observation under its binding until a carrier commits it:
+-- identifiers are claims, content and control fields are dropped. Identity is the
+-- event's occurrence: an identical replay answers the same event, a changed one
+-- conflicts, and an event without one is recorded per delivery. Observed events
+-- answer without queueing.
 function M.submit_hook(binding: Binding, payload: Object, provenance: string): Reply
     local cleaned = hooks.control_free(payload)
     local event = bounds.id(cleaned.hook_event_name) or bounds.id(cleaned.event) or ""
     if event == "" then return fail("INVALID", "hook_event_name is required") end
     if not hooks.known(event) then return fail("INVALID", "event " .. event .. " is not in the hook catalog") end
     local admitted = false
-    -- A harness with one hook for a turn's end reports both outcomes by it, so
-    -- a binding that admits Stop admits the failure of the same turn.
+    -- A binding admitting Stop admits the turn's failure too.
     for _, name in ipairs(binding.hooks) do
         if name == event or (event == "StopFailure" and name == "Stop") then admitted = true end
     end
@@ -114,8 +109,7 @@ function M.submit_hook(binding: Binding, payload: Object, provenance: string): R
     if not submission then return fail("INVALID", normalize_error or "hook") end
     local db, open_failure = open()
     if not db then return open_failure end
-    -- The seal check, the replay check, the bound and the insert are one
-    -- transaction, so no submission is accepted after the seal's point.
+    -- Seal check, replay check, bound and insert share a transaction.
     local tx, begin_error = db:begin()
     if not tx then db:release(); return fail("STORAGE", "begin intake") end
     local function done(reply: Reply): Reply
@@ -185,8 +179,7 @@ function M.submit_hook(binding: Binding, payload: Object, provenance: string): R
     if not signalled then return fail("UNAVAILABLE", "signal the binding's carrier: " .. tostring(signal_error)) end
     return succeed({event = event, event_id = event_id, status = "queued", replayed = false, ambiguous = submission.ambiguous})
 end
--- hook_status: what became of one submission; unknown when nothing under
--- that id exists for the binding, which after a loss permits a replay.
+-- What became of a submission; unknown means a replay is allowed.
 function M.hook_status(binding: Binding, event_id: string): Reply
     local db, open_failure = open()
     if not db then return open_failure end
@@ -199,8 +192,7 @@ function M.hook_status(binding: Binding, event_id: string): Reply
     return succeed({event_id = event_id, status = status.status, event = status.event, occurrence = status.occurrence,
         ambiguous = status.ambiguous, sequence = status.sequence, claimed_epoch = status.claimed_epoch, rejected_reason = status.rejected_reason})
 end
--- hook_queue: the queued and committed submissions of a binding in order,
--- for the carrier that will commit them and for proofs. Fields only.
+-- Queued and committed submissions in order, fields only.
 function M.hook_queue(binding: Binding, event_id: string?): Reply
     local db, open_failure = open()
     if not db then return open_failure end
@@ -224,10 +216,8 @@ function M.hook_queue(binding: Binding, event_id: string?): Reply
     end
     return succeed({hooks = list})
 end
--- The binding admission and every hook mutation serialize this comparison in
--- one gateway-store transaction. The thread carrier epoch still fences the
--- record commit; this only prevents a preflight read from letting an old
--- gateway claim or acknowledgment race a later admission.
+-- Binding admission and hook mutations compare epochs in one gateway transaction,
+-- so an old claim cannot race a later admission.
 local function intake_epoch(tx: sql.Transaction, attempt_id: string, carrier_epoch: integer): Reply?
     local rows, err = binding_store.highest_carrier_epoch(tx, attempt_id)
     if err or not rows or #rows ~= 1 then return fail("STORAGE", "read bindings") end
@@ -275,13 +265,9 @@ local function intake_request(value: unknown, extra: {string}): (Object?, Bindin
     if refusal then db:release(); return nil, nil, nil, nil, refusal end
     return object, binding, db, carrier_epoch, nil
 end
--- hook_claim: the carrier takes the next queued submissions of its binding
--- under its epoch. Rows a lower epoch claimed are taken over; rows already
--- claimed by this epoch are redelivered until acknowledgment, while rows a
--- higher epoch claimed are never touched. An invalid binding rejects only
--- work no carrier claimed. It still lets a current or replacement carrier
--- reclaim claimed rows, because their thread commit may have succeeded before
--- the acknowledgement was lost.
+-- Claims the next queued submissions under the carrier's epoch: lower epochs' rows
+-- are taken over, this epoch's redelivered until acknowledged, higher epochs' left
+-- alone. An invalid binding rejects only unclaimed work.
 function M.hook_claim(value: unknown): Reply
     local object, binding, db, carrier_epoch, refusal = intake_request(value, {"limit"})
     if not object or not binding or not db or not carrier_epoch then return assert(refusal) end
@@ -303,10 +289,8 @@ function M.hook_claim(value: unknown): Reply
     local ok, reason = part_listener.kept(current_binding, generation)
     local recovery_only = false
     if not ok then
-        -- A credential cannot submit after revocation or a
-        -- listener-epoch change. This internal operation is independently
-        -- authorized and carrier-epoch fenced, so it may recover only rows
-        -- whose delivery already began; unclaimed rows are terminally refused.
+        -- Revocation and listener epochs end submission. This authorized, epoch-fenced
+        -- operation recovers only rows already being delivered.
         local _, reject_error = hook_store.reject_unclaimed_for_binding(tx, current_binding.binding_id, reason, at)
         if reject_error then tx:rollback(); db:release(); return fail("STORAGE", "reject unclaimed hooks") end
         recovery_only = true
@@ -336,8 +320,7 @@ function M.hook_claim(value: unknown): Reply
     if commit_error then return fail("STORAGE", "commit hook claim") end
     return succeed({binding_id = binding.binding_id, carrier_epoch = carrier_epoch, hooks = claimed})
 end
--- Keeps the retained rows of a binding within the bounds by dropping the
--- oldest committed or rejected ones; queued rows are never pruned.
+-- Drops the oldest committed or rejected rows past the bounds; queued rows stay.
 local function prune(db: sql.DB, binding_id: string): string?
     local rows, err = hook_store.retained(db, binding_id)
     if err or not rows then return "read retained hooks" end
@@ -358,8 +341,7 @@ local function prune(db: sql.DB, binding_id: string): string?
     end
     return nil
 end
--- hook_ack: the carrier reports that the named claimed submissions are
--- thread records; only the epoch that claimed them may say so.
+-- The claiming epoch reports rows that became thread records.
 function M.hook_ack(value: unknown): Reply
     local object, binding, db, carrier_epoch, refusal = intake_request(value, {"event_ids"})
     if not object or not binding or not db or not carrier_epoch then return assert(refusal) end
@@ -373,8 +355,8 @@ function M.hook_ack(value: unknown): Reply
     local at = stamp(now_ms())
     local acknowledged = 0
     for _, event_id in ipairs(event_ids) do
-        -- Only the epoch that claimed a row may acknowledge it: a replacement
-        -- takes the row over first, then commits it, then acknowledges.
+        -- Only the claiming epoch acknowledges; a replacement takes over, commits, then
+        -- acknowledges.
         local result, ack_error = hook_store.acknowledge(tx, at, event_id, binding.binding_id, carrier_epoch)
         if ack_error then tx:rollback(); db:release(); return fail("STORAGE", "acknowledge hook") end
         local affected = result and bounds.count(result.rows_affected)
@@ -388,9 +370,7 @@ function M.hook_ack(value: unknown): Reply
     if prune_error then return fail("STORAGE", prune_error) end
     return succeed({binding_id = binding.binding_id, acknowledged = acknowledged})
 end
--- hook_reject: the carrier ends intake for its binding. Only unclaimed rows
--- are proved never to have reached a thread commit; claimed rows stay for
--- reconciliation rather than being falsely called rejected.
+-- Ends intake for a binding. Only unclaimed rows are provably uncommitted.
 function M.hook_reject(value: unknown): Reply
     local object, binding, db, carrier_epoch, refusal = intake_request(value, {"reason"})
     if not object or not binding or not db or not carrier_epoch then return assert(refusal) end

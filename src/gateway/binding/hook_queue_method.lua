@@ -1,6 +1,5 @@
--- MIT. Gateway method hook_queue: the queued and committed hook
--- submissions of one binding, for the carrier that commits them and for
--- proofs; the caller admits the action or manages bindings.
+-- MIT. Gateway method hook_queue: the submissions of one binding; the caller
+-- admits the action or manages bindings.
 local security = require("security")
 local bounds = require("bounds")
 local gateway = require("gateway")

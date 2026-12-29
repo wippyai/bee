@@ -1,6 +1,5 @@
--- MIT. A validator for the closed JSON Schema subset the session tools
--- publish: draft 2020-12 keywords over dereferenced schemas. An empty schema
--- admits any JSON value within the protocol size and depth bounds.
+-- MIT. A validator of the closed JSON Schema subset of session tools (draft
+-- 2020-12, dereferenced). An empty schema admits any bounded value.
 local json = require("json")
 local text = require("text")
 local bounds = require("bounds")
@@ -9,9 +8,8 @@ M.MAX_VALUE_BYTES = 65536
 M.MAX_DEPTH = 16
 type Object = {[string]: unknown}
 
--- A schema pattern is an ECMA-262 regular expression, compiled once per
--- pattern by the runtime's RE2 engine; a pattern it cannot compile makes the
--- schema invalid.
+-- ECMA-262 patterns compiled once by the runtime's RE2; an uncompilable pattern
+-- invalidates the schema.
 local patterns = {}
 local function regex(pattern: string)
     local cached = patterns[pattern]
@@ -411,7 +409,7 @@ check = function(schema: Schema, value: unknown, path: string): string?
     return nil
 end
 
--- validate: nil when the value conforms, else the first violation.
+-- nil, or the first violation.
 function M.validate(schema: Object, value: unknown): string?
     local decoded = decode_schema(schema)
     if not decoded then return "invalid JSON schema" end

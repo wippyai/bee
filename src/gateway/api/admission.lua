@@ -1,4 +1,4 @@
--- MIT. Shared HTTP admission for Gateway endpoints.
+-- MIT. Shared HTTP admission of Gateway endpoints.
 local http = require("http")
 local gateway = require("gateway")
 local M = {}

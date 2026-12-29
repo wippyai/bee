@@ -1,4 +1,4 @@
--- MIT. Listener for the gateway authority.
+-- MIT. Gateway listener.
 local sql = require("sql")
 local time = require("time")
 local seam = require("seam")
@@ -68,8 +68,7 @@ local function listener_of(db: sql.DB): (Row?, string?)
     if drained == 0 and deadline_at then return nil, "listener has an unexpected drain deadline" end
     return row, nil
 end
--- The listener service's restart count is part of the generation, so a
--- service restart invalidates every readiness taken before it.
+-- The restart count is part of the generation, so a restart voids earlier readiness.
 local function restarts(): (integer?, string?)
     local service, service_error = reference(part_model.LISTENER_SERVICE, "resource_ref", "gateway listener")
     if not service then return nil, service_error end
@@ -79,8 +78,7 @@ local function restarts(): (integer?, string?)
     if not retry_count then return nil, "listener service retry count is invalid" end
     return retry_count, nil
 end
--- A permitted admission may initialize the host-selected native listener.
--- The conditional upsert gives simultaneous admissions one epoch and secret.
+-- A conditional upsert gives simultaneous admissions one epoch and secret.
 local function synchronize_native_listener(db: sql.DB): (boolean, string?)
     local configured, config_error = configuration.configured()
     if not configured then return false, config_error end
@@ -130,14 +128,12 @@ function M.generation(db: sql.DB): (Generation?, Reply?)
     local generation, _, failure = M.generation_row(db, nil)
     return generation, failure
 end
--- Binding validity is the liveness of the binding under the current listener
--- epoch; epoch 0 marks a binding no listener epoch fences.
+-- Liveness under the current listener epoch; epoch 0 is unfenced.
 local function live(facts: liveness.Facts): (boolean, string)
     local ok, reason = liveness.live(facts, seam.now("bee.gateway.binding.clock"))
     return ok, reason
 end
--- kept says that a binding was not taken back. Its carrier still collects what
--- the child was answered for, although the binding admits nothing new.
+-- The binding was not taken back: its carrier still collects what was answered.
 function M.kept(binding: Binding, generation: Generation): (boolean, string)
     if binding.revoked then return false, "binding is revoked" end
     if binding.epoch ~= 0 and binding.epoch ~= generation.epoch then return false, "binding belongs to an earlier listener epoch" end
@@ -150,10 +146,8 @@ function M.valid(binding: Binding, generation: Generation): (boolean, string)
     return ok, reason
 end
 M.live = live
--- check_authority validates a binding authority row and the live listener
--- epoch and drain deadline inside the caller's transaction with no new DB
--- opens or external calls. Epoch 0 stays unfenced by listener epoch changes
--- and drain grace stays admitted until the deadline.
+-- Validates authority and listener epoch and drain deadline inside the caller's
+-- transaction, without external calls.
 function M.check_authority(tx: sql.Transaction, rows: {Row}?, read_error: unknown, binding: Binding,
     now: integer, denied_message: string): Reply?
     if read_error then return fail("STORAGE", "read binding authority") end
@@ -188,9 +182,8 @@ function M.check_authority(tx: sql.Transaction, rows: {Row}?, read_error: unknow
     end
     return nil
 end
--- open: the managed host brings the listener up, advances the epoch and
--- mints the secret that authenticates the listener's readiness answer;
--- every earlier readiness and binding is fenced.
+-- The host brings the listener up, advancing the epoch and secret; earlier
+-- readiness and bindings are fenced.
 function M.open(value: unknown): Reply
     local object = bounds.object(value)
     if not object then return fail("INVALID", "request must be an object") end
@@ -229,9 +222,8 @@ function M.open(value: unknown): Reply
     end
     return succeed({epoch = epoch, address = address})
 end
--- drain: no new admissions, every outstanding wait is released at its
--- next slice, bounded reads may finish until the host-owned deadline, and
--- past it nothing is served so the host can stop the service.
+-- No new admissions; waits release at their next slice and bounded reads finish
+-- before the deadline.
 function M.drain(value: unknown): Reply
     local object = bounds.object(value) or {}
     local unknown_field = bounds.fields(object, {"deadline_ms"})
@@ -272,10 +264,8 @@ function M.draining(): (Drain?, Reply?)
     if not listener then return nil, fail("UNAVAILABLE", "the gateway listener has not been opened") end
     return M.drain_state(listener)
 end
--- The readiness proof: an HMAC over the generation and the caller's nonce
--- under the listener secret only this runtime's store holds. Another
--- process answering on the port cannot produce it. A store upgraded
--- without a reopen holds no secret and proves nothing.
+-- HMAC over generation and nonce under the listener secret. A store without a
+-- secret proves nothing.
 function M.proof(secret: string, generation: Generation, nonce: string): (string?, string?)
     if secret == "" then return nil, "the listener has not been opened since the store gained its secret" end
     local encoded, encode_error = canonical.encode({epoch = generation.epoch, restarts = generation.restarts, nonce = nonce})
@@ -284,8 +274,6 @@ function M.proof(secret: string, generation: Generation, nonce: string): (string
     if mac_error or not mac then return nil, "compute proof" end
     return mac, nil
 end
--- verify: the listener's answer is accepted only under the generation this
--- runtime holds and with the proof over this request's nonce.
 function M.verify(secret: string, generation: Generation, nonce: string, answered: Object): (boolean, Reply?)
     if integer(answered.epoch) ~= generation.epoch or integer(answered.restarts) ~= generation.restarts then
         return false, fail("CONFLICT", "the listener answered under another generation; take readiness again")
@@ -295,9 +283,7 @@ function M.verify(secret: string, generation: Generation, nonce: string, answere
     if type(answered.proof) ~= "string" or answered.proof ~= expected then return false, fail("DENIED", "the listener's answer is not this gateway's: readiness refused") end
     return true, nil
 end
--- ready: a real loopback request with a fresh nonce; readiness holds only
--- when the answer's generation matches what the store and supervisor hold
--- and its proof verifies under the listener secret.
+-- A loopback request with a fresh nonce; the generation and proof must match.
 function M.ready(value: unknown): Reply
     local object = bounds.object(value) or {}
     local unknown_field = bounds.fields(object, {"binding_id"})
@@ -350,8 +336,7 @@ function M.ready(value: unknown): Reply
     end
     return succeed(result)
 end
--- The listener's own answer to GET /ready: the generation and a proof over
--- the caller's nonce under the listener secret. It carries no binding.
+-- GET /ready answer: generation and proof.
 function M.ready_report(nonce: string): (Object?, Reply?)
     local db, open_failure = open()
     if not db then return nil, open_failure end

@@ -8,11 +8,10 @@ local M = {}
 type Object = {[string]: unknown}
 type Fault = {code: string, message: string}
 local function fault(code: string, message: string): (Object?, Fault?) return nil, {code = code, message = message} end
--- deliver hands one recorded hook occurrence to its session owner and returns
--- the hook's answer. A refused Bee permission answer reaches the agent as a
--- denial with its reason; any other refusal keeps the owner's error code. An
--- observed report ends here; every other occurrence stays queued for the attempt's carrier, which commits it to the
--- thread as the record a reopened window resumes its conversation from.
+-- Delivers one hook occurrence to its session owner and returns the answer. A
+-- refused Bee permission reaches the agent as a denial; other refusals keep the
+-- owner's code. An observed report ends here; other occurrences queue for the
+-- attempt's carrier, which commits them for a reopened window to resume from.
 function M.deliver(binding: subject_call.Binding, outcome: Object, payload: Object?, transport: string?): (Object?, Fault?)
     local event, event_id = outcome.event, bounds.id(outcome.event_id)
     if event ~= "SessionStart" and event ~= "UserPromptSubmit" and event ~= "PreToolUse" and event ~= "PostToolUse" and event ~= "Stop" and event ~= "StopFailure" and event ~= "PermissionRequest" and event ~= "Status" then return {}, nil end

@@ -1,5 +1,5 @@
--- MIT. A saved profile revision's consent outlives the revision's replacement
--- for as long as a live binding's surface rests on it.
+-- MIT. A profile revision's consent outlives its replacement while a live
+-- binding's surface rests on it.
 local json = require("json")
 local grants = require("grants")
 local bounds = require("bounds")
@@ -7,8 +7,6 @@ local clock = require("clock")
 local liveness = require("liveness")
 local M = {}
 
--- in_use reports whether a live binding's surface names the grant as its
--- authority.
 function M.in_use(db: sql.DB | sql.Transaction, grant_id: string, now: integer): (boolean?, string?)
     local rows, err = db:query([[SELECT 1 AS found FROM bee_gateway_bindings b JOIN bee_gateway_surfaces s ON s.binding_id = b.binding_id
         WHERE json_extract(s.surface_json, '$.authority_grant_id') = ? AND ]] .. liveness.intake .. " LIMIT 1",
@@ -17,7 +15,6 @@ function M.in_use(db: sql.DB | sql.Transaction, grant_id: string, now: integer):
     return #rows > 0, nil
 end
 
--- authorities lists the profile consent grants the bindings' surfaces name.
 function M.authorities(db: sql.DB | sql.Transaction, binding_ids: {string}): ({string}?, string?)
     local found: {string} = {}
     for _, binding_id in ipairs(binding_ids) do
@@ -35,8 +32,7 @@ local function revision(grant: grants.Grant): integer
     return bounds.integer(grant.metadata.profile_revision) or 0
 end
 
--- release retires each named profile consent that a newer revision of the same
--- profile has replaced and no live binding rests on any more.
+-- Retires replaced consents no live binding uses.
 function M.release(db: sql.DB | sql.Transaction, grant_ids: {string}, actor: string): string?
     local now = clock.milliseconds()
     for _, id in ipairs(grant_ids) do

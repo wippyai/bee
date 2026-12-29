@@ -1,4 +1,4 @@
--- MIT. Credentials for the gateway authority.
+-- MIT. Gateway credentials.
 local sql = require("sql")
 local time = require("time")
 local seam = require("seam")
@@ -63,15 +63,14 @@ local function ensure_valid(db: sql.DB, binding: Binding): (part_model.Generatio
     if not ok then return nil, fail("DENIED", reason) end
     return generation, nil
 end
--- release_consent retires the saved profile consent the ended bindings rested
--- on once a newer revision has replaced it and no live binding uses it.
+-- Retires the profile consent ended bindings used once a newer revision replaced
+-- it and no live binding uses it.
 local function release_consent(db: sql.DB | sql.Transaction, binding_ids: {string}): string?
     local ids, read_error = profile_consent.authorities(db, binding_ids)
     if not ids then return read_error end
     return profile_consent.release(db, ids, "bee.gateway.binding")
 end
--- ending runs the writes that end bindings in one transaction: a binding that
--- ends takes with it the consent it rested on and the requests it left.
+-- Ending a binding also ends its consent and pending requests, in one transaction.
 local function ending(db: sql.DB, label: string, body: (sql.Transaction) -> (unknown, string?)): (unknown, Reply?)
     local done = transaction.release(db, "gateway", transaction.write(db, "gateway", function(tx: sql.Transaction): transaction.Result
         local value, problem = body(tx)
@@ -80,7 +79,6 @@ local function ending(db: sql.DB, label: string, body: (sql.Transaction) -> (unk
     if not done.ok then return nil, fail("STORAGE", label .. ": " .. tostring(done.message)) end
     return done.value, nil
 end
--- close_origins withdraws what the ended bindings still ask the person.
 local function close_origins(tx: sql.Transaction, rows: {unknown}): ({string}?, string?)
     local ids: {string} = {}
     for _, raw in ipairs(rows) do
@@ -112,12 +110,8 @@ local function controlled_binding(value: unknown, denied_message: string): (sql.
     end
     return db, binding, nil
 end
--- materialize: placement's runner receives the token bytes once for the
--- current credential generation of the binding its attempt holds under
--- the carrier epoch it is attached to. The bytes are minted here and only
--- their hash is stored; the same generation cannot be materialized twice,
--- and a lost reply is recovered only by an explicit reissue, never by
--- replay.
+-- Placement's runner receives token bytes once per credential generation; only
+-- the hash is stored, and a lost reply needs explicit reissue.
 function M.materialize(value: unknown): Reply
     local object, attempt_id, carrier_epoch, invalid = attempt_request(value, {"binding_id", "materialization_key"})
     if not object or not attempt_id or not carrier_epoch then return assert(invalid) end
@@ -128,7 +122,7 @@ function M.materialize(value: unknown): Reply
         expected_binding = bounds.id(object.binding_id)
         if not expected_binding then return fail("INVALID", "binding_id is not an identifier") end
     end
-    -- The materializer is the authenticated caller, never a payload field.
+    -- The materializer is the authenticated caller.
     local runner = actor()
     if not runner then return fail("UNAUTHENTICATED", "no actor") end
     if not security.can(part_model.MATERIALIZE, attempt_id) then return fail("DENIED", "caller is not a materializer admitted for attempt " .. attempt_id) end
@@ -140,9 +134,7 @@ function M.materialize(value: unknown): Reply
         db:release()
         return fail("CONFLICT", "the binding under carrier epoch " .. tostring(carrier_epoch) .. " is not the one the carrier recorded")
     end
-    -- The one-time key placement issued for this start: its hash must be
-    -- the one on the binding and still within its window; it is consumed
-    -- below by the materialization it authorizes.
+    -- The one-time key placement issued for this start, consumed by the materialization.
     local key_hash, key_hash_error = token_hash(key)
     if not key_hash then db:release(); return fail("STORAGE", key_hash_error or "hash key") end
     local key_rows, key_error = binding_store.materialization_key(db, binding.binding_id)
@@ -165,7 +157,7 @@ function M.materialize(value: unknown): Reply
     if not seam.now("bee.gateway.binding.clock"):before(window) then db:release(); return fail("DENIED", "the materialization authorization has expired") end
     local generation, invalid_binding = ensure_valid(db, binding)
     if not generation then db:release(); return assert(invalid_binding) end
-    -- The surface this binding serves, read before any credential is minted.
+    -- Read before any credential is minted.
     local loaded, surface_failure = part_surfaces.load_on(db, binding, false)
     if not loaded then db:release(); return assert(surface_failure) end
     local tx, begin_error = db:begin()
@@ -184,9 +176,8 @@ function M.materialize(value: unknown): Reply
     if current_keys[1].materialization_key_hash ~= issued_hash or current_keys[1].materialization_expires_at ~= issued_expires_at then
         return abort("DENIED", "materialization authorization changed or was consumed")
     end
-    -- Readers observe the generation, every credential and the consumed
-    -- authorization together. A failed insertion publishes none of them.
-    -- The first materialization opens generation 1; a single writer wins.
+    -- Generation, credentials and consumed authorization publish together; one
+    -- writer wins generation 1.
     local current = binding.credential_generation
     if current == 0 then
         local opened, open_error = binding_store.open_credential_generation(tx, binding.binding_id)
@@ -194,9 +185,7 @@ function M.materialize(value: unknown): Reply
         if (opened and bounds.count(opened.rows_affected)) ~= 1 then return abort("CONFLICT", "credential generation changed during materialization") end
         current = 1
     end
-    -- One credential per kind: the tool credential always, the hook
-    -- credential when the binding admits hook events. Both belong to the
-    -- same generation and neither stands in for the other.
+    -- One tool credential, plus a hook credential when hooks are admitted, per generation.
     local minted: Object = {}
     local kinds = {"tool"}
     if #binding.hooks > 0 then kinds[#kinds + 1] = "hook" end
@@ -220,10 +209,8 @@ function M.materialize(value: unknown): Reply
     return succeed({binding = view(binding), token = minted.tool, hook_token = minted.hook, generation = current,
         served_tools = part_surfaces.served_names(loaded.tools)})
 end
--- authorize_materialization: placement, at one start, authorizes the runner
--- it is about to spawn to materialize the binding the carrier recorded.
--- The key is returned once and only its hash is kept, with a window; a
--- process that merely shares the runner's actor cannot materialize.
+-- Placement authorizes the runner to materialize: the key is returned once and
+-- stored hashed with a window.
 function M.authorize_materialization(value: unknown): Reply
     local object, attempt_id, carrier_epoch, invalid = attempt_request(value, {"binding_id", "ttl_ms"})
     if not object or not attempt_id or not carrier_epoch then return assert(invalid) end
@@ -253,11 +240,8 @@ function M.authorize_materialization(value: unknown): Reply
     if write_error then return fail("STORAGE", "record materialization authorization") end
     return succeed({binding = view(binding), materialization_key = key})
 end
--- reissue: the attempt's own carrier replaces the credential. It is a
--- compare-and-set on the expected generation, so concurrent reissues yield
--- exactly one successor and a stale request changes nothing; the previous
--- generation's credentials are revoked. No bytes are returned: the runner
--- materializes the new generation once.
+-- The attempt's carrier replaces the credential by compare-and-set on the
+-- generation; prior credentials are revoked and the runner materializes the new one.
 function M.reissue(value: unknown): Reply
     local object = bounds.object(value)
     if not object then return fail("INVALID", "request must be an object") end
@@ -286,16 +270,14 @@ function M.reissue(value: unknown): Reply
     binding.credential_generation = expected + 1
     return succeed({binding = view(binding), generation = expected + 1})
 end
--- revoke: the admitting carrier, a manager, or the runner that
--- materialized the attempt retires one binding.
+-- The admitting carrier, a manager or the materializing runner retires a binding.
 function M.revoke(value: unknown): Reply
     local db, binding, failure = controlled_binding(value, "caller may not revoke bindings for action ")
     if not db or not binding then return assert(failure) end
     local revocation = capability_model.revocation_report({}, {binding.attempt_id})
     if not revocation then db:release(); return fail("STORAGE", "report binding revocation") end
-    -- Revocation invalidates credentials and rejects rows no carrier began.
-    -- A claimed row can be the thread commit whose acknowledgement was lost,
-    -- so it remains queued for a current or replacement carrier to reconcile.
+    -- Revocation invalidates credentials and rejects unclaimed rows; claimed ones stay
+    -- for a carrier to reconcile.
     local at = stamp(now_ms())
     local _, refused = ending(db, "revoke binding", function(tx: sql.Transaction): (unknown, string?)
         local _, write_error = binding_store.revoke(tx, binding.binding_id, at)
@@ -312,11 +294,8 @@ function M.revoke(value: unknown): Reply
     result.revocation = revocation
     return succeed(result)
 end
--- seal: intake ends, credentials stay. New submissions are refused from
--- the seal's linearization point, which is the same transaction any
--- submission checks, while what was already accepted stays queued for
--- the carrier to drain. The runner seals when the child exits; the carrier
--- seals before its final drain.
+-- Ends intake from the seal's transaction on; accepted rows stay for draining. The
+-- runner seals at child exit, the carrier before its final drain.
 function M.seal(value: unknown): Reply
     local db, binding, failure = controlled_binding(value, "caller may not seal bindings for action ")
     if not db or not binding then return assert(failure) end
@@ -331,10 +310,8 @@ function M.seal(value: unknown): Reply
     binding.sealed = true
     return succeed(view(binding))
 end
--- revoke_attempt: the independent owner (placement's supervision) retires
--- every binding of an attempt whose carrier epoch is at most the reported
--- one. A delayed report from an old carrier therefore cannot revoke the
--- binding a replacement carrier admitted under a higher epoch.
+-- Placement supervision retires every binding at or below the reported carrier
+-- epoch, sparing a replacement's higher one.
 function M.revoke_attempt(value: unknown): Reply
     local _, attempt_id, carrier_epoch, invalid = attempt_request(value, {})
     if not attempt_id or not carrier_epoch then return assert(invalid) end
@@ -358,11 +335,8 @@ function M.revoke_attempt(value: unknown): Reply
     if failed then return failed end
     return succeed({attempt_id = attempt_id, carrier_epoch = carrier_epoch, revoked = revoked, revocation = revocation})
 end
--- forget_session: the Sessions owner removing a session deletes every
--- binding issued to it. A binding still open first withdraws the approvals
--- its origin asked for; the bindings, their credentials, hooks, surfaces,
--- access receipts and the session's gateway access grants then go in one
--- transaction.
+-- Removing a session deletes its bindings with their credentials, hooks, surfaces,
+-- receipts and access grants, after withdrawing open approvals.
 function M.forget_session(value: unknown): Reply
     local object = bounds.object(value)
     if not object then return fail("INVALID", "request must be an object") end
@@ -388,9 +362,7 @@ function M.forget_session(value: unknown): Reply
     if failed then return failed end
     return succeed({bindings = removed})
 end
--- check: a binding in its current state, named by id or by attempt and carrier
--- epoch, for placement's recheck of what an attempt still holds. Bindings,
--- never bytes.
+-- A binding's current state by id or attempt and epoch, for placement's recheck.
 function M.check(value: unknown): Reply
     local object = bounds.object(value)
     if not object then return fail("INVALID", "request must be an object") end
@@ -432,7 +404,7 @@ function M.check(value: unknown): Reply
     end
     return succeed(result)
 end
--- A credential is valid only for its action, kind, current generation and expiry.
+-- Valid for its action, kind, current generation and expiry.
 function M.authenticate_on(db: sql.DB, token: string, action_id: string, kind: string, current: configuration.Listener?): (Binding?, part_model.Drain?, Reply?)
     if #token == 0 or #token > 128 then return nil, nil, fail("UNAUTHENTICATED", "token is not presentable") end
     local sum, hash_error = token_hash(token)
@@ -461,8 +433,7 @@ function M.authenticate_on(db: sql.DB, token: string, action_id: string, kind: s
     if binding.action_id ~= action_id then return nil, nil, fail("DENIED", "token is bound to another action") end
     local ok, reason = part_listener.valid(binding, generation)
     if not ok then return nil, nil, fail("UNAUTHENTICATED", reason) end
-    -- An accepted presentation is counted; the count is what proves a
-    -- client authenticated without any bytes in evidence.
+    -- The count proves authentication without bytes in evidence.
     local _, count_error = credential_store.presented(db, credential_id, stamp(now_ms()))
     if count_error then return nil, nil, fail("STORAGE", "count presentation") end
     local drain, drain_error = part_listener.drain_state(listener)

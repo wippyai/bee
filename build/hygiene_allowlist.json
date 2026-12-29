@@ -15,16 +15,6 @@
     "reason": "Describes an immutable bound, scope, role or host-selected value."
   },
   {
-    "path": "src/gateway/catalog/context.lua",
-    "text": "-- an authorization mechanism; the host supplies fixed values separately.",
-    "reason": "Describes an immutable bound, scope, role or host-selected value."
-  },
-  {
-    "path": "src/gateway/catalog/context.lua",
-    "text": "-- from tool arguments. This fixed-size record is outside the configurable",
-    "reason": "Describes an immutable bound, scope, role or host-selected value."
-  },
-  {
     "path": "src/hub/binding/backend.lua",
     "text": "-- MIT. Fixed private execution entry. The facade supplies the caller identity",
     "reason": "Describes an immutable bound, scope, role or host-selected value."

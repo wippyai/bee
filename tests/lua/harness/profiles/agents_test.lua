@@ -333,7 +333,7 @@ local function define_tests()
         test.it("shows unsuccessful, blocked and uncertain observations", function()
             local sent: {Object} = {}
             local failed: Object = {tag = "ready", result = {outcome = "failed", error = {code = "TIMEOUT", message = "slow", retry = "never"}, artifacts = {}}}
-            local blocked: Object = {tag = "blocked", blocker = {kind = "budget", message = "budget spent", subject = "s", actions = {}}}
+            local blocked: Object = {tag = "blocked", blocker = {kind = "capacity", message = "budget spent", subject = "s", actions = {}}}
             local uncertain: Object = {tag = "uncertain", evidence = {summary = "outcome unprovable", artifacts = {}}}
             local refreshed: Refreshed = {works = {work("bw:1", {failed}, "accepted"), work("bw:2", {blocked}, "accepted"),
                 work("bw:3", {uncertain}, "accepted")}}

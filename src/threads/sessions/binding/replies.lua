@@ -105,8 +105,6 @@ end
 -- snapshot is a session as every caller sees it.
 function M.snapshot(session: Description): protocol.SessionSnapshot
     local route = session.route
-    -- An empty table with a hash part encodes as a JSON object.
-    local limits: Object = table.create(0, 1)
     local saved: protocol.ProfileRef? = nil
     if route.saved_profile_id and route.saved_profile_revision then saved = {id = route.saved_profile_id, revision = route.saved_profile_revision} end
     local actions: {protocol.Action} = {}
@@ -124,7 +122,7 @@ function M.snapshot(session: Description): protocol.SessionSnapshot
         last_result = session.last_result :: protocol.LastResult?, revision = session.revision, incarnation = 1, title = session.title,
         lifecycle = session.state :: protocol.Lifecycle, activity = session.activity, activity_evidence = session.activity_evidence,
         execution = {state = session.execution_running and "running" or "quiescent", evidence_at = session.updated_at, stale = false},
-        queue_count = session.queued, effective_limits = limits :: protocol.Limits,
+        queue_count = session.queued,
         saved_profile = saved, actions = actions,
         effective_profile = effective, admission_refusal = refusal, profile_digest = route.profile_digest,
         budget_consumption = session.budget_consumption, continuity = {mode = "provider_resume"}}

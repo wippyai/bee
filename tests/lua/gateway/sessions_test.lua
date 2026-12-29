@@ -6,7 +6,7 @@ local function snapshot(ref: string, workspace: string): Object
     return {session = ref, workspace = workspace, revision = 1, incarnation = 1,
         title = "Claude", provider = "claude", lifecycle = "active", activity = "idle",
         execution = {state = "absent", evidence_at = "2026-09-30T00:00:00.000Z", stale = false},
-        queue_count = 0, effective_limits = {}, continuity = {mode = "fresh"}, actions = {}}
+        queue_count = 0, continuity = {mode = "fresh"}, actions = {}}
 end
 local function define_tests()
     test.describe("Gateway Sessions projection", function()

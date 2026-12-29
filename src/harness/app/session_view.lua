@@ -39,8 +39,8 @@ local MORE = frame.hints({{key = "Enter", verb = "send"}, {key = "Ctrl+K", verb 
     {key = "Ctrl+X", verb = "close session"}, {key = "Ctrl+R", verb = "delete session"}, {key = "Ctrl+E", verb = "rename session"}, {key = "Esc", verb = "sessions"}})
 local CLOSED = frame.hints({{key = "Enter", verb = "start agent"}, {key = "Ctrl+R", verb = "delete session"}, {key = "Ctrl+E", verb = "rename session"}, {key = "Esc", verb = "sessions"}})
 local ACTIVITY_ROLE = {idle = "muted", working = "accent", blocked = "warn", stalled = "warn"}
-local STATE_ROLE = {starting = "muted", queued = "muted", working = "muted", ready = "text", failed = "error", blocked = "warn", uncertain = "warn", budget_exceeded = "error"}
-local STATE_LABEL = {starting = "starting", queued = "queued", working = "working", ready = "", failed = "", blocked = "blocked", uncertain = "uncertain", budget_exceeded = "budget exceeded"}
+local STATE_ROLE = {starting = "muted", queued = "muted", working = "muted", ready = "text", failed = "error", blocked = "warn", uncertain = "warn"}
+local STATE_LABEL = {starting = "starting", queued = "queued", working = "working", ready = "", failed = "", blocked = "blocked", uncertain = "uncertain"}
 
 -- Transcript rows: each input, then its state or result.
 function M.lines(conv: agents.Conversation, room: integer): {frame.LogLine}

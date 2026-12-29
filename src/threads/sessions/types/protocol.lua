@@ -2,7 +2,6 @@
 -- Every decoder accepts exactly the closed shapes of the owner schemas and
 -- returns the typed value or a description of the first violation.
 local bounds = require("bounds")
-local budget_values = require("budget_values")
 local profile_values = require("profile_values")
 local canonical = require("canonical")
 local record_values = require("record_values")
@@ -34,19 +33,16 @@ type Retry = "never" | "same_key" | "refresh" | "reconcile"
 type Evidence = {summary: string, artifacts: {string}}
 type Placement = profile_values.Placement
 type Workdir = {root_ref: string, path: string}
-type Budget = budget_values.Budget
-type Budgets = budget_values.Budgets
 type Sender = {kind: "session" | "principal", id: string}
 type FaultExtra = {operation: string?, current_revision: integer?, evidence: Evidence?, retry_after_ms: integer?}
 type Fault = {code: string, message: string, retry: Retry, operation_key: string?, operation: string?,
     current_revision: integer?, evidence: Evidence?, retry_after_ms: integer?}
 type Action = {operation: string, label: string}
-type BlockerKind = "budget" | "authority" | "capacity" | "recovery" | "stalled"
+type BlockerKind = "authority" | "capacity" | "recovery" | "stalled"
 type Blocker = {kind: BlockerKind, message: string, subject: string, actions: {Action}}
 type Succeeded = {outcome: "succeeded", schema: string, value: unknown, artifacts: {string}, usage: record_types.Usage}
 type Unsuccessful = {outcome: "failed" | "cancelled" | "rejected", error: Fault, artifacts: {string}}
-type BudgetExceeded = {outcome: "budget_exceeded", error: Fault, artifacts: {string}, evidence: Evidence}
-type Result = Succeeded | Unsuccessful | BudgetExceeded
+type Result = Succeeded | Unsuccessful
 type WorkReceipt = {work: string, session: string, operation: string, committed_at: string, sequence: integer,
     kind: "request", state: "queued", output_schema: string, sender: Sender}
 type WorkPhase = "queued" | "reserved" | "accepted"
@@ -82,13 +78,12 @@ type JoinAwait = {subject_kind: "join", subject: string, cursor: string, tag: "r
     | {subject_kind: "join", subject: string, cursor: string, tag: "blocked", children: {WorkAwait}, blocker: Blocker}
     | {subject_kind: "join", subject: string, cursor: string, tag: "uncertain", children: {WorkAwait}, evidence: Evidence}
 
-type Limits = budget_values.Budgets
 type Continuity = {mode: "exact" | "provider_resume" | "reconstructed" | "fresh", evidence: Evidence?}
 type Execution = {state: "absent" | "starting" | "running" | "quiescent" | "unknown", evidence_at: string, stale: boolean}
 type Lifecycle = "opening" | "active" | "suspended" | "closing" | "closed"
 type Activity = "idle" | "working" | "blocked" | "stalled"
 type ActivityEvidence = {kind: "quiet", turn: string, last_progress_at_ms: integer, quiet_period_ms: integer, quiet_for_ms: integer}
-type LastOutcome = "succeeded" | "failed" | "cancelled" | "rejected" | "budget_exceeded"
+type LastOutcome = "succeeded" | "failed" | "cancelled" | "rejected"
 type LastResult = {work: string, outcome: LastOutcome, summary: string, at: string}
 type HistoryItem = {work: string, sequence: integer, input: unknown, created_at: string}
 type HistoryPage = {items: {HistoryItem}, next: integer?}
@@ -96,7 +91,7 @@ type ProfileRef = {id: string, revision: integer}
 type EffectiveProfile = profile_values.Profile
 type SessionSnapshot = {node: string?, peer_scope: string?, saved_profile: ProfileRef?, effective_profile: profile_values.Profile?, profile_digest: string?,
     budget_consumption: {provider_steps: integer, tool_calls: integer, tokens: integer, wall_time_ms: integer}?, terminal: boolean?, thread_ref: string?, thread_shared: boolean?, name: string?, workspace: string?, driver: string?, provider: string?, definition: string?, admission_refusal: string?, can_receive_work: boolean?, last_result: LastResult?, session: string, revision: integer, incarnation: integer, title: string, lifecycle: Lifecycle,
-    activity: Activity, activity_evidence: ActivityEvidence?, execution: Execution, queue_count: integer, effective_limits: Limits, continuity: Continuity, actions: {Action}}
+    activity: Activity, activity_evidence: ActivityEvidence?, execution: Execution, queue_count: integer, continuity: Continuity, actions: {Action}}
 type OpenReceipt = {session: string, operation: string, snapshot: SessionSnapshot}
 type OperationReceipt = OpenReceipt | WorkReceipt | ControlReceipt
 type OperationState = {operation: string, operation_key: string, revision: integer, receipt: OperationReceipt, observation: OperationAwait}
@@ -177,9 +172,6 @@ end
 
 M.decode_placement = profile_values.placement
 M.decode_workdir = profile_values.workdir
-function M.decode_budget(value: unknown): (Budget?, string?)
-    return budget_values.decode(value)
-end
 
 local function refs(value: unknown, kind: RefKind?, maximum: integer?): {string}?
     local rows = bounds.array(value, maximum or M.MAX_ITEMS)
@@ -299,12 +291,12 @@ end
 function M.decode_blocker(value: unknown): (Blocker?, string?)
     local object, failure = shape(value, "blocker", {"kind", "message", "subject", "actions"})
     if not object then return nil, failure end
-    local kind = one_of(object.kind, {"budget", "authority", "capacity", "recovery", "stalled"})
+    local kind = one_of(object.kind, {"authority", "capacity", "recovery", "stalled"})
     local message, subject = bounds.text(object.message, M.MAX_TEXT_BYTES), M.any_ref(object.subject)
     local actions = decode_actions(object.actions)
     if not kind or not message or not subject or not actions then return nil, "blocker is malformed" end
-    local decoded: BlockerKind = "budget"
-    if kind == "authority" then decoded = "authority" elseif kind == "capacity" then decoded = "capacity"
+    local decoded: BlockerKind = "authority"
+    if kind == "capacity" then decoded = "capacity"
     elseif kind == "recovery" then decoded = "recovery" elseif kind == "stalled" then decoded = "stalled" end
     return {kind = decoded, message = message, subject = subject, actions = actions}, nil
 end
@@ -318,17 +310,6 @@ function M.decode_result(value: unknown): (Result?, string?)
         local schema, artifacts, usage = M.any_ref(checked.schema), refs(checked.artifacts), record_values.usage(checked.usage)
         if not schema or not artifacts or not usage or not M.json(checked.value) then return nil, "succeeded result is malformed" end
         return {outcome = "succeeded", schema = schema, value = checked.value, artifacts = artifacts, usage = usage}, nil
-    end
-    if object.outcome == "budget_exceeded" then
-        local checked, failure = shape(object, "budget result", {"outcome", "error", "artifacts", "evidence"})
-        if not checked then return nil, failure end
-        local fault, fault_error = M.decode_fault(checked.error)
-        local artifacts = refs(checked.artifacts)
-        local evidence, evidence_error = M.decode_evidence(checked.evidence)
-        if not fault or fault.code ~= "BUDGET_EXCEEDED" or not artifacts or not evidence then
-            return nil, fault_error or evidence_error or "budget result is malformed"
-        end
-        return {outcome = "budget_exceeded", error = fault, artifacts = artifacts, evidence = evidence}, nil
     end
     local checked, failure = shape(object, "result", {"outcome", "error", "artifacts"})
     if not checked then return nil, failure end
@@ -602,16 +583,9 @@ function M.decode_join_await(value: unknown): (JoinAwait?, string?)
     return {subject_kind = "join", subject = subject, cursor = cursor, tag = "uncertain", children = children, evidence = evidence}, nil
 end
 
-local function decode_limits(value: unknown): Limits?
-    local object = bounds.object(value)
-    if not object then return nil end
-    if next(object) == nil then return {} end
-    return budget_values.budgets(object)
-end
-
 function M.decode_snapshot(value: unknown): (SessionSnapshot?, string?)
     local object, failure = shape(value, "session snapshot", {"session", "revision", "incarnation", "title", "lifecycle",
-        "activity", "activity_evidence", "execution", "queue_count", "effective_limits", "continuity", "actions", "thread_ref", "workspace", "driver", "provider", "definition", "admission_refusal", "last_result", "terminal", "effective_profile", "profile_digest", "budget_consumption", "saved_profile", "thread_shared", "name", "can_receive_work"})
+        "activity", "activity_evidence", "execution", "queue_count", "continuity", "actions", "thread_ref", "workspace", "driver", "provider", "definition", "admission_refusal", "last_result", "terminal", "effective_profile", "profile_digest", "budget_consumption", "saved_profile", "thread_shared", "name", "can_receive_work"})
     if not object then return nil, failure end
     if object.thread_shared ~= nil and type(object.thread_shared) ~= "boolean" then return nil, "session thread_shared is invalid" end
     local name: string? = nil
@@ -639,13 +613,12 @@ function M.decode_snapshot(value: unknown): (SessionSnapshot?, string?)
     if object.last_result ~= nil then
         local last = shape(object.last_result, "last result", {"work", "outcome", "summary", "at"})
         local work = last and M.ref("work", last.work)
-        local selected_outcome = last and one_of(last.outcome, {"succeeded", "failed", "cancelled", "rejected", "budget_exceeded"})
+        local selected_outcome = last and one_of(last.outcome, {"succeeded", "failed", "cancelled", "rejected"})
         local outcome: LastOutcome? = nil
         if selected_outcome == "succeeded" then outcome = "succeeded"
         elseif selected_outcome == "failed" then outcome = "failed"
         elseif selected_outcome == "cancelled" then outcome = "cancelled"
-        elseif selected_outcome == "rejected" then outcome = "rejected"
-        elseif selected_outcome == "budget_exceeded" then outcome = "budget_exceeded" end
+        elseif selected_outcome == "rejected" then outcome = "rejected" end
         local summary = last and bounds.text(last.summary, 4096)
         local at = last and bounds.timestamp(last.at)
         if not work or not outcome or not summary or not at then return nil, "last result is malformed" end
@@ -669,9 +642,9 @@ function M.decode_snapshot(value: unknown): (SessionSnapshot?, string?)
             quiet_period_ms = quiet_period, quiet_for_ms = quiet_for}
     end
     local queue_count = bounds.count(object.queue_count)
-    local limits, actions = decode_limits(object.effective_limits), decode_actions(object.actions)
+    local actions = decode_actions(object.actions)
     if not session or not revision or not incarnation or not title or not lifecycle or not activity
-        or not queue_count or not limits or not actions then return nil, "session snapshot is malformed" end
+        or not queue_count or not actions then return nil, "session snapshot is malformed" end
     if (activity == "stalled") ~= (activity_evidence ~= nil) then return nil, "stalled activity must carry quiet-period evidence" end
     local execution_object = shape(object.execution, "execution", {"state", "evidence_at", "stale"})
     if not execution_object then return nil, "session execution is malformed" end
@@ -731,7 +704,7 @@ function M.decode_snapshot(value: unknown): (SessionSnapshot?, string?)
         session = session, revision = revision, incarnation = incarnation, title = title, lifecycle = decoded_lifecycle,
         activity = decoded_activity, activity_evidence = activity_evidence,
         execution = {state = decoded_state, evidence_at = evidence_at, stale = execution_object.stale == true},
-        queue_count = queue_count, effective_limits = limits,
+        queue_count = queue_count,
         continuity = {mode = decoded_continuity, evidence = evidence}, actions = actions}, nil
 end
 

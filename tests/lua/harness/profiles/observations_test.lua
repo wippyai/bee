@@ -27,7 +27,7 @@ function M.probe(request: unknown): Object
     local session: sessions.Session = {incarnation = 1, snapshot = {session = session_ref, thread_ref = text(args, "thread"),
         revision = 1, incarnation = 1, title = "Read the guide", lifecycle = "closed", activity = "idle", queue_count = 0,
         execution = {state = "quiescent", evidence_at = "2026-10-01T00:00:00Z", stale = false},
-        effective_limits = {}, continuity = {mode = "exact"}, actions = {}},
+        continuity = {mode = "exact"}, actions = {}},
         ref = function(): string return session_ref end,
         get = function(self: sessions.Session): (sessions.Session, nil) return self, nil end,
         send = function(): (nil, nil) return nil, nil end,

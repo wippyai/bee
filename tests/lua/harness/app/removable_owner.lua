@@ -20,7 +20,7 @@ local STAMP = "2026-09-29T10:00:00.000Z"
 local function snapshot(session: string, title: string, at: string, shared: boolean?): {[string]: unknown}
     return {session = session, revision = 1, incarnation = 1, title = title, lifecycle = "active", activity = "idle",
         execution = {state = "quiescent", evidence_at = at, stale = false}, queue_count = 0, thread_shared = shared == true,
-        effective_limits = {}, continuity = {mode = "fresh"}, actions = {}}
+        continuity = {mode = "fresh"}, actions = {}}
 end
 -- report hands request to the waiting test and returns once it is recorded.
 local function report(topic: string, request: {[string]: unknown})

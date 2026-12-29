@@ -73,11 +73,6 @@ entries:
   - hash
   imports:
     bounds: bee.drivers.values:bounds
-- name: budgets
-  kind: library.lua
-  source: file://budgets.lua
-  imports:
-    bounds: bee.drivers.values:bounds
 - name: record_types
   kind: library.lua
   source: file://record_types.lua

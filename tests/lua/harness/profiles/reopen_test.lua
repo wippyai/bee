@@ -7,7 +7,7 @@ local function snapshot(saved: protocol.ProfileRef?): protocol.SessionSnapshot
     return {session = "bs:n:w:s1", saved_profile = saved, workspace = "w", definition = "bee.driver.codex:definition",
         terminal = true, revision = 1, incarnation = 1, title = "Saved conversation", lifecycle = "closed",
         activity = "idle", queue_count = 0, execution = {state = "quiescent", evidence_at = "2026-10-01T00:00:00Z", stale = false},
-        effective_limits = {}, continuity = {mode = "provider_resume"}, actions = {}}
+        continuity = {mode = "provider_resume"}, actions = {}}
 end
 local function define_tests()
     test.describe("New sessions from saved conversations", function()

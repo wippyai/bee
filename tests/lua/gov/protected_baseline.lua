@@ -906,7 +906,6 @@ return {
     "bee.drivers.records:app_identity",
     "bee.drivers.records:approval",
     "bee.drivers.records:bounds",
-    "bee.drivers.records:budgets",
     "bee.drivers.records:delivery",
     "bee.drivers.records:lifecycle",
     "bee.drivers.records:message",

@@ -29,7 +29,7 @@ type Entry = {ref: string, kind: "definition" | "profile", revision: integer?, t
 type Ranked = {ref: string, title: string, ready: boolean, driver: string?}
 type Order = "name" | "driver"
 type Listing = {items: {Entry}, unavailable: integer, notes: {string}}
-type TurnState = "queued" | "starting" | "working" | "ready" | "failed" | "blocked" | "uncertain" | "budget_exceeded"
+type TurnState = "queued" | "starting" | "working" | "ready" | "failed" | "blocked" | "uncertain"
 type Turn = {work: sessions.Work, input: string, state: TurnState, text: string, progress: string?, cancel_key: string?, segments: {[string]: string}?, tools: {[string]: string}?, diagnostics: string?}
 type Verb = "close" | "remove" | "rename"
 type Unsent = {text: string, key: string}
@@ -203,8 +203,6 @@ local function settle(turn: Turn, observed: unknown)
         local result = await.result
         if result.outcome == "succeeded" then
             turn.state, turn.text = "ready", render(result.value)
-        elseif result.outcome == "budget_exceeded" then
-            turn.state, turn.text = "budget_exceeded", result.evidence.summary
         else
             local fault = result.error
             turn.state, turn.text = "failed", tostring(result.outcome) .. ": " .. (fault and (fault.code .. ": " .. fault.message) or describe(nil))

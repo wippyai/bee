@@ -36,7 +36,7 @@ func (j *journey) write(t *testing.T, d *bee.Display, action, line string) {
 	t.Helper()
 	mark, err := d.Type(line)
 	if err == nil {
-		_, err = d.WaitFor(deadline(t), ui.WindowPrints(agyTitle, "> "+line), term.After(mark))
+		_, err = d.WaitFor(deadline(t), ui.FocusedPrints("> "+line), term.After(mark))
 	}
 	if err != nil {
 		j.check(t, d, action+": type", d.Screen(), err)

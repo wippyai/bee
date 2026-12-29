@@ -103,3 +103,51 @@ func TestDialogAndFailures(t *testing.T) {
 		t.Error("the panel is read where there is none")
 	}
 }
+
+func TestBarReadsBadgeFailureAndHiddenTabs(t *testing.T) {
+	bar := " BEE ▾  ‹2  Agents   3›        ! Failure  ! 2 Needs you  Desktop 1 · project ▾ "
+	s := term.Replay(term.Size{Cols: len([]rune(bar)), Rows: 2}, []byte(bar))
+	read := TopBar(s)
+	if read.Alert != "! 2 Needs you" || !read.Failure || !read.HiddenTabs || read.Desktop != "Desktop 1 · project" {
+		t.Errorf("bar %+v", read)
+	}
+	for _, tab := range read.Tabs {
+		if strings.Contains(tab.Title, "Needs") || strings.Contains(tab.Title, "Failure") {
+			t.Errorf("the badge is read as a tab: %+v", read.Tabs)
+		}
+	}
+}
+
+func TestWindowReaders(t *testing.T) {
+	rows := []string{
+		"╭─ Needs you ───────────── −  □  × ╮",
+		"│›◷ Allow Docker network…          │",
+		"│ step 1 › step 2                  │",
+		"│  Approve  F10 More       ? help  │",
+		"╰──────────────────────────────────╯",
+	}
+	s := term.Replay(term.Size{Cols: 40, Rows: 8}, []byte("\r\n"+strings.Join(rows, "\r\n")))
+	w, ok := Find(s, "Needs you")
+	if !ok {
+		t.Fatal("no window")
+	}
+	if got := w.SelectedRows(s); !slices.Equal(got, []string{"◷ Allow Docker network…"}) {
+		t.Errorf("selected %q", got)
+	}
+	if len(w.Truncated(s)) != 1 || !w.HelpHint(s) || !w.Overflow(s) {
+		t.Errorf("truncated %q help %t overflow %t", w.Truncated(s), w.HelpHint(s), w.Overflow(s))
+	}
+	if !strings.Contains(strings.Join(Faults(s, w), ";"), "cramped") {
+		t.Errorf("faults %q", Faults(s, w))
+	}
+	if SizeClass(160, 48) != Wide || SizeClass(120, 36) != Standard || SizeClass(80, 24) != Compact || SizeClass(160, 23) != Narrow {
+		t.Error("size classes")
+	}
+}
+
+func TestNarrowEmptyBarHasNoTabs(t *testing.T) {
+	bar := " BEE ▾  F1 Start                      Desktop 1 · project ▾"
+	if read := TopBar(term.Replay(term.Size{Cols: 60, Rows: 18}, []byte(bar))); len(read.Tabs) != 0 {
+		t.Errorf("tabs %+v", read.Tabs)
+	}
+}

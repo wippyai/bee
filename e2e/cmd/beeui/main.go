@@ -8,7 +8,8 @@
 //	beeui -s DIR click --text T [--right]
 //	beeui -s DIR resize CxR
 //	beeui -s DIR wait --text T [--gone] [--new] [--timeout D]
-//	beeui -s DIR shot [--crop x,y,w,h] [--grid]
+//	beeui -s DIR shot [--crop x,y,w,h] [--grid] [--annotate]
+//	beeui -s DIR diff BEFORE.json AFTER.json
 //	beeui -s DIR screen
 //	beeui -s DIR stop
 //
@@ -37,6 +38,7 @@ import (
 	"github.com/wippyai/bee/e2e/bee"
 	"github.com/wippyai/bee/e2e/stub"
 	"github.com/wippyai/bee/e2e/term"
+	"github.com/wippyai/bee/e2e/ui"
 )
 
 const socket = "s.sock"
@@ -67,7 +69,7 @@ func run(args []string) error {
 	}
 	args = global.Args()
 	if len(args) == 0 {
-		return errors.New("name a command: start, key, type, paste, click, resize, wait, shot, screen or stop")
+		return errors.New("name a command: start, key, type, paste, click, resize, wait, shot, screen diff or stop")
 	}
 	switch args[0] {
 	case "start":
@@ -299,11 +301,15 @@ func (s *session) handle(q request) (string, error) {
 	case "shot":
 		crop := flags.String("crop", "", "x,y,w,h in cells")
 		grid := flags.Bool("grid", false, "draw cell coordinates")
+		annotate := flags.Bool("annotate", false, "outline and name the bar, windows and dialogs")
 		if err := flags.Parse(q.Args); err != nil {
 			return "", err
 		}
 		frame := d.Screen()
 		opts := term.RenderOptions{Grid: *grid}
+		if *annotate {
+			opts.Outlines = ui.Regions(frame)
+		}
 		if *crop != "" {
 			var x, y, w, h int
 			if _, err := fmt.Sscanf(*crop, "%d,%d,%d,%d", &x, &y, &w, &h); err != nil {
@@ -322,6 +328,24 @@ func (s *session) handle(q request) (string, error) {
 			out += "\nmissing glyphs: " + files.Missing
 		}
 		return out, nil
+	case "diff":
+		if len(q.Args) != 2 {
+			return "", errors.New("diff takes BEFORE.json AFTER.json")
+		}
+		var frames [2]term.Snapshot
+		for i, path := range q.Args {
+			// The paths name the files as they are outside the namespace.
+			frame, err := term.Read(bee.RunPath(path))
+			if err != nil {
+				return "", err
+			}
+			frames[i] = frame
+		}
+		list, png, err := term.WriteDiff(s.run.Artifacts+"/shots", "diff-"+time.Now().Format("150405.000"), frames[0], frames[1])
+		if err != nil {
+			return "", err
+		}
+		return bee.HostPath(list) + "\n" + bee.HostPath(png), nil
 	case "screen":
 		return d.Screen().Redacted().Text(), nil
 	case "stop":

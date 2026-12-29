@@ -140,3 +140,11 @@ func HostPath(path string) string {
 	}
 	return path
 }
+
+// RunPath is the inverse of HostPath.
+func RunPath(path string) string {
+	if rest, ok := strings.CutPrefix(path, os.Getenv(hostEnv)); ok && isolated() {
+		return neutralRuns + rest
+	}
+	return path
+}

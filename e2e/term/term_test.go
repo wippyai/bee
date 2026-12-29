@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -474,8 +475,8 @@ func TestWriteAndCrop(t *testing.T) {
 	if crop.Cols != 5 || crop.Rows != 2 || crop.Row(0) != "BEE ▾" || crop.Cursor.Visible {
 		t.Errorf("crop %dx%d %q %+v", crop.Cols, crop.Rows, crop.Row(0), crop.Cursor)
 	}
-	sheet := ContactSheet([]Tile{{Label: "one", Frame: frame}, {Label: "two", Frame: crop}})
-	if sheet.Bounds().Empty() {
+	sheets := ContactSheets([]Tile{{Label: "one", Frame: frame}, {Label: "two", Frame: crop}})
+	if len(sheets) != 1 || sheets[0].Bounds().Empty() {
 		t.Error("empty contact sheet")
 	}
 }
@@ -506,5 +507,41 @@ func TestRedactionKeepsUnwrappedRowsApart(t *testing.T) {
 	shown := Replay(Size{Cols: 40, Rows: 3}, []byte("the token\r\nnext row")).Redacted().Text()
 	if !strings.Contains(shown, "next row") {
 		t.Errorf("a short row is chained to the next:\n%s", shown)
+	}
+}
+
+func TestDiffListsChangedCells(t *testing.T) {
+	before := Replay(Size{Cols: 10, Rows: 3}, []byte("abc\r\nxyz"))
+	after := Replay(Size{Cols: 10, Rows: 3}, []byte("aBC\r\nxyZ"))
+	changes := Diff(before, after)
+	var at []Point
+	for _, c := range changes {
+		at = append(at, c.At)
+	}
+	if want := []Point{{1, 0}, {2, 0}, {2, 1}}; !slices.Equal(at, want) {
+		t.Fatalf("changes at %v, want %v", at, want)
+	}
+	if want := []Rect{{X: 1, Y: 0, W: 2, H: 1}, {X: 2, Y: 1, W: 1, H: 1}}; !slices.Equal(ChangedRects(changes), want) {
+		t.Errorf("rects %v, want %v", ChangedRects(changes), want)
+	}
+	if len(Diff(before, before)) != 0 {
+		t.Error("a frame differs from itself")
+	}
+}
+
+func TestContactSheetsKeepEachPageWithinTheBound(t *testing.T) {
+	frame := Replay(Size{Cols: 150, Rows: 42}, []byte("hello"))
+	tiles := make([]Tile, 9)
+	for i := range tiles {
+		tiles[i] = Tile{Label: "frame", Frame: frame}
+	}
+	pages := ContactSheets(tiles)
+	if len(pages) < 2 {
+		t.Fatalf("nine frames of 150x42 make %d page", len(pages))
+	}
+	for _, page := range pages {
+		if size := page.Bounds().Size(); size.X > sheetBound || size.Y > sheetBound {
+			t.Errorf("a page is %v", size)
+		}
 	}
 }

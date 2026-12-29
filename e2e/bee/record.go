@@ -34,7 +34,7 @@ type Manifest struct {
 	Frames []Entry `json:"frames"`
 	// Timings are reported and asserted nowhere.
 	Timings []Timing `json:"timings,omitempty"`
-	Sheet   string   `json:"sheet,omitempty"`
+	Sheets  []string `json:"sheets,omitempty"`
 }
 
 // Timing is one measured duration.
@@ -48,12 +48,14 @@ type Recorder struct {
 	mu       sync.Mutex
 	dir      string
 	manifest Manifest
-	tiles    []term.Tile
+	phase    string
+	groups   []string
+	tiles    map[string][]term.Tile
 	last     time.Time
 }
 
 func newRecorder(dir, name, binary string) *Recorder {
-	return &Recorder{dir: dir, last: time.Now(),
+	return &Recorder{dir: dir, last: time.Now(), tiles: map[string][]term.Tile{},
 		manifest: Manifest{Name: name, Binary: binary, Term: "TERM=xterm-256color COLORTERM=truecolor LANG=C.UTF-8"}}
 }
 
@@ -87,7 +89,11 @@ func (r *Recorder) Frame(action string, s term.Snapshot, failure error) (Entry, 
 	if entry.Failed {
 		label = "FAIL " + label
 	}
-	r.tiles = append(r.tiles, term.Tile{Label: label, Frame: s})
+	group := slug(strings.TrimSpace(r.phase + " " + entry.Size))
+	if _, ok := r.tiles[group]; !ok {
+		r.groups = append(r.groups, group)
+	}
+	r.tiles[group] = append(r.tiles[group], term.Tile{Label: label, Frame: s})
 	return entry, errors.Join(err, r.write())
 }
 
@@ -100,6 +106,14 @@ func (r *Recorder) relative(f term.Files) term.Files {
 		}
 	}
 	return f
+}
+
+// Phase names the part of the journey the following frames belong to. A
+// contact sheet holds the frames of one phase at one size.
+func (r *Recorder) Phase(name string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.phase = name
 }
 
 // Ring writes the frames that precede a failure.
@@ -127,14 +141,18 @@ func (r *Recorder) write() error {
 	return os.WriteFile(filepath.Join(r.dir, "manifest.json"), append(raw, '\n'), 0o644)
 }
 
-// Finish writes the contact sheet and the manifest.
+// Finish writes the contact sheets and the manifest.
 func (r *Recorder) Finish() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if len(r.tiles) > 0 {
-		r.manifest.Sheet = filepath.Join(r.dir, "sheet.png")
-		if err := term.WritePNG(r.manifest.Sheet, term.ContactSheet(r.tiles)); err != nil {
-			return err
+	r.manifest.Sheets = nil
+	for _, group := range r.groups {
+		for i, page := range term.ContactSheets(r.tiles[group]) {
+			name := fmt.Sprintf("sheet-%s-%d.png", group, i+1)
+			if err := term.WritePNG(filepath.Join(r.dir, name), page); err != nil {
+				return err
+			}
+			r.manifest.Sheets = append(r.manifest.Sheets, name)
 		}
 	}
 	return r.write()

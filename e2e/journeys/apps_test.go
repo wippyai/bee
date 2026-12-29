@@ -10,7 +10,11 @@ import (
 	"github.com/wippyai/bee/e2e/ui"
 )
 
-var atlasSizes = []term.Size{{Cols: 100, Rows: 30}, {Cols: 150, Rows: 42}, {Cols: 220, Rows: 60}}
+// The sizes cover every size class of the display: 80x24 is the smallest that
+// holds a compact window, and 60x18 is narrow, below every breakpoint. The
+// product defines no smaller minimum and no notice for a small terminal.
+var atlasSizes = []term.Size{{Cols: 100, Rows: 30}, {Cols: 150, Rows: 42}, {Cols: 220, Rows: 60},
+	{Cols: 80, Rows: 24}, {Cols: 60, Rows: 18}}
 
 // resize waits for the desktop the product draws at the new size.
 func (j *journey) resize(t *testing.T, d *bee.Display, size term.Size) {

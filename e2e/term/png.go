@@ -37,6 +37,7 @@ var (
 	defaultBg = color.RGBA{0x10, 0x12, 0x16, 0xff}
 	rulerFg   = color.RGBA{0x8a, 0x91, 0x9c, 0xff}
 	gridLine  = color.RGBA{0xff, 0x40, 0xa0, 0xff}
+	markColor = color.RGBA{0xff, 0xd0, 0x20, 0xff}
 )
 
 // Image is a rendered frame.
@@ -48,6 +49,14 @@ type RenderOptions struct {
 	// Origin is the cell position of the frame's first cell, for a crop.
 	Grid   bool
 	Origin Point
+	// Outlines frames rectangles of cells and names those that have a name.
+	Outlines []Outline
+}
+
+// Outline is a rectangle of cells outlined on a PNG.
+type Outline struct {
+	Rect Rect
+	Name string
 }
 
 type typeface struct {
@@ -131,11 +140,31 @@ func Render(s Snapshot, opts RenderOptions) (Image, []rune) {
 		}
 	}
 	drawCursor(img, offset, s)
+	drawOutlines(img, offset, opts)
 	if opts.Grid {
 		drawGrid(img, offset, s, opts.Origin)
 	}
 	slices.Sort(missing)
 	return img, slices.Compact(missing)
+}
+
+// drawOutlines draws each outline and its name in a tag on its top edge.
+func drawOutlines(img *image.RGBA, offset image.Point, opts RenderOptions) {
+	face := faces()[1].face
+	for _, mark := range opts.Outlines {
+		at := offset.Add(image.Pt((mark.Rect.X-opts.Origin.X)*cellW, (mark.Rect.Y-opts.Origin.Y)*cellH))
+		box := image.Rectangle{Min: at, Max: at.Add(image.Pt(mark.Rect.W*cellW, mark.Rect.H*cellH))}
+		outline(img, box, markColor)
+		outline(img, box.Inset(1), markColor)
+		if mark.Name == "" {
+			continue
+		}
+		d := font.Drawer{Src: image.NewUniform(defaultBg), Face: face}
+		tag := image.Rectangle{Min: at, Max: at.Add(image.Pt(d.MeasureString(mark.Name).Ceil()+6, cellH))}
+		fill(img, tag, markColor)
+		d.Dst, d.Dot = img, fixed.P(tag.Min.X+3, tag.Min.Y+baseline)
+		d.DrawString(mark.Name)
+	}
 }
 
 func drawCell(img *image.RGBA, box image.Rectangle, cell Cell, fg, bg color.RGBA) []rune {

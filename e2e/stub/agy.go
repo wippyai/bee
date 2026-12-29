@@ -204,13 +204,23 @@ func (a *agy) turn(prompt string, answer func() string) {
 	a.end(answer())
 }
 
-func (a *agy) line(line string) (exit int, done bool) {
+// instruction is what a prompt asks for: a message Bee delivers asks what
+// follows its heading.
+func instruction(prompt string) string {
+	if heading, rest, ok := strings.Cut(prompt, "\n"); ok && strings.HasPrefix(heading, "[Bee message ") {
+		return rest
+	}
+	return prompt
+}
+
+func (a *agy) line(prompt string) (exit int, done bool) {
+	line := instruction(prompt)
 	word, rest, _ := strings.Cut(line, " ")
 	switch {
 	case a.asking:
 		a.asking = false
 		a.report("working", false)
-		a.end("agy stub answered: " + line)
+		a.end("agy stub answered: " + prompt)
 	case a.busy && line == "done":
 		a.busy = false
 		a.end("agy stub is free")
@@ -221,22 +231,22 @@ func (a *agy) line(line string) (exit int, done bool) {
 		return code, true
 	case line == "busy":
 		a.busy = true
-		a.begin(line)
+		a.begin(prompt)
 		a.say("agy stub busy")
 	case line == "dialog":
 		a.asking = true
-		a.begin(line)
+		a.begin(prompt)
 		a.say("agy stub asks: allow the command? (y/n)")
 		a.report("tool_confirmation", true)
 	case line == "tools":
-		a.turn(line, a.tools)
+		a.turn(prompt, a.tools)
 	case word == "call":
 		tool, arguments, _ := strings.Cut(rest, " ")
-		a.turn(line, func() string { return a.call(tool, arguments) })
+		a.turn(prompt, func() string { return a.call(tool, arguments) })
 	case word == "propose":
-		a.turn(line, func() string { return a.propose(strings.Fields(rest)) })
+		a.turn(prompt, func() string { return a.propose(strings.Fields(rest)) })
 	default:
-		a.turn(line, func() string { return Reply("agy", line) })
+		a.turn(prompt, func() string { return Reply("agy", prompt) })
 	}
 	return 0, false
 }

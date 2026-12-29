@@ -27,20 +27,26 @@ func (j *journey) startAgy(t *testing.T, d *bee.Display) term.Snapshot {
 // tell types a line into the agy window and waits for what it shows.
 func (j *journey) tell(t *testing.T, d *bee.Display, action, line string, shows ...string) term.Snapshot {
 	t.Helper()
+	j.write(t, d, action, line)
+	return j.do(t, d, action, key(d, "enter"), atPrompt(shows...))
+}
+
+// write types a line into the agy window and waits until it is echoed.
+func (j *journey) write(t *testing.T, d *bee.Display, action, line string) {
+	t.Helper()
 	mark, err := d.Type(line)
 	if err == nil {
-		_, err = d.WaitFor(deadline(t), ui.WindowShows(agyTitle, "> "+line), term.After(mark))
+		_, err = d.WaitFor(deadline(t), ui.WindowPrints(agyTitle, "> "+line), term.After(mark))
 	}
 	if err != nil {
 		j.check(t, d, action+": type", d.Screen(), err)
 	}
-	return j.do(t, d, action, key(d, "enter"), atPrompt(shows...))
 }
 
-// atPrompt holds when the agy window shows every one of texts and the stub
+// atPrompt holds when the agy window has printed every one of texts and the stub
 // waits at its prompt again, so that what is typed next follows its answer.
 func atPrompt(texts ...string) term.Predicate {
-	shows := ui.WindowShows(agyTitle, texts...)
+	shows := ui.WindowPrints(agyTitle, texts...)
 	return term.Predicate{Name: shows.Name + " at the prompt", Check: func(s term.Snapshot) (bool, string) {
 		ok, observed := shows.Check(s)
 		if !ok {

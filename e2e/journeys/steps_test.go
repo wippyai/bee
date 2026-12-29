@@ -129,3 +129,17 @@ func (j *journey) startOffers(t *testing.T, d *bee.Display, label string, offere
 	j.check(t, d, what, frame, err)
 	j.do(t, d, "close Start", key(d, "esc"), ui.StartClosed())
 }
+
+// expect records a frame against a condition the product ought to meet and
+// lets the journey continue, so that one defect does not hide the steps after
+// it.
+func (j *journey) expect(t *testing.T, action string, frame term.Snapshot, err error) {
+	t.Helper()
+	entry, recordErr := j.run.Record.Frame(action, frame, err)
+	if recordErr != nil {
+		t.Fatalf("record %s: %v", action, recordErr)
+	}
+	if err != nil {
+		t.Errorf("%s: %v\nframe %s", action, err, bee.HostPath(entry.Files.PNG))
+	}
+}

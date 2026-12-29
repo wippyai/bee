@@ -76,7 +76,7 @@ class CIContractTests(unittest.TestCase):
         self.assertNotIn('unittest discover', remote)
         self.assertNotIn('wippy lint', remote)
         self.assertNotIn('verify-prepared', remote)
-        self.assertEqual(next(step['run'] for step in workflow('ci.yml')['jobs']['lint']['steps'] if step.get('name') == 'Python unit tests and corpus'), 'make ci-lint')
+        self.assertEqual(next(step['run'] for step in workflow('ci.yml')['jobs']['lint']['steps'] if step.get('name') == 'Hygiene, corpus and Python tests'), 'make ci-lint')
 
     def test_drivers_module_suites_run_in_their_own_harness_with_the_full_suite(self):
         commands = subprocess.check_output(['make', '--no-print-directory', '-n', 'test-drivers'], cwd=ROOT, text=True)

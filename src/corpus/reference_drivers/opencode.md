@@ -918,10 +918,8 @@ return M
 ## drivers/src/opencode/binding/configure.lua
 
 ```lua
--- MIT. The pure OpenCode configuration contract: the carrier and placement
--- select both this method and its gateway from their pinned host records.
--- OpenCode takes no provider entry: models stay user-configured, so a
--- request naming one is refused rather than rendered.
+-- MIT. The carrier and placement select this method and its gateway from
+-- their pinned host records.
 local configuration = require("configuration")
 local configure_protocol = require("configure_protocol")
 local universal = require("universal")
@@ -1010,8 +1008,7 @@ local bounds = require("bounds")
 local hook_limits = require("hook_limits")
 local M = {}
 type Object = {[string]: unknown}
--- timeout is how long one delivery waits for the hook endpoint: a permission
--- waits for a person, any other event only for the host to record it.
+-- A permission waits for a person; other events wait for the host to record them.
 function M.timeout(event: unknown): string
     if event == "PermissionRequest" then return tostring(hook_limits.PERMISSION_SECONDS) .. "s" end
     return "10s"

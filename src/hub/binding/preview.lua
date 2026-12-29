@@ -1,5 +1,5 @@
--- MIT. Read an uninstalled artifact's state and resource files. Native Hub
--- owns artifact verification and the read-only filesystem; Bee exposes reads.
+-- MIT. Reads an uninstalled artifact's state and resources through native Hub,
+-- which verifies it.
 local hub = require("hub")
 local base64 = require("base64")
 local bounds = require("bounds")
@@ -129,8 +129,7 @@ function M.read(operation: string, raw: unknown): (Result?, string?)
     end
     local resource = request.resource
     if not resource then return finish(nil, "package resource is required") end
-    -- This is the native FS returned by hub.Package:fs, not fs.get or a host
-    -- directory. Its lifetime belongs to the package handle closed below.
+    -- The package FS from hub.Package:fs, closed with the handle.
     local filesystem, fs_error = package:fs(resource)
     if not filesystem then return finish(nil, tostring(fs_error)) end
     if operation == "files" then

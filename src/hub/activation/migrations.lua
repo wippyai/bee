@@ -1,7 +1,5 @@
--- MIT. The Hub service supplies a measured registry snapshot, its migration
--- ledger reader, and the public migration runner.  This adapter never discovers
--- arbitrary entries or lets a request name a database: it runs only the
--- snapshot-owned migration IDs admitted by the install plan.
+-- MIT. Runs only the snapshot-owned migration IDs the install plan admits, with
+-- the Hub service's snapshot, ledger reader and runner.
 local bounds = require("bounds")
 local limits = require("limits")
 local M = {}
@@ -17,9 +15,8 @@ type DatabaseRunner = {
 type Runner = {setup: (string) -> (DatabaseRunner?, string?)}
 type Source = {
     entries: {Entry},
-    -- Captured from the target database before execution.  An empty runner
-    -- result proves nothing; only this ledger evidence makes an up/down a
-    -- harmless idempotent skip.
+    -- Only ledger evidence from the target database makes an up or down an idempotent
+    -- skip.
     is_applied: (string, string) -> (boolean?, string?),
     runner: Runner,
 }
@@ -134,7 +131,7 @@ local function plan(source: Source, request: Request): ({Planned}?, string?)
             or entry.meta.target_db == "" or #entry.meta.target_db > 256 or not migration_timestamp then
             return nil, "entry is not a complete migration: " .. id
         end
-        -- This is registry ownership, never package-authored metadata.
+        -- Registry ownership, not package metadata.
         local owner = type(entry.registry) == "table" and entry.registry.owner or nil
         if type(owner) ~= "string" or not admitted[owner] then
             return nil, "migration owner is outside the approved components: " .. id

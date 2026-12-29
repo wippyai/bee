@@ -1,4 +1,4 @@
--- MIT. Test association by registry ownership and explicit application metadata.
+-- MIT. Test association by registry ownership and application metadata.
 local bounds = require("bounds")
 local seam = require("seam")
 local M = {}

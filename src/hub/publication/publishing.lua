@@ -1,9 +1,6 @@
--- MIT. A person-approved Hub publication request: the agent names a package,
--- the worker seals its source tree into one .wapp file, and one approval
--- carries the module, version, pack digest and visibility the person decides
--- on. The approved pack digest is the only authority to upload that file.
--- Pure: nothing here calls the Hub, the approval owner, the credential
--- broker or the registry.
+-- MIT. A person-approved publication: the worker seals the source into a .wapp
+-- and the approval carries module, version, digest and visibility. Only the
+-- approved digest uploads. Pure.
 local bounds = require("bounds")
 local canonical = require("canonical")
 local semver = require("semver")
@@ -29,9 +26,7 @@ local function source_path(value: unknown): string?
     return path
 end
 
--- decode: the agent's wire shape. A publication names the exact component,
--- version and visibility plus the locked source tree the host admits. The
--- tree holds the lock the pack selects the component from.
+-- Component, version, visibility and admitted locked source tree.
 function M.decode(raw: unknown): (Decoded?, string?)
     local value = bounds.object(raw)
     if not value then return nil, "publication request must be an object" end
@@ -72,16 +67,13 @@ local function measured_value(value: unknown): (Measured?, string?)
         visibility = visibility, organization = organization, source = source}, nil
 end
 
--- plan_digest: the measurement binding module, version, sealed pack digest,
--- visibility, organization and source. The approval carries it; the worker
--- uploads only the staged file that hashes to it.
+-- Binds module, version, pack digest, visibility, organization and source.
 function M.plan_digest(raw: unknown): string?
     local measured, _ = measured_value(raw)
     return measured and (canonical.digest(measured)) or nil
 end
 
--- proposal: the exact approval body for measured bytes. The person sees the
--- module, version, pack digest, visibility, organization and source.
+-- The approval body of measured bytes.
 function M.proposal(raw: unknown, context: Context): (Object?, string?, string?)
     local measured, measured_error = measured_value(raw)
     if not measured then return nil, nil, measured_error end
@@ -98,9 +90,7 @@ end
 
 function M.idempotency_key(context: Context, digest: string): string? return approved.idempotency_key("hub-publish", context, digest) end
 
--- verify: the approval the agent names must be its own request for this
--- thread and attempt under the host policy. The publication fields and
--- digest come from the recorded proposal, never from the agent.
+-- The approval must be the agent's own for this thread and attempt.
 function M.verify(view_raw: unknown, subject: string, workspace_id: string, policy: string,
     context: Context): (Verified?, string?)
     local payload, digest, refused = approved.payload(view_raw, M.REF, "publication", subject, workspace_id, policy, context)

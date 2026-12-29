@@ -1,4 +1,4 @@
--- MIT. Plans associated application tests and records authenticated runs.
+-- MIT. Plans application tests and records authenticated runs.
 local demand = require("demand")
 local registry = require("registry")
 local uuid = require("uuid")

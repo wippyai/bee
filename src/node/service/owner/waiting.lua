@@ -1,14 +1,11 @@
--- MIT. A request an app instance asked for and waits on marks that
--- instance's window with the review banner while the request is pending.
+-- MIT. A pending request an instance waits on marks its window with a banner.
 local bounds = require("bounds")
 local principal = require("principal")
 local part_handover = require("part_handover")
 local M = {}
 type Instance = part_handover.Instance
 
--- mark applies request to instances: a requested pending request marks the
--- instance that asked for it under title, and a settled one clears every
--- mark that names it. It returns the ids whose mark changed.
+-- Returns ids whose mark changed.
 function M.mark(instances: {[string]: Instance}, workspace_id: string, request: {[string]: unknown}, title: string?): {string}
     local changed: {string} = {}
     local approval_id = bounds.id(request.approval_id)

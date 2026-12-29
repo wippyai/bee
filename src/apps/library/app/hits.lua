@@ -1,6 +1,4 @@
--- MIT. The Library pointer and key actions: what a row, a button or a key
--- does on the list, version, package and platform screens, routed from the
--- hit a click lands on.
+-- MIT. Library pointer and key actions routed from the hit of a click.
 local client = require("client")
 local confirmation = require("confirmation")
 local model = require("model")
@@ -31,7 +29,6 @@ function M.new(ctx: session.Session, base: session.Base, actions: delivery_actio
     local update_bee, update_package, remove_package = flow.update_bee, flow.update_package, flow.remove_package
     local operation_history, check_status, open_hub_confirmation = flow.operation_history, flow.check_status, flow.open_hub_confirmation
     local confirm, cancel_confirmation, finish_editor, begin_editor, edit_requirement = flow.confirm, flow.cancel_confirmation, flow.finish_editor, flow.begin_editor, flow.edit_requirement
-    -- The row a click or key acts on, activated by its origin.
     local function open_row(row: model.Row)
         if row.kind == "platform" then
             model.show_platform(state, true); ui.offset = 0; changed()
@@ -218,9 +215,8 @@ function M.new(ctx: session.Session, base: session.Base, actions: delivery_actio
         elseif kind == "install" or kind == "update" or kind == "uninstall" then
             if kind == "update" and hubs.selected == "bee/bee" then update_bee(); return end
             ui.content.open = false; hub.set_action(hubs, kind); hub.show_requirements(hubs, false); ui.reading = false; ui.offset = 0; invalidate()
-            -- Updating an existing root must use its current typed values. Read
-            -- the authoritative inventory on demand; the normal read generation
-            -- fence prevents a late snapshot from replacing newer user edits.
+            -- An update uses the root's current typed values, read on demand; the read
+            -- generation fence keeps newer user edits.
             if kind == "update" then hub.begin_update_hydration(hubs); begin({hub.installed_intent(hubs)}) end
             changed()
         elseif kind == "refresh_plan" then plan()

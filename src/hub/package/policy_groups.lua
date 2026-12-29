@@ -1,6 +1,5 @@
--- MIT. A security policy grants its rules to every actor placed in the groups
--- it joins, and the owner of a group's namespace decides who is placed there.
--- A policy therefore joins only groups in namespaces its own package owns.
+-- MIT. A policy grants to every actor in its groups, so it joins only groups in
+-- its own package's namespaces.
 local M = {}
 
 M.KINDS = {["security.policy"] = true, ["security.policy.expr"] = true} :: {[string]: boolean}
@@ -15,8 +14,7 @@ function M.names(raw: unknown): {string}
     return result
 end
 
--- groups qualifies each group a policy joins as the runtime does: a name with
--- no namespace before its first colon takes the policy's namespace.
+-- Qualifies an unqualified group with the policy's namespace.
 function M.groups(id: string, data: unknown): {string}
     local namespace = id:match("^([^:]*):") or ""
     local result: {string} = {}
@@ -29,8 +27,7 @@ function M.groups(id: string, data: unknown): {string}
     return result
 end
 
--- refusal names the first group whose namespace `owns` does not attribute to
--- the policy's own package.
+-- Names the first group outside the package's namespaces.
 function M.refusal(id: string, groups: {string}, owns: (string) -> boolean): string?
     for _, group in ipairs(groups) do
         if not owns(group:match("^([^:]*):") or "") then

@@ -1,9 +1,7 @@
 -- SPDX-License-Identifier: MIT
--- The supervisor's services without their error text, which can quote a
--- credential. The function holds the supervisor read, so the app that lists
--- them never does: a row's details only says that the supervisor reports some.
--- Calling it takes bee.processes.services, which the Processes app holds: the
--- right to call functions alone lists nothing.
+-- Supervisor services without error text, which can quote credentials. The
+-- function holds the supervisor read so the app never does; calling it needs
+-- bee.processes.services.
 local system = require("system")
 local security = require("security")
 local M = {}

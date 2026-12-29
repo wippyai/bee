@@ -1,6 +1,5 @@
--- MIT. The Library Hub reads: one read at a time under a generation, so
--- navigation retires what was asked before it and a stale answer never changes
--- the model, and the Hub apply that runs beside the reads.
+-- MIT. Library Hub reads, one at a time under a generation so navigation retires
+-- stale answers, and the Hub apply beside them.
 local funcs = require("funcs")
 local model = require("model")
 local hub = require("hub")
@@ -16,8 +15,6 @@ function M.new(ctx: session.Session, base: session.Base, actions: delivery_actio
     local state, hubs, gov, ui = ctx.state, ctx.hubs, ctx.gov, ctx.ui
     local changed, failure, invalidate, perform = base.changed, base.failure, base.invalidate, base.perform
     local review_hub_now = actions.review_hub_now
-    -- Hub reads run one at a time under a generation: navigation retires what
-    -- was asked before it, and a stale answer never changes the model.
     local function read_operation(intent: hub.Intent): string
         return intent.operation == "status" and intent.expected_digest == nil and "history" or intent.operation
     end
@@ -81,17 +78,13 @@ function M.new(ctx: session.Session, base: session.Base, actions: delivery_actio
             end
         end
     end
-    -- begin asks the Hub. A read replaces what was asked before it; an apply
-    -- runs beside the reads and is never retried by this client.
+    -- A read replaces the previous one; an apply runs beside reads and is sent once.
     local function begin(intents: {hub.Intent}): boolean
         invalidate()
         ctx.reads = intents
         if ctx.reading then
-            -- Keep the stale read alive until its response is consumed. A
-            -- future cancellation is delivered as this app's lifecycle
-            -- cancellation, which would terminate the UI before a queued
-            -- retry can start. The generation fence below still prevents
-            -- the stale response from changing model state.
+            -- The stale read stays alive until consumed, since cancelling its future cancels
+            -- this app's lifecycle; the generation fence drops the answer.
             ctx.reading.retired = true
         else start_next() end
         return true

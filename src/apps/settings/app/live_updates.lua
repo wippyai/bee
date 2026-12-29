@@ -1,4 +1,4 @@
--- MIT. Strict decoder for the read-only Hub update status shown in About.
+-- MIT. Strict decoder of the Hub update status shown in About.
 local bounds = require("bounds")
 local semver = require("semver")
 local M = {}

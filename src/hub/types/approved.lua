@@ -1,6 +1,5 @@
--- MIT. What an approved Hub installation and an approved Hub publication
--- share: the asking attempt, its recorded decision and the effect's outcome.
--- Pure: nothing here calls the Hub, the approval owner or the registry.
+-- MIT. Shared parts of approved installs and publications: attempt, decision and
+-- outcome. Pure.
 local bounds = require("bounds")
 local canonical = require("canonical")
 local M = {}
@@ -13,15 +12,13 @@ function M.component(value: unknown): string?
     return name and name:match("^[a-z0-9][a-z0-9._-]*/[a-z0-9][a-z0-9._-]*$")
 end
 
--- The idempotency key binds the asking gateway attempt to the exact plan, so a
--- retried request replays one approval instead of asking twice.
+-- The key binds attempt and plan, so retries replay one approval.
 function M.idempotency_key(prefix: string, context: Context, digest: string): string?
     local sum = canonical.digest({binding_id = context.binding_id, attempt_id = context.attempt_id, plan_digest = digest})
     return sum and prefix .. ":" .. sum or nil
 end
 
--- payload: the recorded proposal of an approval that is the agent's own
--- request for this thread and attempt under the host policy.
+-- The recorded proposal of the agent's own request for this thread and attempt.
 function M.payload(view_raw: unknown, ref: string, noun: string, subject: string, workspace_id: string, policy: string,
     context: Context): (Object?, string?, string?)
     local view = bounds.object(view_raw)
@@ -43,7 +40,7 @@ function M.payload(view_raw: unknown, ref: string, noun: string, subject: string
     return payload, digest, nil
 end
 
--- The decision the approval owner records, before any effect.
+-- The decision recorded before any effect.
 function M.decision(view_raw: unknown, noun: string): Status
     local view = bounds.object(view_raw) or {}
     if view.state == "pending" then return {status = "pending"} end
@@ -53,9 +50,7 @@ function M.decision(view_raw: unknown, noun: string): Status
     return {status = "refused", code = reason:upper(), message = "the request " .. reason .. " before a decision"}
 end
 
--- status: the effect's reply as the agent's outcome. An uncertain or
--- unavailable effect stays approved so the owner worker can repeat the same
--- digest-bound effect; agent polling only reads status and recorded receipts.
+-- An uncertain effect stays approved for the worker to repeat; polling only reads.
 function M.status(reply_raw: unknown, done: {[string]: boolean}, failed: string): Status
     local reply = bounds.object(reply_raw) or {}
     local receipt = bounds.object(reply.value) or {}
@@ -69,8 +64,7 @@ function M.status(reply_raw: unknown, done: {[string]: boolean}, failed: string)
     return {status = "failed", code = code or "FAILED", state = state, message = message or failed, replayed = replayed}
 end
 
--- effect_result: keep the status receipt the agent needs without copying the
--- effect's own output, such as package definitions, into durable records.
+-- Keeps the status receipt without the effect's output.
 function M.effect_result(reply_raw: unknown, done: {[string]: boolean}): Object
     local outcome = M.status(reply_raw, done, "")
     local applied, message = outcome.status == "applied", outcome.message ~= "" and outcome.message or nil

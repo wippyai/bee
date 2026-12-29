@@ -1,6 +1,5 @@
--- MIT. The Library session: the state one open Library window shares across
--- its input handling, Hub reads and actions, and the worker that runs governed
--- calls one at a time so a delayed owner never blocks the presentation loop.
+-- MIT. One Library window's state across input, Hub reads and the governed-call
+-- worker.
 local channel = require("channel")
 local funcs = require("funcs")
 local confirmation = require("confirmation")
@@ -14,9 +13,7 @@ type Reply = {ok: boolean, code: string?, message: string?, full_message: string
 type Pending = {future: funcs.Future, response: channel.Channel, operation: string, generation: integer, apply: boolean}
 type ReadPending = {future: funcs.Future, response: channel.Channel, operation: string, generation: integer, retired: boolean}
 type Gesture = "enter" | "space" | "click" | "shortcut"
--- Session is the mutable state of one window: the model, the screen's view
--- state, the Hub read queue under its generation, and the busy and gesture
--- flags the worker and the presentation loop agree on.
+-- Model, view state, the Hub read queue and the busy and gesture flags.
 type Session = {
     state: model.State,
     hubs: hub.State,
@@ -37,8 +34,7 @@ type Session = {
     effect_gesture: Gesture,
     visible_rows: integer,
 }
--- Base is what the window's other code calls to repaint, report a failure,
--- retire stale reads and run work on the worker.
+-- Callbacks for repaint, failure, retiring reads and worker work.
 type Work = () -> ()
 type Base = {changed: () -> (), failure: (string) -> (), wake: () -> (), invalidate: () -> (), perform: (Work) -> boolean, background: (Work) -> ()}
 
@@ -82,9 +78,7 @@ function M.new(ctx: Session): Base
     local function perform(operation: () -> ()): boolean
         if ctx.busy then
             ui.status = "Request in progress"
-            -- This branch runs on the presentation loop. The worker may
-            -- already have filled the one-slot wakeup channel, so sending
-            -- here could block the only receiver. Painting needs no wakeup.
+            -- On the presentation loop the one-slot wakeup may be full, so only mark dirty.
             ctx.dirty = true
             return false
         end
@@ -103,8 +97,7 @@ function M.new(ctx: Session): Base
         end)
         return true
     end
-    -- background runs a read without announcing work, so the footer stays still
-    -- while the list follows an install.
+    -- A quiet read while the list follows an install.
     local function background(operation: () -> ())
         if ctx.busy then return end
         ctx.busy = true

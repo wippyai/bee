@@ -10,16 +10,6 @@
     "reason": "Describes an immutable bound, scope, role or host-selected value."
   },
   {
-    "path": "src/hub/binding/backend.lua",
-    "text": "-- MIT. Fixed private execution entry. The facade supplies the caller identity",
-    "reason": "Describes an immutable bound, scope, role or host-selected value."
-  },
-  {
-    "path": "src/hub/binding/facade.lua",
-    "text": "-- MIT. Authorize the public operation before entering the fixed Hub scope.",
-    "reason": "Describes an immutable bound, scope, role or host-selected value."
-  },
-  {
     "path": "src/sync/persist/store.lua",
     "text": "-- MIT. Owner-local ordered feed and projection.  The owner is fixed when a",
     "reason": "Describes an immutable bound, scope, role or host-selected value."

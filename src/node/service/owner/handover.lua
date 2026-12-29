@@ -1,4 +1,4 @@
--- MIT. Node application instance state and handover decoding.
+-- MIT. Instance state and upgrade handover decoding.
 local tty = require("tty")
 local uuid = require("uuid")
 local client = require("client")
@@ -6,16 +6,12 @@ local confirmation = require("confirmation")
 local M = {}
 -- terminal marks an app that renders a terminal emulator, which takes the
 -- theme's terminal page colors.
--- A dialog an app asks the display to show: request_id is the owner's, the
--- app's own id comes back in its answer; closing marks the confirmation an
--- app asked for before it closes.
+-- request_id is the owner's, the app's id returns in the answer; closing marks a
+-- before-close confirmation.
 type Dialog = {request_id: string, client_request_id: string, kind: string, title: string, message: string,
     accept: string, initial: string, closing: boolean, target: {[string]: unknown}?, confirmation: confirmation.Pending?}
--- token is the launch token the app's broker messages carry; negotiate marks
--- an app that answers close requests; closing is the close request it is
--- answering; args are what it was opened with, kept with its checkpoint;
--- request is the agent open request that started it: the agent that asked
--- (opener) and its key, so a retry finds it and only that agent closes it.
+-- token: broker messages; negotiate: answers close; closing: pending close; args
+-- saved with checkpoint; request: opener and key of an agent open.
 type Request = {opener: string, key: string}
 type AppAlias = {stable: string, instance: string, workspace_id: string, definition_id: string}
 type Instance = {review: client.Review?, id: string, app: string, title: string, desktop: string, workspace: string, view: tty.Viewport, pid: string, terminal: boolean,
@@ -27,7 +23,6 @@ type SavedInstance = {review: client.Review?, id: string, app: string, title: st
 type SavedWatcher = {pid: string, desktop: string}
 type UpdateProblem = {app: string, definition: string?, reason: string}
 type Saved = {instances: {SavedInstance}, watchers: {SavedWatcher}, revision: integer, alerts: {client.Alert}, update_problems: {[string]: UpdateProblem}}
--- words are the string arguments an open passed, in order.
 local function words(app_args: {[string]: unknown}): {string}
     local found: {string} = {}
     local given = app_args.arguments
@@ -48,8 +43,7 @@ local function saved_confirmation(value: unknown): (confirmation.Pending?, boole
     return {view = value.view, target = value.target, action = value.action, presentation = value.presentation}, true
 end
 
--- saved_dialog decodes the dialog a predecessor handed over; ok is false when
--- the record is malformed.
+-- ok is false for a malformed record.
 local function saved_dialog(value: unknown): (Dialog?, boolean)
     if value == nil then return nil, true end
     if type(value) ~= "table" or type(value.request_id) ~= "string" or type(value.client_request_id) ~= "string"
@@ -66,14 +60,11 @@ local function saved_dialog(value: unknown): (Dialog?, boolean)
         closing = value.closing, target = target, confirmation = pending}, true
 end
 
--- request decodes an agent request a predecessor handed over.
 function M.request(value: unknown): Request?
     if type(value) ~= "table" or type(value.opener) ~= "string" or type(value.key) ~= "string" then return nil end
     return {opener = value.opener, key = value.key}
 end
 
--- restored is the instance a predecessor handed over as item, reattached to
--- view under alias with its decoded dialog.
 local function restored(item: {[string]: unknown}, view: tty.Viewport, alias: AppAlias, dialog: Dialog?): Instance
     return {review = client.review(item.review), id = tostring(item.id), app = tostring(item.app), title = tostring(item.title),
         desktop = tostring(item.desktop), workspace = type(item.workspace) == "string" and item.workspace or "",
@@ -89,13 +80,11 @@ local function restored(item: {[string]: unknown}, view: tty.Viewport, alias: Ap
         relaunch = item.relaunch == true or nil, alias = alias, request = M.request(item.request)}
 end
 
--- describe is the wire form of an instance.
 local function describe(instance: Instance): {[string]: unknown}
     return {review = instance.review, id = instance.id, app = instance.app, title = instance.title, desktop = instance.desktop, pid = instance.pid, execution_id = instance.execution_id,
         opener = instance.request and instance.request.opener}
 end
 
--- dialog_of is the wire form of an instance's pending dialog.
 local function dialog_of(instance: Instance): {[string]: unknown}?
     local dialog = instance.dialog
     if not dialog then return nil end
@@ -103,9 +92,7 @@ local function dialog_of(instance: Instance): {[string]: unknown}?
         message = dialog.message, accept = dialog.accept, initial = dialog.initial}
 end
 
--- app_instances is the wire form of one app's running instances with the
--- arguments the node keeps for each, so the app's owner can tell which of its
--- windows show what.
+-- Instances of one app with kept arguments, so its owner can tell what they show.
 local function app_instances(instances: {[string]: Instance}, app: string, scope_workspace: string?, allowed_desktops: {[string]: boolean}?): {{[string]: unknown}}
     local found: {{[string]: unknown}} = {}
     for _, instance in pairs(instances) do

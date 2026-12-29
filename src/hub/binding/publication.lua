@@ -1,6 +1,5 @@
--- MIT. Private dependency-root publication using existing registry APIs.
--- The worker serializes Bee Hub operations; other registry writers still
--- require revalidation and can prevent automatic baseline restoration.
+-- MIT. Private dependency-root publication. The worker serializes Bee Hub
+-- operations; other registry writers require revalidation.
 local registry = require("registry")
 local security = require("security")
 local bounds = require("bounds")
@@ -31,13 +30,11 @@ type Receipt = {actor_id: string, digest: string, request_digest: string?, compo
     baseline_revision: integer, message: string, action: string, code: string?, expected_modules: {ExpectedModule}?,
     migration_work: migration_work.Work?, request: {[string]: unknown}?, removal: Removal?, root_id: string?, conversion: inventory.Conversion?, lifecycle_work: lifecycle.Work?, effect_digest: string?,
     bound: {requirements.Parameter}?}
--- The install owner keeps a library's own database.
 local LIBRARY_DATA = "bee.gov:library_data"
 
 local function receipt_id(digest: string): string return "bee.hub.operations:" .. digest end
 local digest = bounds.digest_hex
 
--- library_data asks the install owner about the database of one library.
 local function library_data(request: {[string]: unknown}): ({[string]: unknown}?, string?)
     local raw, call_error = funcs.call(LIBRARY_DATA, request)
     local reply = bounds.object(raw)
@@ -48,8 +45,7 @@ end
 
 local function database_of(component: string): string return admission.library_database(component).id end
 
--- root_parameters is what a published root carries: what was asked for and the
--- values the host binds for the packages it brings in.
+-- A published root carries requested and host-bound parameters.
 local function root_parameters(asked: {requirements.Parameter}, bound: {requirements.Parameter}): {requirements.Parameter}
     local result: {requirements.Parameter}, given: {[string]: boolean} = {}, {}
     for _, parameter in ipairs(asked) do result[#result + 1], given[parameter.name] = parameter, true end
@@ -57,8 +53,7 @@ local function root_parameters(asked: {requirements.Parameter}, bound: {requirem
     return result
 end
 
--- admitted passes a prepared plan whose packages the host admits, with the
--- broad authority they ask for as part of what the person confirms.
+-- Passes a plan of admitted packages; broad authority is confirmed with it.
 local function admitted(prepared: plan.Prepared?, problem: string?): (plan.Prepared?, string?, admission.Refusal?)
     if not prepared then return nil, problem, nil end
     local request = prepared.plan.request
@@ -302,16 +297,14 @@ local function failed_apply(receipt: Receipt, problem: unknown): Result
     return hub_result.failure("FAILED", message, receipt)
 end
 
--- abandoned leaves an unpublished change for recovery with the services it
--- stopped running again on their unchanged definitions.
+-- Leaves an unpublished change for recovery with stopped services restarted.
 local function abandoned(receipt: Receipt, work: lifecycle.Work, message: string): Result
     local down = service_lifecycle.resume(work)
     receipt.state, receipt.message = "recovery_required", down and message .. "; " .. down or message
     return save(receipt)
 end
 
--- unpublished ends a change that failed before its definitions were published:
--- nothing of it is installed, and the services it stopped run again.
+-- A change failing before publication installs nothing and restarts services.
 local function unpublished(receipt: Receipt, work: lifecycle.Work, message: string): Result
     local down = service_lifecycle.resume(work)
     receipt.state, receipt.code = down and "recovery_required" or "failed", "FAILED"
@@ -325,9 +318,8 @@ local function incomplete_removal(receipt: Receipt, message: string): Result
     return save(receipt)
 end
 
--- The receipt exists before any down function executes. Root removal and its
--- published flag commit together, so restart never reruns functions whose
--- definitions or database resource have already been removed.
+-- The receipt precedes down functions; root removal and published flag commit
+-- together, so restarts never rerun them.
 local function remove_with_migrations(receipt: Receipt): Result
     local removal, work, expected = receipt.removal, receipt.migration_work, receipt.expected_modules
     if not removal or not work or not expected then return hub_result.failure("INTERNAL", "missing removal recovery evidence") end
@@ -358,7 +350,7 @@ local function remove_with_migrations(receipt: Receipt): Result
     local result, migration_error = migrations.execute(source, migration_work.command(work, "down"))
     if result then receipt.migration_work = {entries = work.entries, rows = result.rows, databases = work.databases} end
     if migration_error then return incomplete_removal(receipt, migration_error) end
-    -- Recheck after package functions have run, before deleting definitions.
+    -- Rechecks after package functions, before deleting definitions.
     local current, current_error = registry.snapshot()
     if not current then return incomplete_removal(receipt, tostring(current_error)) end
     local observed, observed_error = current:state()
@@ -384,13 +376,12 @@ local function remove_with_migrations(receipt: Receipt): Result
     if not recorded then removal.published = false; return incomplete_removal(receipt, tostring(record_error)) end
     local published, publish_error = changes:apply()
     if not published then return hub_result.failure("UNCERTAIN", tostring(publish_error)) end
-    -- Schema has changed: never restore an earlier registry version here.
+    -- The schema changed, so the registry only moves forward.
     return remove_with_migrations(receipt)
 end
 
--- Work is captured in the publication receipt before any package function
--- runs. After interruption, exact definitions and ledger state are checked
--- again under current host permissions.
+-- Work is recorded before package functions run; recovery rechecks definitions,
+-- ledger and permissions.
 local function complete_services(receipt: Receipt): Result
     local work = receipt.lifecycle_work
     if receipt.state ~= "complete" or not work or #work.services == 0 or work.phase == "ready" then return save(receipt) end
@@ -399,8 +390,7 @@ local function complete_services(receipt: Receipt): Result
         receipt.state, receipt.message = "recovery_required", problem
         return save(receipt)
     end
-    -- The packages are installed; a service that fails belongs to the runtime
-    -- supervisor and its restart policy, and its error is kept for the person.
+    -- Installed services that fail belong to the supervisor; their error is kept.
     local failed = service_lifecycle.start(work)
     if failed then receipt.message = "The packages are installed, but " .. failed
     else
@@ -411,9 +401,7 @@ local function complete_services(receipt: Receipt): Result
     return save(receipt)
 end
 
--- migrate provides the libraries' own databases and runs what each has not run
--- yet, while the definitions that need them are still to be published: a
--- migration that fails leaves nothing of the change installed.
+-- Runs unrun library migrations before publication; a failure installs nothing.
 local function migrate(receipt: Receipt, prepared: plan.Prepared): string?
     if receipt.action == "uninstall" then return nil end
     for _, database in ipairs(prepared.plan.databases) do
@@ -439,8 +427,7 @@ local function reconcile(receipt: Receipt, request: plan.Request): Result
     end
     local state, state_error = snapshot:state()
     if not state then return hub_result.failure("UNAVAILABLE", tostring(state_error)) end
-    -- The complete snapshot carries derived dependency ownership; get() only
-    -- returns the authored entry fields.
+    -- The snapshot carries derived dependency ownership; get() returns authored fields.
     local root = nil
     for _, entry in ipairs(state.entries) do
         if entry.id == root_id then root = entry; break end
@@ -491,9 +478,8 @@ local function effect(displayed: plan.Plan): string?
         databases = displayed.databases, bound = displayed.bound}, 1048576)
     return encoded and hash.sha256(encoded) or nil
 end
--- Native linking supplies the candidate definitions, including host requirement
--- parameters. Publication stages these exact dependency operations again after
--- the services stop and the registry base has been revalidated.
+-- Linking supplies candidate definitions; publication stages these operations
+-- again after services stop and the base is revalidated.
 local function dependency_changes(prepared: plan.Prepared, baseline: registry.Snapshot): (registry.Changes?, string?)
     local request = prepared.plan.request
     local displayed = prepared.plan
@@ -537,8 +523,7 @@ local function dependency_changes(prepared: plan.Prepared, baseline: registry.Sn
         end
     end
     local data: {[string]: unknown} = {component = request.component, version = request.version}
-    -- Empty Lua tables encode as objects; omit the optional native slice when
-    -- no bindings are supplied.
+    -- Empty Lua tables encode as objects, so omit empty bindings.
     local parameters = root_parameters(request.parameters, displayed.bound)
     if #parameters > 0 then data.parameters = parameters end
     local meta: {[string]: unknown} = {}
@@ -663,7 +648,7 @@ local function publish_intent(receipt: Receipt, verified: plan.Prepared?): Resul
     return complete_services(receipt)
 end
 
--- Called only inside the named publication worker after facade authorization.
+-- Runs in the named publication worker after facade authorization.
 function M.apply(raw: unknown, expected: unknown, approved: unknown): Result
     if not security.can("bee.hub.execute", "bee.hub.service:worker") then return hub_result.failure("DENIED", "Hub worker authority required") end
     local measured = digest(expected)
@@ -748,8 +733,7 @@ function M.apply(raw: unknown, expected: unknown, approved: unknown): Result
         if not captured then return hub_result.failure("INVALID", capture_error or "cannot capture migration work") end
         work = captured
     end
-    -- Removing a root can also remove its orphaned dependencies. Check every
-    -- removed owner, not only the root selected in the UI.
+    -- Checks every removed owner, including orphans.
     local removed: {[string]: boolean} = {}
     for _, item in ipairs(displayed.modules) do
         if item.change == "remove" then removed[item.component] = true end
@@ -760,7 +744,7 @@ function M.apply(raw: unknown, expected: unknown, approved: unknown): Result
         local selected: {migrations.Entry} = {}
         for _, entry in ipairs(state.entries) do
             local owner = entry.registry and entry.registry.owner
-            -- What a removed library keeps in its own database stays there.
+            -- A removed library's database data stays.
             if type(owner) == "string" and removed[owner] and entry.meta and entry.meta.type == "migration"
                 and entry.meta.target_db ~= database_of(owner) then
                 selected[#selected + 1] = {id = entry.id, meta = entry.meta, registry = entry.registry}

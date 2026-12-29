@@ -1,7 +1,5 @@
--- MIT. The node workspace catalog operations. Each decodes its request,
--- authorizes the caller for it, then runs the private backend under the
--- node's catalog scope. Apps never hold the node database: the application
--- boundary denies it, and this facade is their only path to workspace rows.
+-- MIT. Node workspace catalog operations: decode, authorize, run the backend under
+-- the catalog scope. Apps reach workspace rows only here.
 local funcs = require("funcs")
 local security = require("security")
 local bounds = require("bounds")

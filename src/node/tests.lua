@@ -1,16 +1,14 @@
--- MIT. The node's application test runs: the request its tests tool makes, the
--- bounds a run keeps within and the reply envelope. The runner service and the
--- facade that authorizes callers share these.
+-- MIT. Application test run request, bounds and reply envelope, shared by runner
+-- and facade.
 local bounds = require("bounds")
 local app_tool_request = require("app_tool_request")
 
 local M = {}
 
--- The runner service holds NAME and takes WAKE messages as hints that a run
--- waits in the node database; a message carries nothing the runner trusts.
+-- The runner's name and wake hint topic.
 M.NAME = "bee.node.tests"
 M.WAKE = "bee.node.tests.wake"
--- UPDATE prefixes the topic one run receives its tests' case events on.
+-- Topic prefix of a run's case events.
 M.UPDATE = "bee.node.tests.update."
 M.DEFAULT_TIMEOUT = "30s"
 M.MAX_TESTS = 64
@@ -23,7 +21,7 @@ type Object = {[string]: unknown}
 type Fault = {code: string, message: string}
 type Reply = {ok: boolean, value: unknown, error: Fault?}
 type Request = {operation: string, application: string?, filter: string?, run_id: string?, node: string?, idempotency_key: string?}
--- Hive names the remote caller of a planned test and the peer node it runs as.
+-- The remote caller and peer of a planned test.
 type Hive = {caller: string, peer: string, service: string, operation: string}
 type Planned = {id: string, suite: string, timeout: string, hive: Hive?}
 type Backend = {operation: string, workspace_id: string, actor_id: string, application: string?, owned: {[string]: boolean},
@@ -40,14 +38,13 @@ function M.succeed(value: unknown): Reply
     return {ok = true, value = value, error = nil}
 end
 
--- truncate bounds one error text and reports whether it was cut.
+-- Returns whether it was cut.
 function M.truncate(text: string): (string, boolean)
     if #text <= M.MAX_ERROR_BYTES then return text, false end
     return text:sub(1, M.MAX_ERROR_BYTES), true
 end
 
--- decode reads a tests tool request: list and run name an application and may
--- narrow its tests by a substring of their ids, status names a run.
+-- list and run name an app with an optional id substring; status names a run.
 function M.decode(raw: unknown): (Request?, string?)
     local value = bounds.object(raw)
     if not value then return nil, "request must be an object" end
@@ -87,7 +84,7 @@ local function hive_of(raw: unknown): (Hive?, string?)
     return {caller = caller, peer = peer, service = service, operation = operation}, nil
 end
 
--- plan reads a stored plan: a dense list of at most MAX_TESTS planned tests.
+-- At most MAX_TESTS.
 function M.plan(raw: unknown): ({Planned}?, string?)
     local rows, rows_error = bounds.dense_list(raw, M.MAX_TESTS, "stored plan")
     if not rows then return nil, tostring(rows_error) end
@@ -111,7 +108,6 @@ function M.plan(raw: unknown): ({Planned}?, string?)
     return planned, nil
 end
 
--- backend_request reads the request the facade hands the test backend.
 function M.backend_request(raw: unknown): (Backend?, string?)
     local value = bounds.object(raw)
     if not value then return nil, "test backend request must be an object" end

@@ -70,11 +70,11 @@ end
 -- child's working folder: a native child runs as the person, whom the state
 -- folder does not exclude.
 type Refusal = {code: string, reason: string}
-local function judged(paths: {string}, names: {string}, mode: "inside" | "tree" | "mask"): Refusal?
+local function judged(paths: {string}, mode: "inside" | "tree" | "mask"): Refusal?
     local answers, answer_error = private_check.answers(paths, mode)
     if not answers then return {code = "UNAVAILABLE", reason = answer_error or "private state check failed"} end
     for index, answer in ipairs(answers) do
-        if not answer.allowed then return {code = "DENIED", reason = "folder " .. names[index] .. ": " .. tostring(answer.reason)} end
+        if not answer.allowed then return {code = "DENIED", reason = "folder " .. paths[index] .. ": " .. tostring(answer.reason)} end
     end
     return nil
 end
@@ -89,9 +89,7 @@ function M.record_folders(request: types.Spec): (string?, string?)
     local session_homes, session_error = own_session_homes(request, own)
     if not session_homes then return "UNAVAILABLE", session_error end
     local held = spec_codec.held(request)
-    local working_paths: {string}, working_names: {string} = {}, {}
-    local exposed_paths: {string}, exposed_names: {string} = {}, {}
-    local mount_paths: {string}, mount_names: {string} = {}, {}
+    local working_paths: {string}, exposed_paths: {string}, mount_paths: {string} = {}, {}, {}
     local container = request.placement_binding.placement_kind == "docker"
     local mounts = container and mounted(request) or {}
     for _, item in ipairs(held) do
@@ -99,21 +97,21 @@ function M.record_folders(request: types.Spec): (string?, string?)
         -- Opening the volume creates Bee's own root.
         if own and place.root_ref == own then fs.get(own) end
         local folder, folder_error = folder_of(place, executor)
-        if not folder then return "DENIED", "folder " .. place.name .. ": " .. tostring(folder_error) end
+        -- The reason names the directory or its root; a place's name is internal.
+        if not folder then return "DENIED", tostring(folder_error) end
         place.folder = folder
         if not session_homes[place] then
             local working = not item.file and place.name == request.launch.working_directory_ref
             if container and not item.file and mounts[place.name] then
-                mount_paths[#mount_paths + 1], mount_names[#mount_names + 1] = folder.path, place.name
+                mount_paths[#mount_paths + 1] = folder.path
             elseif container or working then
-                working_paths[#working_paths + 1], working_names[#working_names + 1] = folder.path, place.name
+                working_paths[#working_paths + 1] = folder.path
             else
-                exposed_paths[#exposed_paths + 1], exposed_names[#exposed_names + 1] = folder.path, place.name
+                exposed_paths[#exposed_paths + 1] = folder.path
             end
         end
     end
-    local refusal = judged(working_paths, working_names, "inside") or judged(exposed_paths, exposed_names, "tree")
-        or judged(mount_paths, mount_names, "mask")
+    local refusal = judged(working_paths, "inside") or judged(exposed_paths, "tree") or judged(mount_paths, "mask")
     if refusal then return refusal.code, refusal.reason end
     return nil, nil
 end
@@ -127,8 +125,9 @@ function M.folders_changed(request: types.Spec): string?
     for _, item in ipairs(held) do
         local place = item.place
         local recorded, current = place.folder, folder_of(place, executor)
-        if not recorded or not current or recorded.path ~= current.path or recorded.dev ~= current.dev or recorded.ino ~= current.ino then
-            return "folder " .. place.name .. " was replaced after this launch was admitted; start again to use the folder that is there now"
+        if not recorded then return "a folder of this launch was never recorded; start again" end
+        if not current or recorded.path ~= current.path or recorded.dev ~= current.dev or recorded.ino ~= current.ino then
+            return "folder " .. recorded.path .. " was replaced after this launch was admitted; start again to use the folder that is there now"
         end
     end
     return nil

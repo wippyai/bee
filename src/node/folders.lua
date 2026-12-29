@@ -169,7 +169,7 @@ function M.place(root_ref: string, subpath: string, name: string, access: Access
     local directory, code, refused = M.admit(placed, access)
     if not directory then return nil, code, refused end
     local own = private(placed, directory, within, name)
-    if own then return nil, "DENIED", "folder " .. name .. ": " .. own end
+    if own then return nil, "DENIED", "folder " .. joined(directory, within) .. ": " .. own end
     return {root_ref = placed, subpath = within, access = access}, nil, nil
 end
 local function decode(raw: unknown): Named?
@@ -192,15 +192,16 @@ function M.names(db: Store, workspace: string): ({Named}?, string?)
 end
 -- Renames keep running agents' grants.
 function M.define(db: Store, named: Named): (string?, string?)
-    if bounds.subpath(named.subpath) ~= named.subpath then return "INVALID", "folder " .. named.name .. " must be a plain path inside its root" end
+    if bounds.subpath(named.subpath) ~= named.subpath then return "INVALID", "folder " .. named.subpath .. " must be a plain path inside its root" end
     local directory, code, refused = M.admit(named.root_ref, named.access)
     if not directory then return code, refused end
+    local path = joined(directory, named.subpath)
     local own = private(named.root_ref, directory, named.subpath, named.name)
-    if own then return "DENIED", "folder " .. named.name .. ": " .. own end
+    if own then return "DENIED", "folder " .. path .. ": " .. own end
     local _, err = db:execute([[INSERT INTO bee_node_folders (workspace_id, name, root_ref, subpath, access) VALUES (?, ?, ?, ?, ?)
         ON CONFLICT(workspace_id, name) DO UPDATE SET root_ref = excluded.root_ref, subpath = excluded.subpath, access = excluded.access]],
         {named.workspace_id, named.name, named.root_ref, named.subpath, named.access})
-    if err then return "STORAGE", "record folder name " .. named.name end
+    if err then return "STORAGE", "record folder " .. path end
     return nil, nil
 end
 -- The named folder narrowed to the request while admitted.

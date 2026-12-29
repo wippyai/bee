@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -37,6 +38,17 @@ func repeatedFolder(frame term.Snapshot) error {
 			return fmt.Errorf("the refusal lists %q twice", folder)
 		}
 		seen[folder] = true
+	}
+	return nil
+}
+
+// internalFolder is a name Bee gives a folder for itself.
+var internalFolder = regexp.MustCompile(`folder-[0-9a-f]{6,}`)
+
+// inPersonTerms refuses a frame that names a folder by Bee's own name for it.
+func inPersonTerms(frame term.Snapshot) error {
+	if name := internalFolder.FindString(ui.Flow(frame)); name != "" {
+		return fmt.Errorf("the screen names a folder %q", name)
 	}
 	return nil
 }
@@ -86,14 +98,17 @@ func TestAgentsTalk(t *testing.T) {
 	j.run.Record.Phase("missing")
 	j.tell(t, d, "start work in a missing folder", openCall("session_run", "bee.env:project_root", "nowhere", "nowhere", `"input":"hi",`),
 		"session_run ok")
-	j.tell(t, d, "the wait returns the failure", `call session_await {"subject":"$work","timeout_ms":60000}`,
+	failed := j.tell(t, d, "the wait returns the failure", `call session_await {"subject":"$work","timeout_ms":60000}`,
 		`"code":"START_FAILED"`, `"outcome":"failed"`, "cannot resolve directory")
+	j.expect(t, "the sender reads the folder's path", failed, inPersonTerms(failed))
 	j.see(t, d, "the bar reports a failure", term.HasText("! Failure"))
 	j.openApp(t, d, "Agents", "3 sessions")
-	j.see(t, d, "the row shows the failure", ui.RowShows("Agents", "✗"))
+	row := j.see(t, d, "the row shows the failure", ui.RowShows("Agents", "✗"))
+	j.expect(t, "the row names the folder by its path", row, inPersonTerms(row))
 	j.closeWindow(t, d)
-	j.do(t, d, "Recent failures lists it", choose(t, d, "Recent failures"), term.Where("the failure entry", func(s term.Snapshot) bool {
+	listed := j.do(t, d, "Recent failures lists it", choose(t, d, "Recent failures"), term.Where("the failure entry", func(s term.Snapshot) bool {
 		failures, open := ui.RecentFailures(s)
 		return open && failures.Count > 0 && strings.Contains(strings.Join(failures.Lines, " "), "nowhere")
 	}))
+	j.expect(t, "the failure names the folder by its path", listed, inPersonTerms(listed))
 }

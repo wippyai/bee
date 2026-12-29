@@ -119,7 +119,7 @@ function M.run(plan: resolution.Plan, workspace: string, workdir: part_request.W
     if not db then return nil, fail("STORAGE", open_error or "open node store") end
     for _, place in ipairs(places) do
         local code, refused = folders.define(db, {workspace_id = workspace, name = place.name, root_ref = place.root_ref, subpath = place.subpath, access = "write"})
-        if code then db:release(); return nil, fail(code, refused or "name folder " .. place.name) end
+        if code then db:release(); return nil, fail(code, refused or "a folder of this start could not be recorded") end
     end
     db:release()
     local untrusted = M.consent(plan, workspace, work, false)

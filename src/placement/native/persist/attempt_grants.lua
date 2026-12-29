@@ -31,7 +31,7 @@ function M.write(tx: sql.Transaction, spec: types.Spec): (string?, string?)
             actor = spec.owner_id, subject = {principal_id = spec.owner_id, audience = spec.attempt_id},
             scope = {type = "folder", parameters = {name = place.name, root_ref = place.root_ref, subpath = place.subpath, access = place.access, directory = directory}},
             terms = {kind = "attempt"}, metadata = {attempt_id = spec.attempt_id, title = spec.title}, kind = "host_policy", source = "start", parent = file and parent or nil, now = now})
-        if not grant then return "DENIED", grant_error or "folder " .. place.name .. " was not granted" end
+        if not grant then return "DENIED", grant_error or "folder " .. directory .. " was not granted" end
     end
     return nil, nil
 end

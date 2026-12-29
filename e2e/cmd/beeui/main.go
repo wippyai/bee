@@ -7,12 +7,14 @@
 //	beeui -s DIR click X Y [--right]
 //	beeui -s DIR click --text T [--right]
 //	beeui -s DIR resize CxR
-//	beeui -s DIR wait --text T [--gone] [--timeout D]
+//	beeui -s DIR wait --text T [--gone] [--new] [--timeout D]
 //	beeui -s DIR shot [--crop x,y,w,h] [--grid]
 //	beeui -s DIR screen
 //	beeui -s DIR stop
 //
-// The session directory may also be named by BEEUI_SESSION.
+// wait --new requires the condition to come to hold after the last input, so
+// that what was already on screen does not pass. The session directory may also
+// be named by BEEUI_SESSION.
 package main
 
 import (
@@ -141,6 +143,8 @@ func parseSize(s string) (term.Size, error) {
 type session struct {
 	run     *bee.Run
 	display *bee.Display
+	// sent is the mark of the last input.
+	sent term.Mark
 }
 
 func serve(args []string) error {
@@ -177,7 +181,7 @@ func serve(args []string) error {
 	if err != nil {
 		return err
 	}
-	s := &session{run: r, display: display}
+	s := &session{run: r, display: display, sent: display.Mark()}
 	fmt.Println("session", r.Dir)
 	for {
 		conn, err := listener.Accept()
@@ -202,20 +206,25 @@ func serve(args []string) error {
 	}
 }
 
+// input keeps the mark of an input that was sent.
+func (s *session) input(mark term.Mark, err error) (string, error) {
+	if err == nil {
+		s.sent = mark
+	}
+	return "", err
+}
+
 func (s *session) handle(q request) (string, error) {
 	d := s.display
 	flags := flag.NewFlagSet(q.Command, flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	switch q.Command {
 	case "key":
-		_, err := d.Key(q.Args...)
-		return "", err
+		return s.input(d.Key(q.Args...))
 	case "type":
-		_, err := d.Type(strings.Join(q.Args, " "))
-		return "", err
+		return s.input(d.Type(strings.Join(q.Args, " ")))
 	case "paste":
-		_, err := d.Paste(strings.Join(q.Args, " "))
-		return "", err
+		return s.input(d.Paste(strings.Join(q.Args, " ")))
 	case "click":
 		label := flags.String("text", "", "click the first occurrence of this text")
 		right := flags.Bool("right", false, "press the right button")
@@ -250,8 +259,7 @@ func (s *session) handle(q request) (string, error) {
 		if *right {
 			button = term.Right
 		}
-		_, err := d.Click(at, button)
-		return "", err
+		return s.input(d.Click(at, button))
 	case "resize":
 		if len(q.Args) != 1 {
 			return "", errors.New("resize takes CxR")
@@ -260,11 +268,11 @@ func (s *session) handle(q request) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		_, err = d.Resize(size)
-		return "", err
+		return s.input(d.Resize(size))
 	case "wait":
 		text := flags.String("text", "", "text to wait for")
 		gone := flags.Bool("gone", false, "wait for the text to leave")
+		fresh := flags.Bool("new", false, "require it to come to hold after the last input")
 		timeout := flags.Duration("timeout", 30*time.Second, "deadline")
 		if err := flags.Parse(q.Args); err != nil {
 			return "", err
@@ -278,7 +286,11 @@ func (s *session) handle(q request) (string, error) {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 		defer cancel()
-		_, err := d.WaitFor(ctx, predicate)
+		var options []term.WaitOption
+		if *fresh {
+			options = append(options, term.Transition(s.sent))
+		}
+		_, err := d.WaitFor(ctx, predicate, options...)
 		return "", err
 	case "shot":
 		crop := flags.String("crop", "", "x,y,w,h in cells")

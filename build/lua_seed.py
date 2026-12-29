@@ -49,7 +49,7 @@ def source_metadata(entry, directory=None):
 
 def application_sources(root, directories=None):
     sources = {}
-    for index in (index for directory in (directories or [root / 'src', *sorted((root / 'modules').glob('*/src'))]) for index in directory.rglob('_index.yaml')):
+    for index in (index for directory in (directories or [root / 'src']) for index in directory.rglob('_index.yaml')):
         document = yaml.safe_load(index.read_text())
         for entry in document.get('entries', []):
             if entry.get('kind') not in LUA_KINDS:

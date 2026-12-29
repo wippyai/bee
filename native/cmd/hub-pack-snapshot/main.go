@@ -1,6 +1,9 @@
-//go:build ignore
+// SPDX-License-Identifier: MIT
 
-// Run from the pinned runtime module: go run /path/to/bee/tests/fixtures/hub_pack_fixture.go pack.wapp > tests/fixtures/hub/root_pack.json.gz
+// Command hub-pack-snapshot writes the Hub inspection snapshot of a published
+// pack to stdout. From native/:
+//
+//	go run ./cmd/hub-pack-snapshot pack.wapp > ../tests/fixtures/hub/root_pack.json.gz
 package main
 
 import (

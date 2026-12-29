@@ -7,6 +7,8 @@ import sys
 
 import yaml
 
+from build import composition
+
 ROOT = Path(__file__).resolve().parents[2]
 TESTS = ROOT / "tests"
 COMPOSITION = TESTS / ".wippy/composition"
@@ -19,7 +21,7 @@ STATE = TESTS / ".wippy"
 
 def host_environment():
     """The unit host facts, with the Claude fixture as the installed claude."""
-    document = yaml.safe_load((TESTS / "fixtures/harness/host.yaml").read_text())
+    document = yaml.safe_load((ROOT / composition.HOST).read_text())
     environment = next(entry for entry in document["entries"] if entry["name"] == "environment")
     environment["data"]["values"]["claude"] = str(TESTS / "fixtures/harness/bin/claude")
     environment["data"]["values"]["opencode"] = str(TESTS / "fixtures/harness/bin/opencode")
@@ -31,8 +33,8 @@ def host_environment():
 
 def compose_packages():
     """Expand the immutable published package snapshots for the Lua inspection suites."""
-    for name in ("root_pack", "libraries"):
-        encoded = gzip.decompress((TESTS / f"fixtures/hub/{name}.json.gz").read_bytes()).decode()
+    for name, snapshot in composition.SNAPSHOTS.items():
+        encoded = gzip.decompress((ROOT / snapshot).read_bytes()).decode()
         assert "]====]" not in encoded
         (TESTS / f"lua/hub/{name}_data.lua").write_text(
             "return {encoded = [====[" + encoded + "]====]}\n")
@@ -42,14 +44,12 @@ def compose():
     compose_packages()
     shutil.rmtree(COMPOSITION, ignore_errors=True)
     shutil.rmtree(DRIVERS_COMPOSITION, ignore_errors=True)
-    src = COMPOSITION / "src"
-    shutil.copytree(ROOT / "src", src)
-    shutil.copytree(ROOT / "drivers/src", DRIVERS_COMPOSITION)
-    # The composition is a module root like the repository: its manifest
-    # beside src, so module-relative directories resolve as they do in a pack.
-    shutil.copy(ROOT / "wippy.yaml", COMPOSITION / "wippy.yaml")
-    shutil.copytree(TESTS / "fixtures/memory", src / "test_memory")
-    shutil.copytree(TESTS / "fixtures/persist/retained", src / "test_retained")
+    for source, destination in composition.COPIES.items():
+        origin, target = ROOT / source, TESTS / ".wippy" / destination
+        if origin.is_dir():
+            shutil.copytree(origin, target)
+        else:
+            shutil.copy(origin, target)
     host_environment()
 
 

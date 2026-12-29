@@ -13,7 +13,7 @@
 #   make e2e BEE=<binary>  drive that binary through its screen: the journeys of
 #                  e2e/journeys, with frames under e2e/.runs
 #   make e2e-hub BEE=<binary>  the journeys that reach the Wippy Hub
-#   make build     pack the application, record its checksum, build dist/bee
+#   make build     pack the application, build dist/bee
 #   make install   install dist/bee as ~/.local/bin/bee (previous kept as bee.prev)
 #   make runtime-pin RUNTIME_VERSION=<commit>  pin the release build to one runtime commit
 #   make native-pin NATIVE_VERSION=<commit>    pin the release build's native module to one pushed Bee commit
@@ -57,7 +57,16 @@ LUA_CACHE ?= $(CACHE_ROOT)/bee-lua/$(shell python3 build/tools.py --manifest $(M
 RELEASE_LUA_CACHE ?= $(abspath .wippy/release-lua-cache)
 LINT_FLAGS := --memory-limit 1G --set lua.cache.dir=$(LUA_CACHE) --set lua.cache.max_bytes=4294967296
 
-.PHONY: budgets tools-key check boot-check fixture-lint agent-corpus-local agent-corpus-check tools runtime-pin native-pin compose lint test build release-pack install binary-identity hub-publish drivers-release test-python
+.PHONY: tools tools-key builder-version \
+	compose binary-identity locked-packs build release-pack release-prepare release-compile install \
+	runtime-pin native-pin drivers-release hub-publish \
+	lint hygiene agent-corpus-local agent-corpus-check fixture-install fixture-lint \
+	check test test-shard test-prepare test-python test-native test-drivers boot-check budgets \
+	e2e e2e-hub e2e-self \
+	ci-tools ci-tools-outputs ci-profile ci-assemble ci-import ci-lint ci-stamp ci-require ci-warm ci-plan ci-gate \
+	release-package release-rosetta release-verify release-publish
+
+# --- tools ---
 
 tools: .wippy/build/lua-parse
 	python3 build/tools.py --manifest $(MANIFEST) --builder $(BUILDER_VERSION) --bin $(BIN)
@@ -73,6 +82,58 @@ builder-version:
 
 $(BUILDER) $(WIPPY): | tools
 
+# --- build ---
+
+# tests/runner/compose.py writes the copy of src the suites load; it never
+# changes src or a pack. Test-only seams come from the bee.process:seams
+# requirement, which tests/lua binds to bee.tests.support:seam.
+compose: binary-identity
+	python3 -m tests.runner.compose
+
+binary-identity: tools
+	python3 build/binary_identity.py --manifest $(MANIFEST) --toolchain $(WIPPY) --version $(VERSION) $(if $(REVISION),--revision $(REVISION))
+
+# The application's locked module packs. A vendor directory that matches
+# wippy.lock makes this a no-op.
+locked-packs: tools
+	@awk '$$2 == "name:" { name = $$3 } $$1 == "version:" { version = $$2 } $$1 == "hash:" { print $$2 "  .wippy/vendor/" name "-" version ".wapp" }' wippy.lock \
+		| shasum -a 256 -c --status 2>/dev/null || $(WIPPY) install
+
+# The builder records pack checksums in the manifest it packs, and resolves pack
+# paths and wippy.lock beside it, so it packs a copy of the pinned manifest.
+PACKED_MANIFEST = $(MANIFEST:.json=.packed.json)
+
+define PACK_APPLICATION
+cp $(MANIFEST) $(PACKED_MANIFEST)
+$(BUILDER) pack $(PACKED_MANIFEST) --toolchain $(WIPPY) --version $(VERSION)
+endef
+
+build: lint
+	+$(MAKE) release-prepare release-compile VERSION=$(VERSION)
+
+# Release pack and ordinary builder entrypoints.
+release-pack: locked-packs binary-identity
+	$(PACK_APPLICATION)
+
+install: build
+	@if [ -e $(INSTALL_DIR)/bee ]; then cp $(INSTALL_DIR)/bee $(INSTALL_DIR)/bee.prev; fi
+	install -m 755 dist/bee $(INSTALL_DIR)/bee
+
+# One preparation path supplies CI consumers and the version-stamped release.
+release-prepare: tools
+	LUA_CACHE=$(LUA_CACHE) RELEASE_LUA_CACHE=$(RELEASE_LUA_CACHE) VERSION=$(VERSION) MANIFEST=$(MANIFEST) python3 build/prepare.py
+
+release-compile: ci-tools
+	BEE_RELEASE_SOURCE=$(abspath .wippy/release-module) .wippy/bin/bee-release-builder build $(PACKED_MANIFEST) -o dist/bee
+	GOOS=$(if $(GOOS),$(GOOS),$(shell go env GOHOSTOS)) GOARCH=$(if $(GOARCH),$(GOARCH),$(shell go env GOHOSTARCH)) python3 build/verify_target.py dist/bee
+
+TARGET ?= linux/amd64
+
+ci-tools: tools
+	python3 build/release_builder.py
+
+# --- pins and publish ---
+
 # runtime-pin moves the release build to one runtime commit: the manifest's
 # runtime version and the native module's runtime requirement together.
 runtime-pin:
@@ -86,15 +147,6 @@ native-pin:
 	@test -n "$(NATIVE_VERSION)" || { echo "set NATIVE_VERSION=<pushed bee commit>"; exit 2; }
 	python3 build/native_pin.py $(NATIVE_VERSION)
 
-# tests/runner/compose.py writes the copy of src the suites load; it never
-# changes src or a pack. Test-only seams come from the bee.process:seams
-# requirement, which tests/lua binds to bee.tests.support:seam.
-compose: binary-identity
-	python3 -m tests.runner.compose
-
-binary-identity: tools
-	python3 build/binary_identity.py --manifest $(MANIFEST) --toolchain $(WIPPY) --version $(VERSION) $(if $(REVISION),--revision $(REVISION))
-
 hub-publish:
 	python3 build/hub_publish.py --version "$(VERSION)" --wippy "$(abspath $(WIPPY))"
 
@@ -107,6 +159,8 @@ drivers-release: tools
 	sed -i -E "/- name: bee\/drivers/{n;s/version: .*/version: $$version/;n;s/hash: .*/hash: $$digest/}" wippy.lock; \
 	jq --indent 2 --arg v "$$version" --arg d "$$digest" '(.application.packs[] | select(.module == "bee/drivers")) |= (.version = $$v | .path = ".wippy/vendor/bee/drivers-\($$v).wapp" | .sha256 = $$d)' wippy.build.json > wippy.build.json.next; \
 	mv wippy.build.json.next wippy.build.json
+
+# --- lint ---
 
 agent-corpus-local:
 	python3 tools/corpus.py
@@ -123,12 +177,11 @@ fixture-lint: fixture-install
 hygiene: .wippy/build/lua-parse
 	python3 -m build.hygiene
 
-lint: hygiene binary-identity fixture-lint
+lint: hygiene locked-packs binary-identity fixture-lint
 	python3 tools/corpus.py --check
 	$(WIPPY) lint $(LINT_FLAGS)
 
-check:
-	+python3 -m tests.runner.check
+# --- tests ---
 
 # The tests workspace loads bee/bee from the composed copy of src through its
 # workspace replacement, so suites never ship in the application pack. Each
@@ -176,20 +229,8 @@ RUNS ?= 5
 budgets: boot-check
 	for run in $$(seq $(RUNS)); do python3 -m tests.runner.run --wippy $(abspath $(WIPPY)) --lua-cache $(LUA_CACHE) --lua-cache-mode $(TEST_CACHE_MODE) --shards $(SHARDS) --ceilings --record-budgets --tests $(TESTS) || exit 1; done
 
-# The end-to-end harness is its own Go module. Its journeys run the given
-# binary in isolated run directories with stub agent CLIs and need git, sqlite3
-# and unprivileged user namespaces on the host.
-e2e-self:
-	cd e2e && go vet -tags hub ./... && env -u BEE go test -count=1 ./...
-
-e2e:
-	@test -n "$(BEE)" || { echo "set BEE=<bee binary>"; exit 2; }
-	cd e2e && BEE=$(abspath $(BEE)) go test -count=1 -v ./journeys
-
-# The Hub journeys install from the public Wippy Hub and need the network.
-e2e-hub:
-	@test -n "$(BEE)" || { echo "set BEE=<bee binary>"; exit 2; }
-	cd e2e && BEE=$(abspath $(BEE)) go test -tags hub -count=1 -v -run '^TestHub' ./journeys
+check:
+	+$(MAKE) --no-print-directory -j1 lint fixture-lint boot-check test TESTS=
 
 # The bee/drivers module's suites run in its standalone harness, drivers/test,
 # against drivers/src alone. Its lock pins the harness dependencies. The runner
@@ -218,44 +259,27 @@ test-shard: test-prepare
 	@test -n "$(SHARD)" || { echo "set SHARD=<1-based shard>"; exit 2; }
 	python3 -m tests.runner.run --wippy $(abspath $(WIPPY)) --lua-cache $(LUA_CACHE) --lua-cache-mode $(TEST_CACHE_MODE) --shards $(SHARDS) --shard $(SHARD) --tests $(TESTS)
 
+# --- e2e ---
 
+# The end-to-end harness is its own Go module. Its journeys run the given
+# binary in isolated run directories with stub agent CLIs and need git, sqlite3
+# and unprivileged user namespaces on the host.
+e2e-self:
+	cd e2e && go vet -tags hub ./... && env -u BEE go test -count=1 ./...
 
-define PACK_APPLICATION
-$(WIPPY) install
-$(BUILDER) pack $(MANIFEST) --toolchain $(WIPPY) --version $(VERSION)
-endef
+e2e:
+	@test -n "$(BEE)" || { echo "set BEE=<bee binary>"; exit 2; }
+	cd e2e && BEE=$(abspath $(BEE)) go test -count=1 -v ./journeys
 
-build: lint
-	+$(MAKE) release-prepare release-compile VERSION=$(VERSION)
+# The Hub journeys install from the public Wippy Hub and need the network.
+e2e-hub:
+	@test -n "$(BEE)" || { echo "set BEE=<bee binary>"; exit 2; }
+	cd e2e && BEE=$(abspath $(BEE)) go test -tags hub -count=1 -v -run '^TestHub' ./journeys
 
-# Release pack and ordinary builder entrypoints.
-release-pack: binary-identity
-	$(PACK_APPLICATION)
-
-install: build
-	@if [ -e $(INSTALL_DIR)/bee ]; then cp $(INSTALL_DIR)/bee $(INSTALL_DIR)/bee.prev; fi
-	install -m 755 dist/bee $(INSTALL_DIR)/bee
-
-# One preparation path supplies CI consumers and the version-stamped release.
-release-prepare: tools
-	LUA_CACHE=$(LUA_CACHE) RELEASE_LUA_CACHE=$(RELEASE_LUA_CACHE) VERSION=$(VERSION) MANIFEST=$(MANIFEST) python3 build/prepare.py
-
-release-compile: ci-tools
-	BEE_RELEASE_SOURCE=$(abspath .wippy/release-module) .wippy/bin/bee-release-builder build $(MANIFEST) -o dist/bee
-	GOOS=$(if $(GOOS),$(GOOS),$(shell go env GOHOSTOS)) GOARCH=$(if $(GOARCH),$(GOARCH),$(shell go env GOHOSTARCH)) python3 build/verify_target.py dist/bee
-
-TARGET ?= linux/amd64
-
-ci-tools: tools
-	python3 build/release_builder.py
+# --- CI ---
 
 ci-tools-outputs:
 	@python3 build/ci.py tools-outputs --target $(TARGET)
-
-ci-prepare: tools
-	python3 build/ci.py record-inputs
-	LUA_CACHE=$(LUA_CACHE) RELEASE_LUA_CACHE=$(LUA_CACHE) VERSION=$(VERSION) MANIFEST=$(MANIFEST) python3 build/prepare.py --fixtures --revision prepared
-	LUA_CACHE=$(LUA_CACHE) python3 build/ci.py export
 
 ci-profile: tools
 	LUA_CACHE=$(LUA_CACHE) RELEASE_LUA_CACHE=$(RELEASE_LUA_CACHE) VERSION=$(VERSION) MANIFEST=$(MANIFEST) python3 build/prepare.py --profile $(PROFILE) --revision prepared
@@ -263,7 +287,7 @@ ci-profile: tools
 ci-assemble: tools
 	python3 build/ci.py record-inputs
 	LUA_CACHE=$(LUA_CACHE) python3 build/ci.py merge-profiles
-	LUA_CACHE=$(LUA_CACHE) RELEASE_LUA_CACHE=$(LUA_CACHE) VERSION=$(VERSION) MANIFEST=$(MANIFEST) python3 build/prepare.py --assemble --fixtures --revision prepared
+	LUA_CACHE=$(LUA_CACHE) RELEASE_LUA_CACHE=$(LUA_CACHE) VERSION=$(VERSION) MANIFEST=$(MANIFEST) python3 build/prepare.py --assemble --revision prepared
 	LUA_CACHE=$(LUA_CACHE) python3 build/ci.py export
 
 ci-import:
@@ -288,6 +312,8 @@ ci-plan:
 ci-gate:
 	python3 build/ci.py gate
 
+# --- release ---
+
 release-rosetta:
 	python3 build/ci.py rosetta
 
@@ -299,8 +325,3 @@ release-publish:
 
 release-package:
 	python3 build/ci.py package --target $(TARGET) --version $(VERSION)
-
-.PHONY: builder-version test-prepare test-shard test-drivers test-native release-prepare release-compile ci-tools ci-tools-outputs ci-prepare ci-import ci-stamp ci-require ci-warm ci-gate ci-plan release-package release-rosetta release-verify release-publish
-
-.PHONY: e2e e2e-hub e2e-self
-.PHONY: hygiene fixture-install ci-profile ci-assemble ci-lint

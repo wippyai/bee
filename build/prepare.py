@@ -26,6 +26,11 @@ def manifest():
     return os.environ.get('MANIFEST', 'wippy.build.json')
 
 
+def packed_manifest():
+    """The copy of it that the pack step records checksums in (PACKED_MANIFEST in the Makefile)."""
+    return str(Path(manifest()).with_suffix('.packed.json'))
+
+
 def resolve_caches():
     """Separate worktree-local mutable release staging from the shared Lua cache."""
     release = os.environ.get('RELEASE_LUA_CACHE')
@@ -116,7 +121,7 @@ def export_profile(profile, cache, fingerprint):
         archive.add(record, arcname='.wippy/profile.json')
         archive.add(cache, arcname='.wippy/lua-cache')
         if profile == 'strict':
-            for name in ('dist/bee.wapp', manifest(), 'src/env/identity/_index.yaml'):
+            for name in ('dist/bee.wapp', packed_manifest(), 'src/env/identity/_index.yaml'):
                 archive.add(ROOT / name, arcname=name)
 
 
@@ -129,13 +134,12 @@ def assemble(cache, fixtures):
     lua_seed.retain_current(cache, selected)
     subprocess.run(['python3', 'build/release_builder.py'], cwd=ROOT, check=True)
     environment = dict(os.environ, BEE_RELEASE_LUA_CACHE=str(seed), BEE_RELEASE_EXPORT=str(source))
-    subprocess.run([str(ROOT / '.wippy/bin/bee-release-builder'), 'build', manifest(),
+    subprocess.run([str(ROOT / '.wippy/bin/bee-release-builder'), 'build', packed_manifest(),
                     '-o', 'dist/bee'], cwd=ROOT, env=environment, check=True)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--fixtures', action='store_true')
     parser.add_argument('--revision')
     parser.add_argument('--profile', choices=PROFILES)
     parser.add_argument('--assemble', action='store_true')
@@ -148,7 +152,7 @@ def main():
         subprocess.run(['make', '--no-print-directory', 'binary-identity'] +
                        (['REVISION=' + args.revision] if args.revision else []), cwd=ROOT, check=True)
         subprocess.run([str(ROOT / '.wippy/bin/wippy'), 'install'], cwd=ROOT, check=True)
-        needs_fixtures = args.fixtures or args.profile == 'fixtures'
+        needs_fixtures = args.assemble or args.profile == 'fixtures'
         if needs_fixtures:
             make('fixture-install')
         if shared is not None and (shared / 'v1/entries').is_dir():
@@ -160,13 +164,13 @@ def main():
             export_profile(args.profile, cache, fingerprint)
             return
         if not args.assemble:
-            profiles = ['strict', 'nonstrict'] + (['fixtures'] if args.fixtures else [])
+            profiles = ['strict', 'nonstrict']
             with ThreadPoolExecutor(max_workers=len(profiles)) as executor:
-                futures = [executor.submit(check_profile, name, checks[name], 2 if name == 'fixtures' else 1, cache) for name in profiles]
+                futures = [executor.submit(check_profile, name, checks[name], 1, cache) for name in profiles]
                 for future in futures:
                     future.result()
         check_profile('default', checks['default'], cache=cache)
-        assemble(cache, args.fixtures)
+        assemble(cache, args.assemble)
 
 
 if __name__ == '__main__':

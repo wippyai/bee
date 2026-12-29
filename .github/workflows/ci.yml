@@ -72,7 +72,7 @@ jobs:
       uses: ./.github/actions/setup-bee
       with:
         target: linux/amd64
-    - name: Python unit tests and corpus
+    - name: Hygiene, corpus and Python tests
       run: make ci-lint
     - name: End-to-end harness self-tests
       run: make e2e-self

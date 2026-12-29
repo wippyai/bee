@@ -61,6 +61,7 @@ def make_worktree(root, base_source, app_source='return base.value', fixture_sou
     files = {
         '.wippy.yaml': "version: '1.0'\nshutdown:\n  timeout: 3s\n",
         'wippy.build.json': json.dumps({'application': {'module': 'bee/bee', 'packs': []}}),
+        'wippy.build.packed.json': json.dumps({'application': {'module': 'bee/bee', 'packs': []}}),
         'dist/bee.wapp': 'wapp',
         'src/env/identity/_index.yaml': json.dumps({'version': '1.0', 'namespace': 'bee.env.identity', 'entries': []}),
         'src/app/base.lua': base_source,
@@ -296,7 +297,7 @@ class ReleaseCacheIsolationTests(unittest.TestCase):
                  patch.dict(os.environ, ci_env, clear=True), contextlib.redirect_stdout(io.StringIO()):
                 ci.merge_profiles()
 
-            seen = run_prepare(wt, ci_env, 'ci', ('--assemble', '--fixtures', '--revision', 'prepared'), fingerprint='ci-fp')
+            seen = run_prepare(wt, ci_env, 'ci', ('--assemble', '--revision', 'prepared'), fingerprint='ci-fp')
             self.assertEqual([(name, cache) for name, _, cache in seen], [('default', assemble_cache.resolve())])
 
             self.assertEqual(cache_entry_keys(wt / '.wippy/application-seed'), seed_keys('ci'))
@@ -331,7 +332,7 @@ class ReleaseCacheIsolationTests(unittest.TestCase):
             (('release-prepare', 'RELEASE_LUA_CACHE=/tmp/custom-release-stage'), ('RELEASE_LUA_CACHE=/tmp/custom-release-stage',)),
             (('ci-profile', 'PROFILE=fixtures', 'LUA_CACHE=/tmp/ci-restored'), ('LUA_CACHE=/tmp/ci-restored', f'RELEASE_LUA_CACHE={stage}')),
             *(((target, 'LUA_CACHE=/tmp/ci-lua-cache'), ('RELEASE_LUA_CACHE=/tmp/ci-lua-cache',))
-              for target in ('ci-assemble', 'ci-prepare', 'ci-stamp')),
+              for target in ('ci-assemble', 'ci-stamp')),
         ]
         for args, expected in cases:
             tokens = dry_run(*args).split()

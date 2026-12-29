@@ -26,7 +26,7 @@ class CIContractTests(unittest.TestCase):
     def test_application_key_ignores_fixture_executables_and_tracks_composed_source(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            files = {'src/app.lua': 'return 1', 'tests/fixtures/resource_clock/clock.lua': 'return 2',
+            files = {'src/app.lua': 'return 1', 'tests/fixtures/memory/clock.lua': 'return 2',
                      'tests/fixtures/harness/host.yaml': 'host: fixture',
                      'tests/fixtures/harness/client.go': 'package main', 'README.md': 'docs',
                      'wippy.build.json': json.dumps({'application': {'module': 'bee/bee', 'packs': []}})}
@@ -43,7 +43,7 @@ class CIContractTests(unittest.TestCase):
                 (root / 'README.md').write_text('changed docs')
                 (root / 'tests/fixtures/harness/client.go').write_text('changed executable')
                 self.assertEqual(ci.application_key(), before)
-                (root / 'tests/fixtures/resource_clock/clock.lua').write_text('return 3')
+                (root / 'tests/fixtures/memory/clock.lua').write_text('return 3')
                 self.assertNotEqual(ci.application_key(), before)
 
     def test_import_preserves_prepared_identity_in_ci_consumers(self):
@@ -76,7 +76,7 @@ class CIContractTests(unittest.TestCase):
         self.assertNotIn('unittest discover', remote)
         self.assertNotIn('wippy lint', remote)
         self.assertNotIn('verify-prepared', remote)
-        self.assertEqual(next(step['run'] for step in workflow('ci.yml')['jobs']['lint']['steps'] if step.get('name') == 'Python unit tests and corpus'), 'make ci-lint')
+        self.assertEqual(next(step['run'] for step in workflow('ci.yml')['jobs']['lint']['steps'] if step.get('name') == 'Hygiene, corpus and Python tests'), 'make ci-lint')
 
     def test_drivers_module_suites_run_in_their_own_harness_with_the_full_suite(self):
         commands = subprocess.check_output(['make', '--no-print-directory', '-n', 'test-drivers'], cwd=ROOT, text=True)
@@ -266,7 +266,7 @@ class CIContractTests(unittest.TestCase):
         with patch.object(ci, 'run', wraps=ci.run) as command:
             self.assertEqual(ci.application_key(), key)
             paths = command.call_args_list[0].args
-            self.assertIn('modules', paths)
+            self.assertIn('src', paths)
             self.assertIn('tests/lua', paths)
         linux = ci.tools_outputs('linux/amd64')
         self.assertNotEqual(linux['cache-key'], ci.tools_outputs('linux/arm64')['cache-key'])
@@ -297,7 +297,7 @@ class CIContractTests(unittest.TestCase):
         for job in release.values():
             for step in job['steps']:
                 self.assertNotIn('/save@', step.get('uses', ''))
-                for forbidden in ('make lint', 'make boot-check', 'make test', 'make ci-prepare'):
+                for forbidden in ('make lint', 'make boot-check', 'make test'):
                     self.assertNotIn(forbidden, step.get('run', ''))
         prepare = release['prepare']['steps']
         self.assertIn('make ci-require', prepare[1]['run'])

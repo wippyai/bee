@@ -16,14 +16,14 @@ import (
 
 var bootSize = term.Size{Cols: 150, Rows: 42}
 
-// stockStart opens Start and checks that it offers the stock entries.
-func (j *journey) stockStart(t *testing.T, d *bee.Display) {
+// offersInStart opens Start and checks that it offers exactly the entries.
+func (j *journey) offersInStart(t *testing.T, d *bee.Display, want []string) {
 	t.Helper()
 	frame, err := ui.OpenStart(deadline(t), d.Terminal)
 	if err == nil {
 		entries, _ := ui.StartMenu(frame)
-		if labels := ui.Labels(entries); !slices.Equal(labels, ui.StartEntries) {
-			err = fmt.Errorf("the Start menu offers %q, want %q", labels, ui.StartEntries)
+		if labels := ui.Labels(entries); !slices.Equal(labels, want) {
+			err = fmt.Errorf("the Start menu offers %q, want %q", labels, want)
 		}
 	}
 	j.check(t, d, "Start offers the stock entries", frame, err)
@@ -37,7 +37,7 @@ func TestBoot(t *testing.T) {
 	if want := "Desktop 1 · " + filepath.Base(j.run.Project); desktop != want {
 		t.Errorf("the bar names the desktop %q, want %q", desktop, want)
 	}
-	j.stockStart(t, d)
+	j.offersInStart(t, d, ui.StartEntries)
 	j.do(t, d, "esc closes Start", key(d, "esc"), ui.StartClosed())
 	j.see(t, d, "the empty desktop", term.HasText("No applications open · F1 Start"))
 	j.do(t, d, "F1 opens Start", key(d, "f1"), ui.StartOpen())
@@ -47,7 +47,7 @@ func TestBoot(t *testing.T) {
 	if got := ui.TopBar(again.Screen()).Desktop; got != desktop {
 		t.Errorf("after a restart the bar names %q, want %q", got, desktop)
 	}
-	j.stockStart(t, again)
+	j.offersInStart(t, again, ui.StartEntries)
 	j.quit(t, again)
 
 	j.olderState(t)

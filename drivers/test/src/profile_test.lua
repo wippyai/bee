@@ -1,5 +1,4 @@
--- MIT. Binding declarations decode with exact shapes and conservative
--- defaults; both shipped providers validate, and lies are rejected.
+-- MIT.
 local test = require("test")
 local registry = require("registry")
 local profile = require("profile")

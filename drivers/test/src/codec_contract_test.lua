@@ -1,4 +1,4 @@
--- MIT. All codecs replay through the public normalizer with JSON checkpoints.
+-- MIT.
 local test = require("test")
 local fs = require("fs")
 local funcs = require("funcs")
@@ -31,7 +31,7 @@ local function replay(provider: string, path: string, size: integer?, drop_parti
     local observations: {Object} = {}
     local segments: {[string]: string} = {}
     local function accept(reply: Object)
-        -- A fresh JSON value at every boundary catches fields lost by state decoders.
+        -- A fresh JSON value at every boundary catches fields state decoders lose.
         state = json.decode(assert(json.encode(reply.state)))
         for _, raw in ipairs(assert(bounds.array(reply.observations, 65536))) do
             local decoded, err = observation.decode(raw)

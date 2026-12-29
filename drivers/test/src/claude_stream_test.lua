@@ -1,5 +1,4 @@
--- MIT. Captured Claude streams replayed through the public driver contract,
--- including the persisted codec state between every envelope.
+-- MIT.
 local test = require("test")
 local fs = require("fs")
 local funcs = require("funcs")
@@ -117,7 +116,6 @@ local function define_tests()
             reply = step(reply.state, 2, {type = "stream_event", event = {
                 type = "content_block_delta", index = 1, delta = {type = "text_delta", text = "streamed"},
             }})
-            -- User text must never consume an assistant's streamed segment.
             local user = step(reply.state, 3, {type = "user", message = {content = {{type = "text", text = "user"}}}})
             test.eq(user.observations[1].data.segment_id, "assistant:3:1")
             reply = step(user.state, 4, {type = "assistant", message = {content = {

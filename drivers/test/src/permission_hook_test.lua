@@ -1,6 +1,4 @@
--- MIT. A permission hook waits for a person: each driver keeps its
--- PermissionRequest hook open for the shared permission hook window, which
--- outlives a host's ten-minute answer so its expiry answer reaches the agent.
+-- MIT. Each driver's PermissionRequest hook outlasts the host's ten-minute answer window.
 local test = require("test")
 local bounds = require("bounds")
 local json = require("json")

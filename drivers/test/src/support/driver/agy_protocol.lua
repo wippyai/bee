@@ -1,4 +1,4 @@
--- MIT. The agy driver's codec with its descriptor's JSON paths, for its suites.
+-- MIT.
 local codec_protocol = require("codec_protocol")
 local codec = require("codec")
 return codec_protocol.of(codec, "bee.drivers.agy.descriptor:cli")

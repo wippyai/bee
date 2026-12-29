@@ -12,7 +12,6 @@ tests/lua/driver/option_coverage_test.lua exercises production preparation,
 configuration, effective schemas, typed controls, profile storage, the profile
 protocol codec and launch-preference reconstruction.
 
-Installed-CLI compatibility proofs live in the private acceptance repository.
 A different CLI version requires new captures and updated coverage data.
 
 All-allowed profile controls also use captured Agy 1.3.5, Grok 1.0.30,

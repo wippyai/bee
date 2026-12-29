@@ -265,7 +265,7 @@ make check SHARDS=8
 `make lint` checks repository hygiene, the documentation corpus, application
 source and fixture composition. After documentation edits, regenerate with `make agent-corpus-local`.
 `make check` runs lint, fixture lint, Python runner and build tests, boot checks and all
-Lua suites, then prints one status line with timing and load. Without an
+Lua suites. Without an
 explicit `SHARDS` value it uses up to four shards, depending on available CPUs.
 `make test TESTS=<substring>` selects Lua entries by ID; `make test-shard
 SHARDS=8 SHARD=<1..8>` runs one partition of the eight-shard plan.
@@ -307,7 +307,10 @@ compile and verify release targets; they do not run the Linux process guard.
 
 `python3 -m tests.runner.run --update-durations` records entry body and hygiene costs.
 `python3 -m tests.runner.budgets <passing results.json>` refreshes measured budgets
-within the existing deadline limits.
+within the existing deadline limits. `make budgets RUNS=n` measures `n` runs
+under the declared ceilings and appends each passing shard's costs to
+`tests/runner/data/budgets.json`, which the runner reads to balance shards and
+set deadlines.
 
 ## Release
 

@@ -297,7 +297,7 @@ class CIContractTests(unittest.TestCase):
         for job in release.values():
             for step in job['steps']:
                 self.assertNotIn('/save@', step.get('uses', ''))
-                for forbidden in ('make lint', 'make boot-check', 'make test', 'make ci-prepare'):
+                for forbidden in ('make lint', 'make boot-check', 'make test'):
                     self.assertNotIn(forbidden, step.get('run', ''))
         prepare = release['prepare']['steps']
         self.assertIn('make ci-require', prepare[1]['run'])

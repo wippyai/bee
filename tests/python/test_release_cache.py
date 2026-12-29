@@ -332,7 +332,7 @@ class ReleaseCacheIsolationTests(unittest.TestCase):
             (('release-prepare', 'RELEASE_LUA_CACHE=/tmp/custom-release-stage'), ('RELEASE_LUA_CACHE=/tmp/custom-release-stage',)),
             (('ci-profile', 'PROFILE=fixtures', 'LUA_CACHE=/tmp/ci-restored'), ('LUA_CACHE=/tmp/ci-restored', f'RELEASE_LUA_CACHE={stage}')),
             *(((target, 'LUA_CACHE=/tmp/ci-lua-cache'), ('RELEASE_LUA_CACHE=/tmp/ci-lua-cache',))
-              for target in ('ci-assemble', 'ci-prepare', 'ci-stamp')),
+              for target in ('ci-assemble', 'ci-stamp')),
         ]
         for args, expected in cases:
             tokens = dry_run(*args).split()

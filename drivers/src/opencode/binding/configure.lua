@@ -1,5 +1,7 @@
--- MIT. Pure OpenCode configuration contract; models are user-configured, so
--- provider requests are refused.
+-- MIT. The pure OpenCode configuration contract: the carrier and placement
+-- select both this method and its gateway from their pinned host records.
+-- OpenCode takes no provider entry: models stay user-configured, so a
+-- request naming one is refused rather than rendered.
 local configuration = require("configuration")
 local configure_protocol = require("configure_protocol")
 local universal = require("universal")

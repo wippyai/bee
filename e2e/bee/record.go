@@ -61,7 +61,7 @@ type Recorder struct {
 
 func newRecorder(dir, name, binary string) *Recorder {
 	return &Recorder{dir: dir, last: time.Now(), tiles: map[string][]term.Tile{},
-		manifest: Manifest{Name: name, Binary: binary, Term: "TERM=xterm-256color COLORTERM=truecolor LANG=C.UTF-8"}}
+		manifest: Manifest{Name: name, Binary: term.Redact(binary), Term: "TERM=xterm-256color COLORTERM=truecolor LANG=C.UTF-8"}}
 }
 
 var unsafeName = regexp.MustCompile(`[^a-z0-9]+`)

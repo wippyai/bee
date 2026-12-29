@@ -15,10 +15,13 @@ import (
 	"github.com/wippyai/bee/e2e/ui"
 )
 
+// isolation are the changes a tier makes to the harness namespace.
+var isolation []bee.Option
+
 func TestMain(m *testing.M) {
 	stub.Dispatch()
 	if binary := os.Getenv("BEE"); binary != "" {
-		if err := bee.Isolate(binary); err != nil {
+		if err := bee.Isolate(binary, isolation...); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}

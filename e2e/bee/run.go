@@ -46,6 +46,8 @@ type Run struct {
 	pairings []*Pairing
 	clients  []*Client
 	Record   *Recorder
+	// Extra are variables every process of the run has besides its own.
+	Extra []string
 }
 
 // ModuleDir is the e2e module directory.
@@ -139,7 +141,7 @@ func (r *Run) path(name string) string { return filepath.Join(r.Dir, name) }
 
 // Env is the whole environment of every process of the run.
 func (r *Run) Env() []string {
-	return []string{
+	return append([]string{
 		"HOME=" + r.Home,
 		"XDG_CONFIG_HOME=" + filepath.Join(r.Home, ".config"),
 		"XDG_CACHE_HOME=" + filepath.Join(r.Home, ".cache"),
@@ -158,7 +160,17 @@ func (r *Run) Env() []string {
 		"LANG=C.UTF-8",
 		"LC_ALL=C.UTF-8",
 		"BEE_E2E_RUN=" + r.ID,
+	}, r.Extra...)
+}
+
+// UseCLI puts the program at path on the PATH of the run under name, in place
+// of its stub.
+func (r *Run) UseCLI(name, path string) error {
+	link := filepath.Join(r.BinDir, name)
+	if err := os.Remove(link); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
 	}
+	return os.Symlink(path, link)
 }
 
 // Folder creates another project folder of the run, with its repository.
@@ -289,7 +301,7 @@ func (r *Run) Close(ctx context.Context) error {
 
 // checkArtifacts refuses recorded text that names the host's home directory.
 func (r *Run) checkArtifacts() error {
-	if !strings.HasPrefix(r.Dir, neutralRuns+"/") {
+	if !isolated() {
 		return nil
 	}
 	home, err := os.UserHomeDir()

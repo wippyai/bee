@@ -49,17 +49,30 @@ func Dispatch() {
 	if len(os.Args) < 4 || os.Args[1] != Flag {
 		return
 	}
-	os.Exit(run(os.Args[2], os.Args[3], os.Args[4:], os.Stdin, os.Stdout))
+	fixtures := os.Args[3]
+	os.Exit(run(os.Args[2], func(file string) ([]byte, error) {
+		return os.ReadFile(filepath.Join(fixtures, "driver-options", file))
+	}, os.Args[4:], os.Stdin, os.Stdout))
 }
 
-func run(name, fixtures string, args []string, in io.Reader, out io.Writer) int {
+// Standalone runs the stub a program of its own is, named as it was started,
+// with help as the help text of its CLI. It is the form a container runs.
+func Standalone(help []byte) int {
+	return run(filepath.Base(os.Args[0]), func(string) ([]byte, error) { return help, nil }, os.Args[1:], os.Stdin, os.Stdout)
+}
+
+// HelpFile names the captured help text of the CLI name among the driver
+// fixtures.
+func HelpFile(name string) string { return helps[name+" --help"] }
+
+func run(name string, read func(string) ([]byte, error), args []string, in io.Reader, out io.Writer) int {
 	command := strings.Join(args, " ")
 	if command == "--version" {
 		fmt.Fprintln(out, versions[name])
 		return 0
 	}
 	if file, ok := helps[name+" "+command]; ok {
-		text, err := os.ReadFile(filepath.Join(fixtures, "driver-options", file))
+		text, err := read(file)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			return 1

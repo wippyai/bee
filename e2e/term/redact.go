@@ -3,6 +3,7 @@ package term
 import (
 	"regexp"
 	"strings"
+	"sync"
 )
 
 // A secret pattern redacts its first capture group, or the whole match when it
@@ -17,10 +18,38 @@ var secrets = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)(?:token|secret|api[_-]?key|password|authorization)["']?\s*[:=]\s*["']?([A-Za-z0-9._~+/-]{8,}=*)`),
 }
 
+// hidden are names Hide adds to what is redacted.
+var (
+	hiddenMu sync.RWMutex
+	hidden   []*regexp.Regexp
+)
+
+// Hide adds literal texts that are redacted from then on, such as the person's
+// home folder. Texts shorter than three bytes are left alone.
+func Hide(texts ...string) {
+	hiddenMu.Lock()
+	defer hiddenMu.Unlock()
+	for _, t := range texts {
+		if len(t) >= 3 {
+			hidden = append(hidden, regexp.MustCompile(regexp.QuoteMeta(t)))
+		}
+	}
+}
+
+// HidePattern adds a pattern redacted from then on.
+func HidePattern(pattern string) {
+	hiddenMu.Lock()
+	defer hiddenMu.Unlock()
+	hidden = append(hidden, regexp.MustCompile(pattern))
+}
+
 // secretSpans returns the byte ranges of s that hold secrets.
 func secretSpans(s string) [][2]int {
 	var spans [][2]int
-	for _, re := range secrets {
+	hiddenMu.RLock()
+	all := append(append([]*regexp.Regexp(nil), secrets...), hidden...)
+	hiddenMu.RUnlock()
+	for _, re := range all {
 		for _, m := range re.FindAllStringSubmatchIndex(s, -1) {
 			from, to := m[0], m[1]
 			if len(m) > 2 && m[2] >= 0 {

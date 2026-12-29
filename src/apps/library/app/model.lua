@@ -1,6 +1,7 @@
 -- MIT. The Library list model: agent versions, hive versions and Hub packages
 -- folded into one list per tab, as local presentation state.
 local governed = require("governed")
+local ui_text = require("ui_text")
 local hub = require("hub")
 local glyphs = require("glyphs")
 
@@ -221,7 +222,7 @@ local function installed_rows(state: State): {Row}
         for _, module in ipairs(platform) do if module.component == "bee/bee" then bee = module end end
         local row = make({key = "h:platform", origin = "hub", kind = "platform", name = "Bee",
             version = bee and bee.version or "", status = M.STATUS_INSTALLED, component = bee and "bee/bee" or nil,
-            source = "built in · " .. tostring(#platform) .. (#platform == 1 and " package" or " packages")})
+            source = "built in · " .. ui_text.counted(#platform, "package")})
         local candidate = updates["bee/bee"]
         if state.hub.bee_update and state.hub.bee_update.needs_new_binary then row.note = state.hub.bee_update.reason end
         if candidate and candidate.update_available and candidate.available_version ~= "" then

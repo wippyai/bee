@@ -1,6 +1,7 @@
 -- MIT. The inbox frame: request rows, the proposed effect with details behind a
 -- toggle, actions and status.
 local appearance = require("appearance")
+local ui_text = require("ui_text")
 local frame = require("frame")
 local model = require("model")
 local review_lines = require("review_lines")
@@ -57,7 +58,7 @@ local function draw_windows(width: integer, height: integer, preferences: appear
         end
         state.grant_line_count = #lines
         local visible = math.floor(math.max(1,height - 5))
-        frame.header(painter,"ACCESS HISTORY",tostring(#lines) .. " lines")
+        frame.header(painter,"ACCESS HISTORY",ui_text.counted(#lines, "line"))
         for slot = 1,visible do
             local line = lines[offset + slot]
             if line then frame.line(painter,2 + slot,line,painter.theme.text) end
@@ -65,7 +66,7 @@ local function draw_windows(width: integer, height: integer, preferences: appear
         frame.footer(painter,status,frame.hints({{key = "↑↓",verb = "scroll"},{key = "X",verb = "revoke"},{key = "Esc",verb = "grants"}}))
         return {rows = frame.rows(painter),hits = painter.hits,controls = frame.controls(painter),capacity = visible,offset = offset}
     end
-    frame.header(painter, "YOUR ACCESS", state.grants_read and tostring(#state.grants) .. " permissions" or "")
+    frame.header(painter, "YOUR ACCESS", state.grants_read and ui_text.counted(#state.grants, "permission") or "")
     local window = frame.window(#state.grants, height - 5, state.grant_selected, offset)
     if not state.grants_read then frame.empty(painter, 3, "Reading your access…", "Esc returns to requests.")
     elseif #state.grants == 0 then frame.empty(painter, 3, "No saved permissions", "Approved access appears here. Esc returns to requests.") end
@@ -78,7 +79,7 @@ local function draw_windows(width: integer, height: integer, preferences: appear
         local folder = review_lines.folder_text(grant)
         local who = state.requester_names and state.requester_names[grant.requester_id] or (grant.requester_id:match("^bs:") and "Agent session" or "App")
         local duration = grant.until_ms and (windows.permanent(grant.until_ms) and "until you revoke it" or "until " .. clock.local_time(clock.stamp(grant.until_ms))) or (grant.terms.kind == "until_revoked" and "until you remove access" or "while its session or connection is open")
-        local usage = grant.max_uses and (" · " .. tostring(grant.used) .. " of " .. tostring(grant.max_uses) .. " uses") or ""
+        local usage = grant.max_uses and (" · " .. tostring(grant.used) .. " of " .. ui_text.counted(grant.max_uses, "use")) or ""
         local label = (names[grant.domain] or "Permission") .. " for " .. who .. " · " .. grant.state .. " · " .. duration .. usage
         local access = grant.domain == "session_access" and review_lines.access_text(grant.scope.parameters, false, state.machines) or nil
         if folder then label = folder .. " · " .. grant.state .. " · until the agent ends; revoking stops it"

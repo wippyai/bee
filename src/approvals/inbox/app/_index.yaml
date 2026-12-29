@@ -17,6 +17,7 @@ entries:
   - json
   - events
   imports:
+    ui_text: bee.ui:text
     frame: bee.ui:frame
     client: bee.app:client
     node_client: bee.node:client
@@ -124,6 +125,7 @@ entries:
   - tty
   - time
   imports:
+    ui_text: bee.ui:text
     frame: bee.ui:frame
     appearance: bee.ui:appearance
     model: bee.approvals.inbox.app:model

@@ -28,7 +28,12 @@ func TestExternalClient(t *testing.T) {
 	}
 
 	j.openApp(t, d, "Agents", "SESSIONS")
-	j.do(t, d, "M lists the MCP clients", key(d, "m"), ui.WindowShows("MCP clients", "›e2e-client", "connected"))
+	listed := j.do(t, d, "M lists the MCP clients", key(d, "m"), ui.WindowShows("MCP clients", "›e2e-client", "connected"))
+	var counted error
+	if !listed.Contains("1 client") || listed.Contains("1 clients") {
+		counted = errors.New("one client is not counted as \"1 client\"")
+	}
+	j.expect(t, "one client is counted in the singular", listed, counted)
 	j.do(t, d, "X asks to revoke", key(d, "x"), ui.WindowShows("MCP clients", "Revoke e2e-client? Enter confirms"))
 	j.do(t, d, "revoke", key(d, "enter"), ui.WindowShows("MCP clients", "revoked"))
 

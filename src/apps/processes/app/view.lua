@@ -161,7 +161,7 @@ function M.draw_hive(width: integer, height: integer, nodes: {hive.Node}, prefer
     local online = 0
     for _, item in ipairs(nodes) do if item.online then online = online + 1 end end
     -- A sampling round names at least this node; none yet means none answered.
-    local counted = #nodes > 0 and " · " .. tostring(online) .. " of " .. tostring(#nodes) .. (#nodes == 1 and " node" or " nodes") or ""
+    local counted = #nodes > 0 and " · " .. tostring(online) .. " of " .. text.counted(#nodes, "node") or ""
     frame.header(painter, "PROCESSES", (paused and "Paused" or "Live · 1s") .. counted)
     frame.tabs(painter, 2, TABS, "hive")
     local first = 4
@@ -197,7 +197,7 @@ function M.draw_hive(width: integer, height: integer, nodes: {hive.Node}, prefer
     end
     local detail_y = height >= 10 and height - 2 or 0
     local last = (detail_y > 0 and detail_y or height - 1) - 1
-    frame.section(painter, first, "Nodes", #nodes > 0 and tostring(#nodes) .. (#nodes == 1 and " node" or " nodes") or nil, nil)
+    frame.section(painter, first, "Nodes", #nodes > 0 and text.counted(#nodes, "node") or nil, nil)
     local columns: {frame.Column} = {{title = "Node", width = 0}, {title = "State", width = 10},
         {title = "Heap", width = 12, align = "right"}, {title = "Goroutines", width = 11, align = "right"},
         {title = "Apps", width = 6, align = "right"}}

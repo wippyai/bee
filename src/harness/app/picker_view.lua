@@ -25,7 +25,7 @@ function M.draw(width: integer, height: integer, preferences: appearance.Prefere
     local theme, count, search = painter.theme, #listing.items, query or ""
     local item = listing.items[selected]
     local needs = item ~= nil and (not item.ready or item.needs_setup == true)
-    frame.header(painter, "PROFILES", count > 0 and (tostring(count) .. (count == 1 and " profile" or " profiles")) or nil)
+    frame.header(painter, "PROFILES", count > 0 and text.counted(count, "profile") or nil)
     local first = (searching or search ~= "") and 3 or 2
     if first == 3 and height >= 5 then frame.line(painter, 2, "Search: " .. search, searching and theme.text or theme.muted) end
     local message = count == 0 and "" or status

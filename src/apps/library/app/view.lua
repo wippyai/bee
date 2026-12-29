@@ -243,7 +243,7 @@ local function draw_platform(width: integer, height: integer, preferences: appea
     local footer_buttons: {frame.Button} = {}
     local rows = model.platform(state)
     local chosen = model.selected_row(state)
-    frame.header(painter, "LIBRARY  BEE", tostring(#rows) .. " packages · built in")
+    frame.header(painter, "LIBRARY  BEE", text.counted(#rows, "package") .. " · built in")
     if height >= 6 then frame.tabs(painter, 2, TABS, "tab_" .. state.tab) end
     local selected_index = 0
     local table_cells: {{string}} = {}

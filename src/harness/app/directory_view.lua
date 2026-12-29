@@ -79,7 +79,7 @@ function M.draw(width: integer, height: integer, preferences: appearance.Prefere
     local work = frame.layout(painter, false, true).work
     -- nil until the sessions are read.
     local rows: {protocol.SessionSnapshot} = listed or {}
-    local counted = listed and tostring(#rows) .. (#rows == 1 and " session" or " sessions") or "Sessions"
+    local counted = listed and text.counted(#rows, "session") or "Sessions"
     frame.header(painter, "SESSIONS", counted .. (filtered and " · this workspace" or "") .. (show_closed and " · closed shown" or ""))
     local capacity = math.floor(math.max(0, (work.height - math.max(1, #M.notice_lines(width, height, status))) / 3))
     local window = frame.window(#rows, capacity, selected, 0)

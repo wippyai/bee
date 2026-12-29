@@ -5,6 +5,7 @@ entries:
   kind: library.lua
   source: file://view.lua
   imports:
+    text: bee.ui:text
     frame: bee.ui:frame
     appearance: bee.ui:appearance
     markdown: bee.ui:markdown

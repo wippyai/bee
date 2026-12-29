@@ -2,6 +2,7 @@
 local frame = require("frame")
 local appearance = require("appearance")
 local markdown = require("markdown")
+local text = require("text")
 local M = {}
 type Client = {client_id: string, name: string, status: string, thread_id: string, expires_at: string}
 type Frame = {rows: {string}, hits: {frame.Hit}, controls: frame.Controls?, capacity: integer, offset: integer, total: integer}
@@ -10,7 +11,7 @@ function M.draw(width: integer, height: integer, preferences: appearance.Prefere
     local footer_buttons: {frame.Button} = {}
     local layout = frame.layout(painter, false, true)
     local clients: {Client} = listed or {}
-    frame.header(painter, "MCP CLIENTS", listed and tostring(#clients) .. " clients" or "")
+    frame.header(painter, "MCP CLIENTS", listed and text.counted(#clients, "client") or "")
     local chosen = clients[selected]
     local connecting = listed ~= nil and not records and (#clients == 0 or guide ~= nil)
     local window: frame.Window = {capacity = layout.work.height, offset = 0}

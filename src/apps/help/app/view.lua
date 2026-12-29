@@ -116,7 +116,7 @@ function M.draw(width: integer, height: integer, preferences: appearance.Prefere
             buttons = {{kind = "manuals_back", key = "Esc", label = "List", enabled = true, primary = true}}
         else
             local documents = manuals.search(state.documents, state.query)
-            frame.header(painter, "BEE KEYBOARD HELP", state.status == "" and tostring(#documents) .. " manuals" or "")
+            frame.header(painter, "BEE KEYBOARD HELP", state.status == "" and text.counted(#documents, "manual") or "")
             local first = layout.work.y
             local capacity = layout.work.height
             if state.query ~= "" or state.searching then

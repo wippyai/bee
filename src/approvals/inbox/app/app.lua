@@ -2,6 +2,7 @@
 -- revision, committed conflicts and unknown answers recovered by reading.
 -- Closing decides nothing.
 local tty = require("tty")
+local ui_text = require("ui_text")
 local client = require("client")
 local node_client = require("node_client")
 local machines = require("machines")
@@ -391,7 +392,7 @@ local function main(value: unknown)
             local who = state.requester_names and state.requester_names[grant.requester_id] or "App or agent"
             local lines = {"Access for " .. who, "State: " .. grant.state}
             if grant.until_ms then lines[#lines + 1] = windows.permanent(grant.until_ms) and "Lasts until you revoke it" or "Ends " .. clock.local_time(clock.stamp(grant.until_ms)) end
-            if grant.max_uses then lines[#lines + 1] = tostring(grant.used) .. " of " .. tostring(grant.max_uses) .. " uses" end
+            if grant.max_uses then lines[#lines + 1] = tostring(grant.used) .. " of " .. ui_text.counted(grant.max_uses, "use") end
             local access = grant.domain == "session_access" and review_lines.access_text(grant.scope.parameters, false, state.machines) or nil
             local folder = review_lines.folder_text(grant)
             if folder then lines[1] = folder; lines[#lines + 1] = "Revoking it stops this agent."

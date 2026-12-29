@@ -7,4 +7,8 @@ function M.bound(value: unknown, limit: integer): string
     if #clean <= limit then return clean end
     return utf8_text.cut(clean, limit) .. "…"
 end
+-- A count with its noun: "1 client", "2 clients".
+function M.counted(count: integer, one: string, many: string?): string
+    return tostring(count) .. " " .. (count == 1 and one or many or one .. "s")
+end
 return M

@@ -293,7 +293,7 @@ def run_shard(number, identities, run_root, toolchain, cores, count, discovered,
                    "WIPPY_CACHE_DIR": str(REPO / ".wippy/cache/tests"), "TMPDIR": str(fixture / "tmp"),
                    "LANG": "C.UTF-8", "NO_COLOR": "", "PATH": f"{binaries}:{fixture / 'bin'}:/usr/bin:/bin",
                    "BEE_FIXTURE_BIN": str(binaries), "BEE_FIXTURE_STREAMS": str(root / "fixtures/drivers"),
-                   "BEE_FIXTURE_HOOK_COMMAND": str(binaries / "gateway-client"), "BEE_AMBIENT_LIVE_PROVIDER": "none",
+                   "BEE_FIXTURE_HOOK_COMMAND": str(binaries / "gateway-client"),
                    "CLAUDE_CONFIG_DIR": str(fixture / "shell/claude"), "CODEX_HOME": str(fixture / "shell/codex"),
                    "ANTHROPIC_API_KEY": "fixture-shell-value-not-a-key", "GOMAXPROCS": str(min(4, max(2, math.ceil(cores / count))))}
     command = [str(toolchain), "test", "--memory-limit", "1G", "--host", "bee:terminal",

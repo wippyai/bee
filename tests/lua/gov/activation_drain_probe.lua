@@ -7,8 +7,4 @@ local function drain(): boolean
     return reconcile.drain()
 end
 
-local function pending(): boolean
-    return reconcile.backlog()
-end
-
-return {drain = drain, pending = pending}
+return {drain = drain}

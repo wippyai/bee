@@ -539,27 +539,6 @@ entries:
     actions: [security.policy.get, security.scope.create, funcs.security, funcs.call, registry.get, registry.snapshot, registry.overlay.get, registry.overlay.apply, registry.overlay.create.*, registry.overlay.update.*, registry.overlay.delete.*]
     resources: '*'
     effect: allow
-- name: admission_scope_probe
-  kind: function.lua
-  source: file://admission_scope_probe.lua
-  method: check
-  modules: [security]
-- name: admission_probe_call
-  kind: security.policy
-  policy:
-    actions: [funcs.call]
-    resources: [bee.tests.gov:admission_scope_probe]
-    effect: allow
-- name: activation_pending_probe
-  kind: function.lua
-  source: file://activation_drain_probe.lua
-  method: pending
-  imports:
-    reconcile: bee.gov:reconcile
-  security:
-    policies:
-    - bee.gov:service_policy
-    - bee.node.security:private_state_ask
 - name: process_grant_call_policy
   kind: security.policy
   meta: {type: test_support}

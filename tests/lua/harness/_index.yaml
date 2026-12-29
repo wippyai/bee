@@ -707,14 +707,6 @@ entries:
   variable: BEE_CLAUDE_BIN
   default: ''
   readonly: true
-- name: git_commit_enabled
-  kind: env.variable
-  meta:
-    type: test_support
-  storage: bee.placement.native.env:environment
-  variable: BEE_FIXTURE_GIT_COMMIT
-  default: ''
-  readonly: true
 - name: codex_bin
   kind: env.variable
   meta:
@@ -729,14 +721,6 @@ entries:
     type: test_support
   storage: bee.placement.native.env:environment
   variable: BEE_FIXTURE_STREAMS
-  readonly: true
-- name: ambient_live_provider
-  kind: env.variable
-  meta:
-    type: test_support
-  storage: bee.placement.native.env:environment
-  variable: BEE_AMBIENT_LIVE_PROVIDER
-  default: none
   readonly: true
 - name: carrier_client_policy
   kind: security.policy
@@ -3207,18 +3191,6 @@ entries:
     - contract.open
     resources:
     - bee.tests.threads.sessions:fake_owner
-    effect: allow
-- name: driver_bindings_migration_db
-  kind: db.sql.sqlite
-  meta: {type: test_support}
-  file: .wippy/harness-driver-bindings-migration-test.db
-  lifecycle: {auto_start: true}
-- name: driver_bindings_migration_policy
-  kind: security.policy
-  meta: {type: test_support}
-  policy:
-    actions: [db.get]
-    resources: [bee.tests.harness:driver_bindings_migration_db]
     effect: allow
 - name: escaping_reader
   kind: function.lua

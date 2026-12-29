@@ -13,6 +13,12 @@
 #   make e2e BEE=<binary>  drive that binary through its screen: the journeys of
 #                  e2e/journeys, with frames under e2e/.runs
 #   make e2e-hub BEE=<binary>  the journeys that reach the Wippy Hub
+#   make e2e-upgrade BEE=<binary> BEE_OLD=<previous release>  state of the old
+#                  release is refused with its remedy
+#   make e2e-docker BEE=<binary>  agents in containers; needs a Docker daemon
+#                  holding the base image of the product's coding recipe
+#   make e2e-live BEE=<binary> BEE_E2E_LIVE=<config>  the goal journey with the
+#                  real agy and its subscription login; spends model turns
 #   make build     pack the application, build dist/bee
 #   make install   install dist/bee as ~/.local/bin/bee (previous kept as bee.prev)
 #   make runtime-pin RUNTIME_VERSION=<commit>  pin the release build to one runtime commit
@@ -62,7 +68,7 @@ LINT_FLAGS := --memory-limit 1G --set lua.cache.dir=$(LUA_CACHE) --set lua.cache
 	runtime-pin native-pin drivers-release hub-publish \
 	lint hygiene agent-corpus-local agent-corpus-check fixture-install fixture-lint \
 	check test test-shard test-prepare test-python test-native test-drivers boot-check budgets \
-	e2e e2e-hub e2e-self \
+	e2e e2e-hub e2e-upgrade e2e-docker e2e-live e2e-self \
 	ci-tools ci-tools-outputs ci-profile ci-assemble ci-import ci-lint ci-stamp ci-require ci-warm ci-plan ci-gate \
 	release-package release-rosetta release-verify release-publish
 
@@ -265,7 +271,7 @@ test-shard: test-prepare
 # binary in isolated run directories with stub agent CLIs and need git, sqlite3
 # and unprivileged user namespaces on the host.
 e2e-self:
-	cd e2e && go vet -tags hub ./... && env -u BEE go test -count=1 ./...
+	cd e2e && for tags in hub upgrade docker live; do go vet -tags $$tags ./... || exit 1; done && env -u BEE go test -count=1 ./...
 
 e2e:
 	@test -n "$(BEE)" || { echo "set BEE=<bee binary>"; exit 2; }
@@ -275,6 +281,27 @@ e2e:
 e2e-hub:
 	@test -n "$(BEE)" || { echo "set BEE=<bee binary>"; exit 2; }
 	cd e2e && BEE=$(abspath $(BEE)) go test -tags hub -count=1 -v -run '^TestHub' ./journeys
+
+# BEE_OLD is the binary of the previous release, which creates the state the
+# binary under test refuses.
+e2e-upgrade:
+	@test -n "$(BEE)" -a -n "$(BEE_OLD)" || { echo "set BEE=<bee binary> BEE_OLD=<previous release binary>"; exit 2; }
+	cd e2e && BEE=$(abspath $(BEE)) BEE_OLD=$(abspath $(BEE_OLD)) go test -tags upgrade -count=1 -v -run '^TestUpgrade' ./journeys
+
+# Needs a Docker daemon the person may use, the coding recipe's base image on
+# the host and the bee-coding network or permission to create it. It removes the
+# containers, images and volumes it creates. The daemon binds host paths, so
+# frames show the run's paths with the home folder redacted.
+e2e-docker:
+	@test -n "$(BEE)" || { echo "set BEE=<bee binary>"; exit 2; }
+	cd e2e && BEE=$(abspath $(BEE)) BEE_E2E_DOCKER=daemon go test -tags docker -count=1 -v -run '^TestDocker(Agent|RefusedImage)$$' ./journeys
+	cd e2e && BEE=$(abspath $(BEE)) BEE_E2E_DOCKER=unreachable go test -tags docker -count=1 -v -run '^TestDockerUnreachable$$' ./journeys
+
+# BEE_E2E_LIVE names a file outside the repository with agy, account, model
+# (gemini-helium-high) and turn_budget.
+e2e-live:
+	@test -n "$(BEE)" -a -n "$(BEE_E2E_LIVE)" || { echo "set BEE=<bee binary> BEE_E2E_LIVE=<config>"; exit 2; }
+	cd e2e && BEE=$(abspath $(BEE)) BEE_E2E_LIVE=$(abspath $(BEE_E2E_LIVE)) go test -tags live -count=1 -v -timeout 45m -run '^TestLive' ./journeys
 
 # --- CI ---
 

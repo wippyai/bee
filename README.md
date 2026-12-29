@@ -338,7 +338,32 @@ Linux with git, sqlite3 and unprivileged user namespaces.
 make e2e-self               # vet and test the harness itself, without a binary
 make e2e BEE=dist/bee       # run the journeys on a binary
 make e2e-hub BEE=dist/bee   # the journeys that install from the Wippy Hub
+make e2e-upgrade BEE=dist/bee BEE_OLD=/path/to/previous/bee
+make e2e-docker BEE=dist/bee
+make e2e-live BEE=dist/bee BEE_E2E_LIVE=/path/to/live.toml
 ```
+
+The release workflow runs `make e2e`. The other tiers run by hand:
+
+| Tier | Needs |
+|---|---|
+| `e2e-hub` | network access to the Wippy Hub |
+| `e2e-upgrade` | the previous release binary in `BEE_OLD` |
+| `e2e-docker` | a Docker daemon, the base image of the coding recipe already pulled; it removes what it creates |
+| `e2e-live` | the agy CLI and a signed-in account under `~/.agy-profiles`; it spends model turns |
+
+The live tier reads `BEE_E2E_LIVE`, a file kept outside the repository:
+
+```toml
+agy = "/path/to/agy"
+account = "name"
+model = "gemini-helium-high"
+turn_budget = 20
+```
+
+It puts only that agy on the run's PATH, accepts no other model, keeps at most
+two agent windows, and stops the run when the host's available memory falls
+under 20 GB or one of its processes passes 6 GB.
 
 A run writes its screen frames, contact sheets and `manifest.json` under
 `e2e/.runs/<journey>/<run>/artifacts/`.

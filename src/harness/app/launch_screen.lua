@@ -37,7 +37,7 @@ function M.hold(screen: Screen, draw: Draw, waits: {Wait}, press: ((string) -> s
     local dirty = true
     local ended: string? = nil
     local function key(data: tty.TTYEvent): string?
-        if data.key_type == "escape" or data.key_type == "esc" or (data.ctrl and data.key == "q") then return "closed" end
+        if data.key_type == "escape" or data.key_type == "esc" then return "closed" end
         dirty = true
         return press and press((data.key_type == "return" or data.key_type == "enter") and "enter" or tostring(data.key):lower())
     end

@@ -1,6 +1,5 @@
--- MIT. Attempt homes and retained session directories under the placement
--- root. Directory keys are derived digests, never caller identifiers; a
--- key that already exists is a collision, not a reuse.
+-- MIT. Attempt homes and retained session directories under the placement root;
+-- keys are derived digests and an existing one collides.
 local fs = require("fs")
 local hash = require("hash")
 local bounds = require("bounds")
@@ -15,9 +14,8 @@ M.ATTEMPTS = "attempts"
 M.SESSIONS = "sessions"
 M.MAX_REPLAY_BYTES = 16384
 M.REPLAY_CHUNK_BYTES = 4096
--- Login bytes are opaque provider state. They have a separate, larger bound
--- from declarative configuration and are never compared on retained reuse:
--- the harness may refresh them while it owns the private home.
+-- Login bytes are opaque provider state with a larger bound, excluded from reuse
+-- comparison since the harness may refresh them.
 M.MAX_LOGIN_BYTES = 65536
 M.MAX_LOGIN_IDENTITY_BYTES = 2048
 type LoginSource = {provider: string, workspace_id: string, name: string, source_ref: string, optional: boolean?}
@@ -40,9 +38,7 @@ local function volume(): (fs.FS?, string?)
     if not vol then return nil, "placement root unavailable" end
     return vol, nil
 end
--- FileInfo mode comes from the selected fs.directory's actual OS root. The
--- declared registry mode is only a creation request, not proof that an
--- existing root excludes group and other users.
+-- Mode comes from the actual OS root, not the declared registry mode.
 local function private_root(vol: fs.FS): string?
     local info, stat_error = vol:stat("/")
     if not info then return "stat placement root: " .. tostring(stat_error) end
@@ -57,8 +53,7 @@ function M.check_private_root(): string?
     if not vol then return vol_error or "placement root unavailable" end
     return private_root(vol)
 end
--- owned_root reports why the placement root is not Bee's own directory. A
--- start checks it once, before it puts anything private there.
+-- Why the placement root is not Bee's own directory; checked once at start.
 function M.owned_root(): string?
     local directory, directory_error = M.os_path("")
     local executor, executor_error = resources.executor()
@@ -66,9 +61,8 @@ function M.owned_root(): string?
     local foreign = paths.owned(directory, executor)
     return foreign and "placement root " .. directory .. ": " .. foreign or nil
 end
--- Two concurrent launches may race after both see a missing parent directory.
--- A directory already created by the other launch is ready, while a
--- non-directory or I/O failure retains its error.
+-- A directory another launch just created is ready; a non-directory or I/O failure
+-- errors.
 function M.ensure(vol: fs.FS, path: string): string?
     local exists = vol:exists(path)
     if exists then
@@ -82,8 +76,7 @@ function M.ensure(vol: fs.FS, path: string): string?
     end
     return nil
 end
--- Creates the attempt home; an existing directory under the derived key
--- means another attempt already claimed it.
+-- An existing directory means another attempt claimed the key.
 function M.create_attempt(home_key: string): (string?, string?)
     local vol, vol_error = volume()
     if not vol then return nil, vol_error end
@@ -97,7 +90,7 @@ function M.create_attempt(home_key: string): (string?, string?)
     if home_error then return nil, home_error end
     return path, nil
 end
--- Session directories are retained across attempts and created on demand.
+-- Retained across attempts, created on demand.
 function M.ensure_session(session_key: string): (string?, string?)
     local vol, vol_error = volume()
     if not vol then return nil, vol_error end
@@ -110,9 +103,8 @@ function M.ensure_session(session_key: string): (string?, string?)
     if home_error then return nil, home_error end
     return path, nil
 end
--- Two authorized cleanup callers may race after both read a pending attempt.
--- An entry already removed by the other caller is complete, while a path
--- still present after an I/O failure must retain its error.
+-- An entry another caller removed counts as removed; one still present after an
+-- I/O failure errors.
 function M.remove_tree(vol: fs.FS, path: string): string?
     local iterator, state, first = vol:readdir(path)
     if not iterator then
@@ -133,8 +125,7 @@ function M.remove_tree(vol: fs.FS, path: string): string?
     if not removed and vol:exists(path) ~= false then return "remove " .. path .. ": " .. tostring(err) end
     return nil
 end
--- remove_session_file removes one file placement materialized into a
--- session's home; removing a file already gone succeeds.
+-- Removing an absent file succeeds.
 function M.remove_session_file(session_key: string, relative: string): string?
     if not formats.path(relative) then return "session file path escapes the home" end
     local vol, vol_error = volume()
@@ -158,12 +149,9 @@ function M.attempt_exists(home_key: string): boolean
     if not vol then return false end
     return vol:exists("/" .. M.ATTEMPTS .. "/" .. home_key) == true
 end
--- The OS path of a placement path, for the child's environment.
--- write_protected: one file under a selected attempt or session home,
--- created exclusively so a pre-existing file fails instead of being merged
--- or replaced. A retained home may replay only byte-identical host-approved
--- content, read to a fixed bound; it never overwrites an existing file.
--- created records the parents this runner made in this start, so a second
+-- Creates one file exclusively under an attempt or session home. A retained home
+-- replays only byte-identical approved content; created tracks parents this
+-- runner made this start.
 -- file in one of them is written into a directory the runner itself
 -- created moments ago and never into one it found.
 local function retained_content(vol: fs.FS, path: string, content: string): string?
@@ -198,12 +186,8 @@ function M.write_protected(home_path: string, relative: string, content: string,
     local parent = root
     for segment in directories:gmatch("[^/]+") do
         parent = parent .. "/" .. segment
-        -- The attempt home was created by this runner moments ago, so the
-        -- parent is created here, never adopted: an existing entry, whether a
-        -- directory, a link or anything else, refuses the write unless this
-        -- runner created it in this start. Symlink resolution below the
-        -- volume root is the runtime fs module's own containment, which this
-        -- code assumes rather than proves.
+        -- Parents are created here only when this runner made them in this start;
+        -- symlink containment below the root is the fs module's.
         if vol:exists(parent) then
             if not created or not created[parent] then return nil, "configuration parent already exists" end
         else
@@ -222,10 +206,8 @@ function M.write_protected(home_path: string, relative: string, content: string,
     if closed == false then return nil, "close configuration: " .. tostring(close_error) end
     return target, nil, false
 end
--- Only materialization's persisted delivery files use this operation. Login
--- and provider conversation files retain their separate ownership. The runtime
--- verifies/pins existing parents; missing parents can only be created through
--- directories this materialization itself created.
+-- Only materialization's delivery files; missing parents are created only through
+-- directories it created.
 function M.publish_configuration(home_path: string, relative: string, content: string, created: {[string]: boolean}?, composed: boolean?): (string?, string?, boolean?)
     if relative == "" or relative:find("^/") or relative:find("%.%.") then return nil, "configuration path escapes the home", false end
     local bound = composed == true and types.MAX_COMPOSED_CONFIGURATION_BYTES or M.MAX_REPLAY_BYTES
@@ -259,8 +241,7 @@ function M.publish_configuration(home_path: string, relative: string, content: s
     end
     return target, nil, false
 end
--- login_destination is where a delivered login goes in a home, with the name of
--- the source that home stays bound to.
+-- Where a login goes in a home, with the source name it stays bound to.
 function M.login_destination(secret: credential_protocol.Secret, format: formats.Format): (LoginDestination?, string?)
     if not format.file then return nil, "login format has no file" end
     local source: LoginSource = {provider = secret.provider, workspace_id = secret.workspace_id, name = secret.name, source_ref = secret.source_ref,
@@ -314,10 +295,8 @@ function M.read_provider_file(_: string, relative: string): (string?, string?)
     if not formats.path(relative) then return nil, "provider file path escapes the home" end
     return nil, "provider login write-back requires runtime no-follow fs"
 end
--- Read a composition base from this retained private home and compare the bytes
--- read in this call with the durable initializer digest. Provider state is
--- writable, so path admission alone is never composition authority. An empty
--- file is a valid empty base; a missing or changed file refuses the launch.
+-- Reads a composition base and compares it with the recorded digest, since
+-- provider state is writable; empty is valid, changed or missing refuses.
 function M.read_configuration(home_path: string, relative: string, expected_digest: string): (string?, string?)
     if not formats.path(relative) then return nil, "configuration base path escapes the home" end
     if #expected_digest ~= 64 or not expected_digest:match("^[0-9a-f]+$") then return nil, "configuration base digest is invalid" end
@@ -337,14 +316,12 @@ end
 local function write_exclusive(vol: fs.FS, path: string, content: string): string?
     local file, open_error = vol:open(path, "wx")
     if not file then return "create retained login: " .. tostring(open_error) end
-    -- Exclusive creation is the complete write for an admitted empty setup
-    -- file. The runtime file API rejects write("") as missing data.
+    -- Exclusive creation writes an empty setup file, as write("") fails.
     local written: boolean = true
     local write_error: unknown = nil
     if content ~= "" then written, write_error = file:write(content) end
     local closed, close_error = file:close()
-    -- The pinned Lua fs API returns a success boolean, rather than a byte
-    -- count. A false result is its only exposed short-write/error signal.
+    -- The fs API returns success only, its sole short-write signal.
     if written ~= true then return "write retained login: " .. tostring(write_error) end
     if closed == false then return "close retained login: " .. tostring(close_error) end
     return nil
@@ -365,9 +342,8 @@ local function create_login_parents(vol: fs.FS, root: string, relative: string, 
     end
     return nil
 end
--- Inspect the retained login commit marker without changing the home. Placement
--- uses this before binding setup-file digests, so a new marker can never become
--- visible before the external binding that makes its configuration reusable.
+-- Reads the retained login marker without change, before setup-file digests are
+-- bound.
 function M.login_replayed(home_path: string, destination: LoginDestination): (boolean?, string?)
     local identity, identity_error = canonical.encode(destination.source)
     if not identity then return nil, "encode retained login identity: " .. tostring(identity_error) end
@@ -389,8 +365,7 @@ function M.login_replayed(home_path: string, destination: LoginDestination): (bo
     if not vol:exists(target) and destination.source.optional ~= true then return nil, "retained login is incomplete" end
     return true, nil
 end
--- login_held reports whether a home marked for this login source holds its
--- login file, which the seed or a sign-in inside the home writes.
+-- Whether a marked home holds its login file.
 function M.login_held(home_path: string, destination: LoginDestination): (boolean?, string?)
     local replayed, replay_error = M.login_replayed(home_path, destination)
     if replayed ~= true then return replayed, replay_error end
@@ -398,10 +373,8 @@ function M.login_held(home_path: string, destination: LoginDestination): (boolea
     if not vol then return nil, vol_error end
     return vol:exists(home_path .. "/home/" .. destination.path) == true, nil
 end
--- Seeds one admitted login destination. On later resumes it verifies
--- the non-secret source identity and leaves the destination untouched: the
--- harness's opaque refresh is therefore retained without applying immutable
--- configuration replay rules to authentication bytes.
+-- Seeds one login destination; resumes verify the source identity and keep the
+-- harness's refreshed bytes.
 function M.retain_login(home_path: string, destination: LoginDestination, opaque: string?, created: {[string]: boolean}?): (string?, string?, boolean?)
     if opaque == nil then
         if destination.source.optional ~= true then return nil, "required login bytes missing" end
@@ -429,14 +402,13 @@ function M.retain_login(home_path: string, destination: LoginDestination, opaque
     local parents: {[string]: boolean} = created or {}
     local parent_error = create_login_parents(vol, root, destination.path, parents)
     if parent_error then return nil, parent_error end
-    -- The ready marker is written only after the opaque bytes. A failed or
-    -- interrupted seed leaves no accepted marker and is refused on resume.
+    -- The ready marker follows the bytes, so an interrupted seed is refused.
     if opaque ~= nil then
         local write_error = write_exclusive(vol, target, opaque)
         if write_error then return nil, write_error end
     end
-    -- Host setup may be admitted independently from optional login bytes. The
-    -- component's ordinary initializers still run only with a present login.
+    -- Host setup is admitted apart from optional login bytes; initializers need a
+    -- present login.
     local file = destination.format.file
     if not file then return nil, "login format has no file" end
     for _, item in ipairs(file.initialize) do
@@ -447,16 +419,14 @@ function M.retain_login(home_path: string, destination: LoginDestination, opaque
             if setup_error then return nil, setup_error end
         end
     end
-    -- Optional absence commits the source binding too. Later CLI sign-in or
-    -- sign-out belongs to this private home and must not trigger reseeding.
+    -- Absence also commits the source binding, so later CLI sign-in or out stays
+    -- private to the home.
     local identity_write_error = write_exclusive(vol, identity_target, identity)
     if identity_write_error then return nil, identity_write_error end
     return target, nil, false
 end
--- Disposable attempt homes have no retained identity marker. They receive the
--- same broker-decoded login and setup files, each created once below the new
--- private home. The token file remains writable to its provider process and
--- can be returned through the broker's exact-file write-back operation.
+-- Disposable homes get the same login and setup files once, with a writable token
+-- file for the broker's write-back.
 function M.project_attempt_login(home_path: string, destination: LoginDestination, opaque: string?, created: {[string]: boolean}?): (string?, string?)
     if opaque == nil then
         if destination.source.optional ~= true then return nil, "required login bytes missing" end
@@ -491,7 +461,7 @@ function M.project_attempt_login(home_path: string, destination: LoginDestinatio
     end
     return target, nil
 end
--- private_volume is the placement root that holds every isolated home.
+-- The placement root holding isolated homes.
 function M.private_volume(): (fs.FS?, string?)
     local vol, vol_error = volume()
     if not vol then return nil, vol_error end

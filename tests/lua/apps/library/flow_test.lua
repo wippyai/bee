@@ -1,7 +1,4 @@
--- MIT. The Library's pointer actions and package flow over a recorded
--- confirmation owner and a recorded Hub read queue: the list's refresh hit
--- reloads the tab, and confirming a Hub change accepts the displayed target
--- with the gesture the person confirmed with before the apply starts.
+-- MIT.
 local test = require("test")
 local channel = require("channel")
 local confirmation = require("confirmation")
@@ -22,8 +19,6 @@ type Ask = (string, Object) -> caller.Envelope?
 
 local DIGEST = string.rep("a", 64)
 
--- owner answers the confirmation calls the way the approvals owner does for
--- one pending confirmation that the person approves.
 local function owner(recorded: Recorded): Ask
     return function(method: string, request: Object): caller.Envelope?
         recorded.methods[#recorded.methods + 1] = method

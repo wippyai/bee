@@ -2,8 +2,7 @@ local exec = require("exec")
 local types = require("types")
 local resources = require("resources")
 local M = {}
--- stdin_close: whether the executor can end a child's stdin after writing,
--- which a launch that reads its input until end of file requires.
+-- Whether the executor can close a child's stdin after writing.
 type Measurement = {capability: types.Capability, exit_observation: types.ExitObservation, stdin_close: boolean, detail: string}
 function M.measure(): Measurement
     local executor_ref, reference_error = resources.executor()

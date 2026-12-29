@@ -1,4 +1,4 @@
--- MIT. Schema configuration fields and typed edits.
+-- MIT.
 local test = require("test")
 local form = require("form")
 local function define_tests()

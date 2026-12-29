@@ -1,11 +1,10 @@
--- MIT. Launch work remains in the thread journal and settles per WorkRef.
+-- MIT.
 local test = require("test")
 local events = require("events")
 local harness = require("harness")
 local bounds = require("bounds")
 local owner_store = require("owner")
 local WORKSPACE = string.rep("a", 32)
--- A workspace no other suite writes, for assertions over workspace-wide scans.
 local function own_workspace(): string
     return (harness.key():gsub("-", ""))
 end

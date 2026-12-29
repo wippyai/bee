@@ -1,8 +1,4 @@
--- MIT. Authoritative session-to-desktop workspace enforcement at the node
--- owner: real managed-actor Agents window visibility and --session routing,
--- mismatch denial before opening with clear remedy, idempotency, existing
--- session window reuse/surfacing, stale desktop/window moves, terminal
--- presentation attachment, and preserved remote Hive workspace allowances.
+-- MIT.
 local test = require("test")
 local json = require("json")
 local system = require("system")
@@ -92,7 +88,6 @@ local function approve_workspace(workspace: string, session: Session, key: strin
         approval_id = requested.approval_id})).status, "granted")
 end
 
--- await_screen waits until viewport shows every needle and omits absent.
 local function await_screen(viewport: tty.Viewport, needles: {string}, absent: string?): string
     local updates = assert(viewport:updates())
     local deadline = time.after("15s")
@@ -238,11 +233,9 @@ local function define_tests()
             local home_ws = home_workspace()
             local other_ws = harness.isolated("sw-other")
 
-            -- Open a managed agent in home_ws first (starting the gateway listener) and grant bee.node:workspace.
             local second_agent = sessions.open(home_ws, "sw-second-agent")
             approve_workspace(home_ws, second_agent, "sw-second-workspace")
 
-            -- Pair an external MCP client in home_ws and grant bee.node:workspace.
             local paired = harness.value(external.request({name = "Session Window CLI", workspace_id = home_ws, caller = "sw-cli"}))
             harness.approve(home_ws, paired.approval_id)
             local client_id = assert(bounds.id(paired.client_id))
@@ -254,7 +247,6 @@ local function define_tests()
             }
             approve_workspace(home_ws, outside, "sw-outside-workspace")
 
-            -- Real durable session in home_ws with distinctive title and turn text.
             local title = "Home Audit Session"
             local prompt_text = "Verify targeted session routing 9182"
             local home_session = create_session(home_ws, title, prompt_text)
@@ -269,7 +261,6 @@ local function define_tests()
 
             local windows_to_close: {string} = {}
             local ok, failure = pcall(function()
-                -- 1. Mismatch denial BEFORE opening with clear remedy (different workspace desktop).
                 local before = running_count()
                 local mismatch = refusal(sessions.tool_call(outside, "workspace", {
                     operation = "window_open", desktop = other_desk, session = home_session, key = "sw-mismatch"}))
@@ -279,14 +270,12 @@ local function define_tests()
                 test.contains(mismatch, "desktop_workspace")
                 test.eq(running_count(), before, "mismatched window_open spawned a window")
 
-                -- Wrong-node session ref is denied before opening with clear remedy.
                 local wrong_node = refusal(sessions.tool_call(outside, "workspace", {
                     operation = "window_open", desktop = home_desk_1, session = "bs:other-bee:" .. home_ws .. ":remote", key = "sw-wrong-node"}))
                 test.contains(wrong_node, "DENIED")
                 test.contains(wrong_node, "other-bee")
                 test.eq(running_count(), before, "wrong-node window_open spawned a window")
 
-                -- Direct node owner call is also authoritatively denied (cannot bypass workspace.lua).
                 local direct_val, direct_err = client.call(here, "open", {
                     app = AGENTS, desktop = other_desk, args = {arguments = {"--session", home_session}}})
                 test.is_nil(direct_val)
@@ -294,7 +283,6 @@ local function define_tests()
                 test.contains(tostring(direct_err), other_ws)
                 test.eq(running_count(), before, "direct mismatched owner open spawned a window")
 
-                -- 2. Same-workspace window_open: verify actual managed actor, real --session routing, and rendered screen.
                 local opened = tool({operation = "window_open", desktop = home_desk_1, session = home_session, key = "sw-home-win"})
                 test.eq(opened.existing, false)
                 test.eq(opened.app, AGENTS)
@@ -303,7 +291,6 @@ local function define_tests()
                 windows_to_close[#windows_to_close + 1] = win_id
                 test.eq(running_count(), before + 1)
 
-                -- Attested managed application actor lives in home_ws.
                 local db = assert(sql.get("bee:db"))
                 local alias_rows = assert(db:query("SELECT active, definition_id FROM bee_thread_app_alias WHERE instance = ?",
                     {"bee.application:" .. home_ws .. ":" .. win_id}))
@@ -312,7 +299,6 @@ local function define_tests()
                 test.eq(alias_rows[1].active, 1)
                 test.eq(alias_rows[1].definition_id, AGENTS)
 
-                -- Real viewport proves the Agents app actually routed --session into the session view (NOT "0 sessions").
                 local viewport = assert(tty.attach(tostring(node_call("attach", {id = win_id}).ref)))
                 local ok_view, view_err = pcall(function()
                     assert(viewport:resize(120, 30))
@@ -326,13 +312,11 @@ local function define_tests()
                 test.neq(live_title, "Agents")
                 test.contains(live_title, prompt_text)
 
-                -- 3. Idempotency: repeating the same key returns existing=true and spawns no second window.
                 local again = tool({operation = "window_open", desktop = home_desk_1, session = home_session, key = "sw-home-win"})
                 test.eq(again.window, win_id)
                 test.eq(again.existing, true)
                 test.eq(running_count(), before + 1)
 
-                -- 4. Reuse & surface: a different key or second agent reuses the live session window, surfaces it, and preserves ownership.
                 local events = assert(process.listen(client.EVENTS, {message = true}))
                 node_call("watch", {desktop = home_desk_1})
                 local ok_surf, surf_err = pcall(function()
@@ -350,7 +334,6 @@ local function define_tests()
                     test.eq(running_count(), before + 1)
                     next_attention(events, win_id)
 
-                    -- Ownership stays with outside; second_agent sees yours=false and cannot close it.
                     local listed_other = sessions.structured(sessions.tool_call(second_agent, "workspace", {operation = "list"}))
                     local found_other: Object? = nil
                     for _, raw in ipairs(assert(bounds.array(listed_other.windows, 4096))) do
@@ -368,7 +351,6 @@ local function define_tests()
                 process.unlisten(events)
                 assert(ok_surf, tostring(surf_err))
 
-                -- 5. Same-workspace window_move succeeds; cross-workspace window_move is denied.
                 local moved = tool({operation = "window_move", window = win_id, desktop = home_desk_2})
                 test.eq(moved.window, win_id)
                 test.eq(moved.desktop, home_desk_2)
@@ -380,7 +362,6 @@ local function define_tests()
                 test.contains(bad_move, other_ws)
                 test.eq(assert(running_window(win_id)).desktop, home_desk_2)
 
-                -- 6. Stale move: switch home_desk_1 to other_ws; both window_open (new & retried key) and window_move onto it are denied.
                 test.eq(tool({operation = "desktop_workspace", desktop = home_desk_1, workspace = other_ws}).workspace, other_ws)
 
                 local stale_new = refusal(sessions.tool_call(outside, "workspace", {
@@ -399,7 +380,6 @@ local function define_tests()
                 test.contains(stale_move, other_ws)
                 test.eq(assert(running_window(win_id)).desktop, home_desk_2)
 
-                -- Following the remedy (switching other_desk to home_ws) makes moving/opening on it succeed.
                 test.eq(tool({operation = "desktop_workspace", desktop = other_desk, workspace = home_ws}).workspace, home_ws)
                 test.eq(tool({operation = "window_move", window = win_id, desktop = other_desk}).desktop, other_desk)
                 test.eq(assert(running_window(win_id)).desktop, other_desk)
@@ -429,7 +409,6 @@ local function define_tests()
             local home_desk = tostring(tool({operation = "desktop_create", title = "Term Desk", workspace = home_ws, key = "sw-term-desk"}).desktop)
             local before = running_count()
 
-            -- A hook-delivered session + its retained presentation owner opens NO node desktop window by itself.
             local term_session = create_session(home_ws, "Live Terminal Session", nil, {delivery = "hook", provider = "claude"})
             local owner_name = "bee.session.window/" .. term_session
             local requests = assert(process.listen("bee.session.window.request", {message = true}))
@@ -466,7 +445,6 @@ local function define_tests()
             end)
 
             local ok, failure = pcall(function()
-                -- Creating the session and registering its presentation owner created zero desktop windows.
                 test.eq(running_count(), before)
 
                 local opened = tool({operation = "window_open", desktop = home_desk, session = term_session, key = "sw-term-1"})
@@ -474,7 +452,6 @@ local function define_tests()
                 win_id = tostring(opened.window)
                 test.eq(running_count(), before + 1)
 
-                -- Attach to the real Agents window and confirm it actually mounted the presentation viewport.
                 local viewport = assert(tty.attach(tostring(node_call("attach", {id = win_id}).ref)))
                 local ok_view, view_err = pcall(function()
                     assert(viewport:resize(100, 24))
@@ -484,7 +461,6 @@ local function define_tests()
                 assert(ok_view, tostring(view_err))
                 test.eq(attach_count, 1)
 
-                -- Opening the same terminal session under a different key reuses the live window instead of spawning a second unattachable window.
                 local second = tool({operation = "window_open", desktop = home_desk, session = term_session, key = "sw-term-2"})
                 test.eq(second.window, win_id)
                 test.eq(second.existing, true)
@@ -521,7 +497,6 @@ local function define_tests()
             local target_session = create_session(target_ws, target_title, target_input)
             local other_session = create_session(other_ws, "Other Workspace Session", "Hidden")
 
-            -- Approve narrow "desktops" scope for target_ws only.
             test.eq(hive_workspace_call(exec, here, "desktop_create",
                 {title = "Seed", workspace = target_ws, key = "sw-rem-seed"}, target_ws).ok, false)
             local pending = supervisor_pending(target_ws, subject, binding_id)
@@ -538,7 +513,6 @@ local function define_tests()
             local ok, failure = pcall(function()
                 local before = running_count()
 
-                -- Cross-workspace and wrong-node sessions are denied at the node owner without opening any window.
                 for _, bad_session in ipairs({other_session, "bs:other-node:" .. target_ws .. ":wrong"}) do
                     local res = hive_workspace_call(exec, here, "window_open",
                         {desktop = target_desk, session = bad_session, key = "sw-rem-bad"}, target_ws)
@@ -550,7 +524,6 @@ local function define_tests()
                 end
                 test.eq(running_count(), before)
 
-                -- Same-workspace session opens and renders its actual session view under target_ws's managed actor.
                 local opened = hive_workspace_call(exec, here, "window_open",
                     {desktop = target_desk, session = target_session, key = "sw-rem-win"}, target_ws)
                 test.eq(opened.ok, true, assert(json.encode(opened)))
@@ -568,7 +541,6 @@ local function define_tests()
                 viewport:close()
                 assert(ok_view, tostring(view_err))
 
-                -- Reopening with another key reuses the same window in target_ws.
                 local reused = hive_workspace_call(exec, here, "window_open",
                     {desktop = target_desk, session = target_session, key = "sw-rem-win-2"}, target_ws)
                 test.eq(reused.ok, true)
@@ -577,7 +549,6 @@ local function define_tests()
                 test.eq(reuse_val.existing, true)
                 test.eq(running_count(), before + 1)
 
-                -- Confirm owner_service did not widen its security policies.
                 local owner_service = assert(registry.get("bee.node.service:owner_service"))
                 local sec = assert(bounds.object(assert(bounds.object(assert(bounds.object(owner_service.data)).lifecycle)).security))
                 for _, policy in ipairs(assert(bounds.array(sec.policies, 32))) do

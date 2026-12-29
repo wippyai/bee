@@ -1,5 +1,4 @@
--- MIT. Grok's ACP channel decodes its own frames; every other stream goes
--- through the codec the request's descriptor selects.
+-- MIT. Grok's ACP channel decodes its frames; other streams use the codec.
 local universal = require("universal")
 local acp = require("acp")
 local bounds = require("bounds")

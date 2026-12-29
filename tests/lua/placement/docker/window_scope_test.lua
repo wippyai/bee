@@ -1,5 +1,4 @@
 -- SPDX-License-Identifier: MIT
--- Agent windows open their Docker sessions under the Agents presentation authority.
 local test = require("test")
 local registry = require("registry")
 local security = require("security")

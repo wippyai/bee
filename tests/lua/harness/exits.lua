@@ -1,4 +1,4 @@
--- MIT. Collect monitored exits without losing another awaited process's result.
+-- MIT.
 local process = require("process")
 local bounds = require("bounds")
 local M = {}
@@ -40,8 +40,7 @@ function M.collect(pids: {string}, exited: {[string]: Outcome}, receive: Receive
 end
 function M.paused(pid: string, wanted: string, exited: {[string]: Outcome}, receive: Receive)
     while true do
-        -- EXIT and barrier reports have separate delivery queues. A barrier
-        -- already sent by the exiting carrier precedes the absent-barrier result.
+        -- EXIT and barrier reports have separate queues; a sent barrier precedes the absent result.
         local raw = receive(true)
         if not raw then
             local outcome = exited[pid]

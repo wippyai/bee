@@ -1,5 +1,4 @@
--- MIT. What a live outside client sees over the wire: the tools listed after
--- pairing, after each further trait the person grants, and after revocation.
+-- MIT.
 local test = require("test")
 local approval_effect = require("approval_effect")
 local external = require("external")

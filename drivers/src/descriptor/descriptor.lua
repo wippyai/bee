@@ -1,4 +1,4 @@
--- MIT. Strict decoder and registry reader for declarative external CLI drivers.
+-- MIT. Strict decoder and registry reader of external CLI driver descriptors.
 local login_evidence_types = require("login_evidence_types")
 local bounds = require("bounds")
 local registry = require("registry")
@@ -12,11 +12,9 @@ local template_checks = require("template_checks")
 local M = {}
 type PermissionAnswer = {transport: string, adapter_ref: string?, reason: string?}
 type Capabilities = {permission_answers: {[string]: PermissionAnswer}}
--- An endpoint mapping says how the CLI reaches a host-selected endpoint of one
--- protocol: environment variables set to endpoint fields, or a provider entry
--- the driver's configure method renders, with constant data and fields taken
--- from the endpoint. Endpoint fields are base_url, model and plain_http (the
--- base URL is plain http); requires names the fields a protocol needs.
+-- How a CLI reaches a host endpoint of one protocol: variables set from endpoint
+-- fields, or a rendered provider entry. Fields are base_url, model and
+-- plain_http; requires names the needed ones.
 type EndpointProvider = {type: string, data: {[string]: unknown}, fields: {[string]: string}}
 type EndpointMapping = {protocol: string, requires: {string}, environment: {[string]: string}, provider: EndpointProvider?}
 M.ENDPOINT_FIELDS = {"base_url", "model", "plain_http"}
@@ -97,9 +95,8 @@ M.MAX_TEMPLATE_DEPTH = template_checks.MAX_TEMPLATE_DEPTH
 
 type Object = {[string]: unknown}
 type OptionValue = string | number | boolean | {[string]: unknown} | {unknown}
--- A tool allow mapping names the JSON settings file of the CLI's private HOME
--- and the list in it that names the tools the CLI calls without asking. entry
--- is that list's form of one tool of the Bee server; {tool} is the tool's name.
+-- The settings file and list of tools the CLI calls unasked; entry is the form of
+-- one Bee tool with {tool}.
 type ToolAllow = {file: string, path: {string}, entry: string}
 type Descriptor = {
     schema_revision: string,
@@ -117,13 +114,10 @@ type Descriptor = {
     configure: string,
     capabilities: Capabilities?,
     endpoints: {EndpointMapping},
-    -- subscription_variables: credential variables that carry a person's
-    -- subscription login rather than an API key.
-    -- writable_roots: how the CLI admits extra writable roots, for profiles
-    -- that opt into Git metadata roots.
+    -- subscription_variables: credentials of a subscription login. writable_roots:
+    -- how extra roots are admitted for Git metadata profiles.
     writable_roots: writable_roots.Declaration?,
-    -- hook_files: directories under the CLI's HOME whose files a host hook
-    -- reader may read, such as the conversation transcripts a hook names.
+    -- HOME directories whose files a host hook reader may read.
     hook_files: {string},
     subscription_variables: {string},
     tool_allow: ToolAllow?,
@@ -235,7 +229,7 @@ function M.decode(value: unknown): (Descriptor?, string?)
     for _, arg in ipairs(probe_argv) do if not bounds.text(arg, 128) then return nil, "CLI descriptor.version_probe.argv contains invalid text" end end
     if probe.pattern ~= nil and (not bounds.text(probe.pattern, 128) or probe.pattern == "") then return nil, "CLI descriptor.version_probe.pattern is invalid" end
 
-    -- A CLI that declares no login evidence needs no account.
+    -- No login evidence means no account.
     local login: login_evidence_types.Declaration? = nil
     if item.login_evidence ~= nil then
         local decoded_login, login_error = login_evidence.decode(item.login_evidence)
@@ -243,7 +237,7 @@ function M.decode(value: unknown): (Descriptor?, string?)
         login = decoded_login
     end
 
-    -- An absent platform, or an absent os or arch list, admits every one.
+    -- An absent platform or os/arch list admits all.
     local platform, platform_error = object(item.platform == nil and {} or item.platform, "CLI descriptor.platform")
     if not platform then return nil, platform_error end
     if bounds.fields(platform, {"os", "arch"}) then return nil, "CLI descriptor.platform has unknown fields" end
@@ -359,8 +353,7 @@ function M.decode(value: unknown): (Descriptor?, string?)
                         if not bounds.line(trust.flag, 128) or trust.file ~= nil then return nil, "Trust flag mapping is invalid" end
                     else
                         local file = bounds.text(trust.file, 256)
-                        -- json-path-list names a list of trusted folder paths under
-                        -- key; the keyed formats set key to value per folder.
+                        -- json-path-list lists trusted folders; keyed formats set one key per folder.
                         local listed = trust.format == "json-path-list"
                         if not file or not safe_relative(file) or not bounds.member(trust.format, {"json", "toml", "json-path-list"}) or not bounds.id(trust.key)
                             or (listed and trust.value ~= nil)
@@ -473,8 +466,7 @@ function M.decode(value: unknown): (Descriptor?, string?)
             end
         end
     end
-    -- The option values the CLI runs with when no person can answer its
-    -- permission prompts; placement still bounds their capabilities.
+    -- Values for unattended runs; placement still bounds them.
     if options.unattended ~= nil then
         local unattended, unattended_error = object(options.unattended, "CLI descriptor.options.unattended")
         if not unattended then return nil, unattended_error end
@@ -557,8 +549,7 @@ function M.decode(value: unknown): (Descriptor?, string?)
         if not bounds.text(file.path, 512) or not safe_relative(file.path) or not bounds.member(file.kind, {"login", "config", "state"})
             or type(file.optional) ~= "boolean" or type(file.write_back) ~= "boolean" then return nil, "CLI descriptor.provider_home file is invalid" end
     end
-    -- What the sessions of one named account share: its login and its
-    -- conversations. Everything else of the CLI's home belongs to a session.
+    -- What sessions of one account share: login and conversations.
     local shared, shared_error = sequence(home.shared or {}, "CLI descriptor.provider_home.shared", 16)
     if not shared then return nil, shared_error end
     for _, raw_path in ipairs(shared) do
@@ -724,14 +715,11 @@ function M.find_provider(pinned: registry.Snapshot, provider: string): (Descript
     return match, nil
 end
 
--- A pinned registry is immutable, so a descriptor decoded from it is decoded
--- once for that pin. Only the latest pin loaded is kept: Lua tables here hold
--- their keys strongly, so a table keyed by pin would keep every pin.
+-- Only the latest pin's descriptors are cached, since Lua keys are strong.
 local loaded_pin: registry.Snapshot? = nil
 local loaded: {[string]: Descriptor} = {}
 
--- A descriptor decodes from its declaration alone, so a declaration identical
--- to the last one decoded for the entry yields the descriptor already built.
+-- Identical declarations reuse the built descriptor.
 local decoded_declarations: {[string]: {declaration: string, descriptor: Descriptor}} = {}
 
 function M.load_from(pinned: registry.Snapshot, ref: string): (Descriptor?, string?)

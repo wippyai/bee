@@ -29,8 +29,8 @@ const MaxCandidates = 8
 // MaxInviteBytes bounds the complete pasteable token.
 const MaxInviteBytes = 1536
 
-// Candidate is a transport hint. The identity fingerprint, not this address,
-// authenticates the peer. Endpoint is a literal IP or a Tailscale MagicDNS name.
+// Candidate is a transport hint; the fingerprint authenticates. Endpoint is an
+// IP or MagicDNS name.
 type Candidate struct {
 	Kind     string
 	Scope    string

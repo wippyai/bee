@@ -15,7 +15,6 @@ local function state(): view.State
         fields = {effort = {label = "Effort", section = "basic", order = 1}}, save_key = "save", remove_key = "remove"},
         function(target, _request): caller.Reply return {ok = false, value = nil, replayed = false, error = {code = "NOT_FOUND", message = target}} end)
 end
--- typed is the text a person typed into a form row.
 local function typed(value: string) return {value = value, cursor = #value, selected = false, placeholder = "", max_length = 65536, masked = false} end
 local function define_tests()
     test.describe("Profile discovery", function()

@@ -1,4 +1,4 @@
--- MIT. The owner must invoke each scoped task under its declared authority.
+-- MIT.
 local test = require("test")
 local registry = require("registry")
 local security = require("security")

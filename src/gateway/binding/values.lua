@@ -1,4 +1,4 @@
--- MIT. Values for the gateway authority.
+-- MIT. Gateway values.
 local sql = require("sql")
 local hash = require("hash")
 local time = require("time")
@@ -63,7 +63,7 @@ local function random_text(): (string?, string?)
     if encode_error or not encoded then return nil, "encode random bytes" end
     return encoded, nil
 end
--- SQLite stores absent optional text as NULL or an empty string.
+-- SQLite stores absent text as NULL or an empty string.
 local function optional_text(value: unknown, limit: integer): (string?, boolean)
     if value == nil then return nil, true end
     local declared = bounds.text(value, limit)

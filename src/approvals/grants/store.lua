@@ -13,7 +13,7 @@ local binding_store = require("binding_store")
 local liveness = require("liveness")
 local M = {}
 type Object = {[string]: unknown}
--- What an attempt holds; such a grant ends with the attempt.
+-- What an attempt holds, ending with it.
 M.ATTEMPT = "attempt"
 type GrantState = "active" | "revoked" | "expired" | "exhausted"
 type Grant = {grant_id: string, domain: string, owner_node: string, workspace_id: string, requester_id: string,
@@ -43,8 +43,8 @@ function M.principal(fallback: string): (string,string?)
     local metadata = bounds.object(actor:meta())
     return actor:id(),metadata and bounds.id(metadata.definition_id)
 end
--- The domains whose grants may stand until the person revokes them; a window
--- stands so only under an approver policy that says so.
+-- Domains whose grants may stand until revoked; approval_window only under a
+-- policy that says so.
 local STANDING: {[string]: boolean} = {profile_choices = true,session_access = true,docker_environment = true,approval_window = true}
 function M.identity(domain: string, owner: string, workspace: string, key: string): string
     return domain .. "-" .. assert(hash.sha256(assert(canonical.encode({owner = owner,workspace = workspace,key = key}))))
@@ -97,11 +97,10 @@ function M.read(tx: sql.Transaction | sql.DB, id: string): (Grant?, string?)
     if context_error then return nil,context_error end
     return grant,nil
 end
--- observe reads a grant given to one agent connection or to one attempt as
--- its holder stands: it ends with the holder.
+-- A grant of a connection or attempt ends with its holder.
 function M.observe(tx: sql.Transaction | sql.DB, grant: Grant): string?
     if grant.domain == M.ATTEMPT then
-        -- What an ended agent left running still uses its folders.
+        -- Processes an ended agent left still use its folders.
         local rows, err = tx:query("SELECT 1 FROM bee_attempts WHERE attempt_id = ? AND execution_state NOT IN " .. transitions.ENDED .. " AND (execution_state <> 'stopping' OR exit_source IS NOT NULL)",{grant.requester_id})
         if not rows or err then return "read grant attempt: " .. tostring(err) end
         if #rows == 0 then grant.state = "revoked" end
@@ -113,9 +112,9 @@ function M.observe(tx: sql.Transaction | sql.DB, grant: Grant): string?
     if #rows == 0 then grant.state = "revoked"; return nil end
     local facts = liveness.facts(rows[1])
     if not facts then return "grant connection is corrupt" end
-    -- A sealed connection opens nothing more, so what it was granted ends.
+    -- A sealed or dead connection's grant ends.
     if facts.sealed or not liveness.held(facts) then grant.state = "revoked"; return nil end
-    -- The expiry of the connection bounds the grant.
+    -- Bounded by the connection's expiry.
     if facts.expires_at == nil then return nil end
     local instant = clock.parse(facts.expires_at)
     if not instant then return "grant connection expiry is invalid" end
@@ -123,13 +122,11 @@ function M.observe(tx: sql.Transaction | sql.DB, grant: Grant): string?
     if not grant.until_ms or deadline < grant.until_ms then grant.until_ms = deadline end
     return nil
 end
--- Terms is what an approved request grants: its requester holds the exact
--- proposal the person read, for as long and as often as the terms say.
+-- An approved request grants the exact proposal as long and often as its terms say.
 type Terms = {domain: string, audience: string?, terms: Object, metadata: Object, until_ms: integer?, max_uses: integer?,
     subject: string?, scope: Object?}
 type Issue = (Terms) -> string?
--- issue gives the owner of an ending request the one grant write it may make:
--- the grant of that request, named after it.
+-- The one grant write of an ending request's owner, named after it.
 function M.issue(tx: sql.Transaction | sql.DB, request: ended.Ended): Issue
     return function(terms: Terms): string?
         if request.outcome ~= "approved" or not request.decider_id then return "FORBIDDEN: only an approved request grants" end
@@ -142,9 +139,8 @@ function M.issue(tx: sql.Transaction | sql.DB, request: ended.Ended): Issue
             created_at = request.at})
     end
 end
--- Consent is a grant no pending request ends in: what the person or the host
--- does, a request the person already approved, or a holder's delegation
--- under the grant it holds. consent writes who granted it from that basis.
+-- Consent is a grant without a pending request: the person, host, an approved
+-- request or a holder's delegation; written from that basis.
 type Decided = {approval_id: string, decision_id: string, decider_id: string, decider_definition: string?}
 type Consent = {grant_id: string, domain: string, owner_node: string, workspace_id: string, holder: string?, actor: string, subject: Object, scope: Object,
     terms: Object, metadata: Object, until_ms: integer?, kind: "consent" | "host_policy", source: string, parent: Grant?, decided: Decided?, now: integer}
@@ -170,8 +166,7 @@ function M.consent(tx: sql.Transaction | sql.DB, item: Consent): (Grant?, string
     if err then return nil,err end
     return grant,nil
 end
--- create writes one grant row. Only this module and the approval owner call
--- it; every other owner issues, uses and revokes.
+-- Only this module and the approval owner write grant rows.
 function M.create(tx: sql.Transaction | sql.DB, grant: Grant): string?
     if grant.terms.kind == "until_revoked" and not STANDING[grant.domain] then return "FORBIDDEN: policy does not permit persistent grants" end
     local err = execute(tx,[[INSERT INTO bee_approval_grants(grant_id,approval_id,decision_id,subject_json,scope_json,terms_json,state,revision,used,until_ms,max_uses,created_at,domain,owner_node,workspace_id,requester_id,granted_by,granted_definition,provenance_json,metadata_json,revoked_at,revoked_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)]],
@@ -184,14 +179,12 @@ local function fence_traits(tx: sql.Transaction | sql.DB, grant: Grant, at: stri
     if grant.domain ~= "gateway_access" or #(payload and bounds.array(payload.declarations, 16) or {}) == 0 then return nil end
     return fencing.revoke(tx, grant.grant_id, at)
 end
--- title says in a few words what a grant gave.
 function M.title(grant: Grant): string
     local parameters = bounds.object(grant.scope.parameters)
     if grant.domain == M.ATTEMPT and parameters then return "access to folder " .. tostring(parameters.name) end
     return "an approval this agent rests on"
 end
--- revoke ends a grant once and marks what rests on it, all in the caller's
--- transaction; its owners act on the committed rows.
+-- Ends a grant and marks what rests on it in the caller's transaction.
 function M.revoke(tx: sql.Transaction | sql.DB, grant: Grant, expected: integer, actor: string, now: integer): string?
     local rows, query_error = tx:query("SELECT * FROM bee_approval_grants WHERE grant_id = ?",{grant.grant_id})
     if not rows or query_error then return "read grant revocation: " .. tostring(query_error) end
@@ -226,8 +219,8 @@ function M.expire(tx: sql.Transaction | sql.DB, grant: Grant, now: integer): str
     grant.state,grant.revision = "expired",grant.revision + 1
     return nil
 end
--- holds is whether the grant is the holder's own. A saved profile's consent is
--- held by whoever has a live connection that was opened under it.
+-- Whether the holder owns the grant; profile consent is held by any live
+-- connection opened under it.
 local function holds(tx: sql.Transaction | sql.DB, grant: Grant, holder: string, now: integer): boolean
     if grant.requester_id == holder then return true end
     if grant.domain ~= "profile_choices" then return false end
@@ -236,17 +229,14 @@ local function holds(tx: sql.Transaction | sql.DB, grant: Grant, holder: string,
         {holder,grant.grant_id,clock.stamp(now)})
     return rows ~= nil and #rows == 1
 end
--- allowed is the one rule for acting under a grant: its holder, in its
--- workspace, while it is active. It names the refusal, or nothing.
+-- Acting under a grant: holder, workspace and active; returns the refusal.
 function M.allowed(tx: sql.Transaction | sql.DB, grant: Grant, holder: string, workspace: string, now: integer): string?
     if not holds(tx, grant, holder, now) or grant.workspace_id ~= workspace then return "DENIED: grant belongs to another holder or workspace" end
     local state = M.state(grant,now)
     if state ~= "active" then return (state == "exhausted" and "CONFLICT" or "DENIED") .. ": grant is " .. state end
     return nil
 end
--- use spends one use of a grant on one operation, with the operation's own
--- rows: the same operation under the same scope spends it once. It returns
--- whether the operation had already spent it.
+-- One use per operation and scope; returns whether already spent.
 function M.use(tx: sql.Transaction | sql.DB, grant: Grant, effect_key: string, digest: string, expected: integer, actor: string, now: integer): (boolean?, string?)
     local rows, query_error = tx:query("SELECT request_digest,actor_id FROM bee_approval_grant_uses WHERE grant_id = ? AND effect_key = ?",{grant.grant_id,effect_key})
     if not rows or query_error then return nil,"read grant use" end
@@ -267,12 +257,11 @@ function M.use(tx: sql.Transaction | sql.DB, grant: Grant, effect_key: string, d
     grant.used,grant.revision = live.used + 1,live.revision + 1
     return false,nil
 end
--- due lists the active grants whose time has passed, for expire.
+-- Active grants past their time.
 function M.due(tx: sql.Transaction, now: integer, limit: integer): ({Grant}?, string?)
     return decoded(tx:query("SELECT * FROM bee_approval_grants WHERE state = 'active' AND until_ms <= ? ORDER BY until_ms LIMIT ?",{now,limit}))
 end
--- FIND_LIMIT bounds what one owner holds of one kind; more is a fault, never
--- a shortened answer.
+-- Bound per holder and kind; more is a fault.
 local FIND_LIMIT = 1024
 type Filter = {domain: string, owner_node: string, workspace_id: string, metadata_key: string?, metadata_value: string?, approval_id: string?, active: boolean?}
 function M.find(tx: sql.Transaction | sql.DB, filter: Filter): ({Grant}?, string?)
@@ -292,30 +281,25 @@ function M.find(tx: sql.Transaction | sql.DB, filter: Filter): ({Grant}?, string
     if found and #found > FIND_LIMIT then return nil,"LIMIT_EXCEEDED: too many " .. filter.domain .. " grants" end
     return found,err
 end
--- forget deletes the grants the approval owner itself gave with a forgotten
--- request, unless another request still rests on them.
+-- Deletes grants the owner gave with a forgotten request unless others rest on them.
 function M.forget(tx: sql.Transaction, approval_id: string): string?
     return execute(tx,[[DELETE FROM bee_approval_grants WHERE domain = 'decision' AND approval_id = ?
         AND NOT EXISTS (SELECT 1 FROM bee_approval_requests r WHERE r.window_grant_id = bee_approval_grants.grant_id AND r.approval_id <> bee_approval_grants.approval_id)]],{approval_id})
 end
--- forget_ended deletes the grants given for a time that ended before a horizon
--- and no request names.
+-- Deletes timed grants ended before the horizon that no request names.
 function M.forget_ended(tx: sql.Transaction, horizon: integer): string?
     return execute(tx,[[DELETE FROM bee_approval_grants WHERE domain IN ('decision','approval_window','session_access','capability','runtime_lease') AND until_ms < ?
         AND NOT EXISTS (SELECT 1 FROM bee_approval_requests r WHERE r.approval_id = bee_approval_grants.approval_id OR r.window_grant_id = bee_approval_grants.grant_id)]],{horizon})
 end
--- forget_attempts deletes up to limit folder grants of attempts that ended,
--- and counts them. An agent whose end nobody can prove may still use its
--- folders: its grants stay in the person's list of what is given, where they
--- can be revoked, until the person says it is gone.
+-- Deletes folder grants of ended attempts, up to limit. An unprovable agent's
+-- grants stay listed and revocable until the person says it is gone.
 function M.forget_attempts(tx: sql.Transaction, limit: integer): (integer?, string?)
     local result, err = tx:execute([[DELETE FROM bee_approval_grants WHERE grant_id IN (SELECT grant_id FROM bee_approval_grants WHERE domain = ?
         AND requester_id NOT IN (SELECT attempt_id FROM bee_attempts WHERE execution_state NOT IN ]] .. transitions.ENDED .. [[) LIMIT ?)]],{M.ATTEMPT,limit})
     local info = not err and bounds.object(result) or nil
     return info and bounds.count(info.rows_affected), err and tostring(err) or nil
 end
--- forget_requester deletes the grants of one domain a requester holds, with
--- their uses.
+-- A requester's grants of one domain, with uses.
 function M.forget_requester(tx: sql.Transaction | sql.DB, domain: string, requester: string): string?
     return execute(tx,"DELETE FROM bee_approval_grants WHERE domain = ? AND requester_id = ?",{domain,requester})
 end

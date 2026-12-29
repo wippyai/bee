@@ -1,6 +1,5 @@
--- MIT. The session owner supplies the terminal grant and what its window was
--- asked to start; the recorded placement binding selects the window
--- constructor, as in the Agents app.
+-- MIT. The session owner supplies the terminal grant and window request; the
+-- placement binding selects the constructor.
 local runtime = require("runtime")
 local windows = require("windows")
 local part_request = require("part_request")

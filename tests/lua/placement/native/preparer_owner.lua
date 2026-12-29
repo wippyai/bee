@@ -1,4 +1,4 @@
--- MIT. Owns a fixture preparation until the test releases its actor.
+-- MIT.
 local process = require("process")
 return {main = function()
     local events = assert(process.events())

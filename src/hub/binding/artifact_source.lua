@@ -1,4 +1,4 @@
--- MIT. Verified Hub artifacts and captured resident package definitions.
+-- MIT. Verified Hub artifacts and captured resident definitions.
 local bounds = require("bounds")
 local limits = require("limits")
 local catalog = require("catalog")

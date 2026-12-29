@@ -1,6 +1,5 @@
--- MIT. Codex CLI exec --json (protocol revision exec-json-1) into thread
--- observations. turn.completed and turn.failed are the only terminal
--- reports; the answer is the last agent_message of the turn.
+-- MIT. Codex exec --json (exec-json-1) into thread observations; turn.completed
+-- and turn.failed end a turn and the last agent_message answers.
 local events_types = require("events_types")
 local json = require("json")
 local events = require("events")
@@ -84,8 +83,8 @@ local function item_observations(state: State, index: integer, phase: string, it
         out[#out + 1] = events.extension(key(index, "item"), "codex.item." .. tostring(kind), M.PROTOCOL_REVISION, (not err and encoded) or "{}")
     end
 end
--- TokenCountEvent/RateLimitSnapshot from codex-rs/protocol/src/protocol.rs.
--- total_token_usage is cumulative; last_token_usage is only a fallback.
+-- total_token_usage is cumulative; last_token_usage is a fallback (codex-rs
+-- protocol.rs).
 local function token_count(state: State, value: {[string]: unknown}, index: integer, out: {Observation})
     local info = bounds.object(value.info)
     if info then state.usage = usage_of(info.total_token_usage or info.last_token_usage) or state.usage end
@@ -127,8 +126,7 @@ function M.normalize(state: State, index: integer, envelope: {[string]: unknown}
         local payload = bounds.object(envelope.payload)
         if payload and payload.type == "token_count" then token_count(state, payload, index, out) end
     elseif kind == "error" then
-        -- A transient provider error carries its text in the event's own
-        -- message; the errors path names the detail of a failed turn.
+        -- Transient errors carry text in message; errors path names a failed turn's detail.
         local message: unknown = envelope.message
         if type(message) ~= "string" then message = "provider error" end
         out[#out + 1] = events.notice(key(index, "error"), "warning", "provider_error", message :: string)

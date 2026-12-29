@@ -1,6 +1,4 @@
 -- SPDX-License-Identifier: MIT
--- Behavior coverage for authorization, cross-app database migration isolation,
--- rollback, failed application upgrades, and following origin updates.
 local test = require("test")
 local fixtures = require("fixtures")
 local funcs = require("funcs")
@@ -149,7 +147,6 @@ local function define_tests()
 
             local actor_a = assert(security.new_actor("bee.tests.auth_a_" .. id, {workspace_id = ws_a}))
 
-            -- Calling destination_call with only funcs.call (no delivery action) denies every operation.
             for _, req in ipairs({
                 {operation = "list", workspace_id = ws_a},
                 {operation = "available", workspace_id = ws_a},
@@ -163,7 +160,6 @@ local function define_tests()
                 test.eq(fault_code(call_as(actor_a, {"bee.apps.library:destination_client"}, "bee.gov:destination_call", req)), "DENIED")
             end
 
-            -- Read-only actor for ws_a can read ws_a, cannot read ws_b, and cannot mutate ws_a.
             local list_ok = call_as(actor_a, {pol_read_a}, "bee.gov:destination_call", {operation = "list", workspace_id = ws_a})
             test.is_true(list_ok.ok == true)
             test.eq(fault_code(call_as(actor_a, {pol_read_a}, "bee.gov:destination_call", {operation = "list", workspace_id = ws_b})), "DENIED")
@@ -177,7 +173,6 @@ local function define_tests()
                 test.eq(fault_code(call_as(actor_a, {pol_read_a}, "bee.gov:destination_call", req)), "DENIED")
             end
 
-            -- Activate actor without follow/publish is refused follow and publish, and refused cross-workspace calls.
             test.eq(fault_code(call_as(actor_a, {pol_activate_a}, "bee.gov:destination_call",
                 {operation = "follow", workspace_id = ws_a, slot = "x", enabled = true})), "DENIED")
             test.eq(fault_code(call_as(actor_a, {pol_activate_a}, "bee.gov:destination_call",
@@ -193,19 +188,16 @@ local function define_tests()
             test.eq(fault_code(call_as(actor_a, {pol_activate_a}, "bee.gov:delivery_call",
                 {operation = "unknown", workspace_id = ws_a, source_overlay_id = "x", version = "1.0.0"})), "INVALID")
 
-            -- Read-only actor cannot preflight, request, or publish through delivery_call.
             for _, op in ipairs({"preflight", "request", "publish"}) do
                 test.eq(fault_code(call_as(actor_a, {pol_read_a}, "bee.gov:delivery_call",
                     {operation = op, workspace_id = ws_a, source_overlay_id = "x", version = "1.0.0"})), "DENIED")
             end
 
-            -- Gateway delivery/publish policies bind an agent to its actor metadata workspace_id; targeting another workspace is refused.
             test.eq(fault_code(call_as(actor_a, {"bee.security.gateway:gateway_tool_delivery_policy"}, "bee.gov:delivery_call",
                 {operation = "status", workspace_id = ws_b, source_overlay_id = "x", version = "1.0.0"})), "DENIED")
             test.eq(fault_code(call_as(actor_a, {"bee.security.gateway:gateway_tool_publish_policy"}, "bee.gov:delivery_call",
                 {operation = "publish", workspace_id = ws_b, source_overlay_id = "x", version = "1.0.0"})), "DENIED")
 
-            -- Publish refuses uninstalled slots and version mismatches even with publish authority.
             local node = assert(system.node.id())
             local slot_name = "pubgate" .. id:sub(1, 6)
             local ns = "app." .. slot_name
@@ -226,7 +218,6 @@ local function define_tests()
             local workspace = harness.isolated("migiso-" .. id)
             local node = assert(system.node.id())
 
-            -- Install App A with dedicated database "notes" and a helper function.
             local name_a = "isoa" .. id:sub(1, 6)
             local ns_a = "app." .. name_a
             local slot_a: admission.Slot = {workspace = workspace, name = name_a}
@@ -246,7 +237,6 @@ local function define_tests()
             test.eq(rev_a.migrations[1].database, "notes")
             test.eq(rev_a.migrations[1].database_id, db_a_id)
 
-            -- Admission refuses App B targeting App A's database ID directly.
             local name_b = "isob" .. id:sub(1, 6)
             local ns_b = "app." .. name_b
             local slot_b: admission.Slot = {workspace = workspace, name = name_b}
@@ -257,7 +247,6 @@ local function define_tests()
             test.is_nil(rev_cross)
             test.eq(assert(err_cross).code, "MIGRATION_TARGET_DENIED")
 
-            -- App B declares its own database named "notes": gets a distinct ID and its migration cannot reach App A's DB, App A's function, bee:db, or fs.
             local probe_body = string.format([[
                 local sql = require("sql")
                 local funcs = require("funcs")
@@ -287,7 +276,6 @@ local function define_tests()
             test.eq(rev_b.migrations[1].database, "notes")
             test.eq(rev_b.migrations[1].database_id, db_b_id)
 
-            -- Tampered migration database_id is rejected by decode_review and migrate.run.
             local tampered_rev = assert((admission.decode_review(rev_b)))
             tampered_rev.migrations[1].database_id = db_a_id
             local bad_dec, bad_dec_err = admission.decode_review(tampered_rev)
@@ -302,7 +290,6 @@ local function define_tests()
             test.eq(assert(missing_id_err).code, "DATABASE_DENIED")
             tampered_rev.migrations[1].database_id = db_b_id
 
-            -- Verify every cross-boundary probe inside App B's migration was blocked.
             local db_b = assert(sql.get(db_b_id))
             local rows = assert(db_b:query("SELECT name, allowed FROM probe ORDER BY name ASC"))
             db_b:release()
@@ -311,14 +298,12 @@ local function define_tests()
                 test.eq(row.allowed, 0, "migration probe must be denied: " .. tostring(row.name))
             end
 
-            -- App A's database data remains intact.
             local db_a = assert(sql.get(db_a_id))
             local a_rows = assert(db_a:query("SELECT val FROM secrets WHERE id = 1"))
             db_a:release()
             test.eq(#a_rows, 1)
             test.eq(a_rows[1].val, "app-a-only")
 
-            -- Failing migration cleans up its staging overlay and leaves the app unapplied.
             local name_c = "isoc" .. id:sub(1, 6)
             local ns_c = "app." .. name_c
             local slot_c: admission.Slot = {workspace = workspace, name = name_c}
@@ -338,7 +323,6 @@ local function define_tests()
             local stage_ov = assert(registry.overlay(prof_c.owner .. ".migrations"))
             test.eq(#(stage_ov:entries() or {}), 0, "staging migration overlay must be empty after failure")
 
-            -- Explicit numeric migration ordinals run in numeric order (2 before 10, independent of entry id lexical order).
             local name_d = "isod" .. id:sub(1, 6)
             local ns_d = "app." .. name_d
             local slot_d: admission.Slot = {workspace = workspace, name = name_d}
@@ -369,7 +353,6 @@ local function define_tests()
             local m2 = migration_entry(ns .. ":m2", "data", 'assert(db:execute("ALTER TABLE items ADD COLUMN note TEXT"))',
                 {ordinal = 2, timestamp = "2026-12-02T00:00:00Z"})
 
-            -- Install v1, then upgrade to v2 (uses json helper, same migration m1).
             local v1 = make_artifact(ns, "1.0.0", "RB v1", node, {caps = db_cap, extra = {m1}})
             local out1 = install_approved(workspace, slot, v1, 0)
             test.eq(out1.phase, "installed", out1.install.problem and (out1.install.problem.code .. ": " .. out1.install.problem.message) or "")
@@ -383,13 +366,11 @@ local function define_tests()
             test.eq(out2.phase, "installed")
             test.eq(out2.install.previous_digest, v1.digest)
 
-            -- Stale generation on back is refused with CONFLICT and leaves v2 running.
             local stale_back, stale_err = install.choose({slot = slot, expected_generation = out1.install.generation, operation = "back"})
             test.is_nil(stale_back)
             test.eq(assert(stale_err).code, "CONFLICT")
             test.eq(assert(registry.get(ns .. ":app")).meta.application.title, "RB v2")
 
-            -- Propose v3 (pending approval), then choose back: restores v1 and fences the pending v3 approval.
             local v3 = make_artifact(ns, "3.0.0", "RB v3", node, {caps = db_cap, extra = {m1, m2}})
             assert((artifact.save(v3)))
             local prof = assert((admission.profile_for(workspace, name, node, {local_node = node})))
@@ -404,12 +385,10 @@ local function define_tests()
             test.is_nil(back_v1.install.approval_id)
             test.eq(assert(registry.get(ns .. ":app")).meta.application.title, "RB v1")
 
-            -- Approving the superseded v3 approval is refused and cannot overwrite v1.
             local ok_appr3, appr3_err = pcall(harness.approve, workspace, appr3)
             test.is_false(ok_appr3, "superseded approval must not be approvable")
             test.is_true(tostring(appr3_err):find("superseded", 1, true) ~= nil, tostring(appr3_err))
 
-            -- Narrow host ceiling to drop json, then choose back toward v2: live admission refuses rollback to disallowed version.
             local entry = assert(registry.get("bee.gov:activation_profiles"))
             local orig_data = entry.data
             local narrowed: Object = {}
@@ -439,7 +418,6 @@ local function define_tests()
             assert(restore:apply())
             assert(ok_narrow, tostring(narrow_err))
 
-            -- Recover v2 under restored ceiling, then verify headless CLI revert restores v1 and refuses going back past v3's m2.
             local rec_v2 = assert((reconcile.reconcile(slot)))
             test.eq(rec_v2.phase, "installed")
             test.eq(rec_v2.install.applied_digest, v2.digest)
@@ -453,7 +431,6 @@ local function define_tests()
             test.eq(out3.phase, "installed")
             test.eq(out3.install.previous_digest, v1.digest)
 
-            -- Headless CLI revert must refuse going back past m2 and keep v3 installed.
             reconcile.cli_main({"revert", workspace .. "/" .. name})
             local after_cli_blocked = assert((install.get(slot)))
             test.eq(after_cli_blocked.applied_digest, v3.digest)
@@ -485,7 +462,6 @@ local function define_tests()
             test.is_nil(after_deny.approval_id)
             test.eq(assert(registry.get(ns .. ":app")).meta.application.title, "Keep v1")
 
-            -- Boot recovery must restore v1 cleanly instead of refusing on stale v2 review metadata.
             local ok_boot, boot_err, refused = reconcile.recover_all()
             test.is_true(ok_boot, tostring(boot_err))
             local found_refusal = false
@@ -524,7 +500,6 @@ local function define_tests()
             test.eq(settled.phase, "left out")
             test.not_nil(settled.install.problem)
             test.eq(assert(settled.install.problem).code, "MIGRATION_FAILED")
-            -- G4: failed v3 must not become previous_digest, and approval_id must be cleared so phase is "left out" (not "waiting for you").
             test.neq(settled.install.previous_digest, v3.digest)
             test.is_nil(settled.install.approval_id, "failed apply must clear approval_id")
             local view = harness.value(harness.library(workspace, {operation = "get", slot = name}))
@@ -547,7 +522,6 @@ local function define_tests()
             local v1 = make_artifact(ns, "1.0.0", "Follow v1", source_node)
             assert((share.send(source_node, v1)))
 
-            -- Install v1.0.0 from source_node via Library destination_call and settle it.
             local avail1 = share.available(workspace)
             local desc1: share.Available? = nil
             for _, item in ipairs(avail1) do
@@ -565,7 +539,6 @@ local function define_tests()
             test.eq(inst1.applied_digest, v1.digest)
             test.is_false(inst1.follow)
 
-            -- Publish v1.0.1 from same origin while follow=false: drain must not request approval.
             local v2 = make_artifact(ns, "1.0.1", "Follow v2", source_node, {code = "return {main = function() return 2 end}"})
             assert((share.send(source_node, v2)))
             reconcile.drain()
@@ -573,7 +546,6 @@ local function define_tests()
             test.is_nil(still_off.approval_id)
             test.eq(still_off.applied_digest, v1.digest)
 
-            -- Enable follow=true via destination_call, also publish unrelated origins.
             local other_node_art = make_artifact(ns, "9.0.0", "Foreign Node", other_node, {code = "return {main = function() return 9 end}"})
             local other_comp_art = make_artifact("app.other" .. id:sub(1, 6), "9.0.0", "Other Comp", source_node)
             assert((share.send(other_node, other_node_art)))
@@ -584,7 +556,6 @@ local function define_tests()
             }))
             test.is_true(enabled.follow == true)
 
-            -- Drain detects v1.0.1 from same origin, files a normal approval without auto-applying, and keeps v1.0.0 live.
             reconcile.drain()
             local pending = assert((install.get(slot)))
             test.eq(pending.wanted_digest, v2.digest)
@@ -592,7 +563,6 @@ local function define_tests()
             test.eq(pending.applied_digest, v1.digest, "follow must never auto-apply without person consent")
             test.eq(assert(registry.get(ns .. ":app")).meta.application.title, "Follow v1")
 
-            -- A second drain while approval is pending does not duplicate or overwrite the request.
             local first_approval = pending.approval_id
             local pending_gen = pending.generation
             reconcile.drain()
@@ -600,7 +570,6 @@ local function define_tests()
             test.eq(still_pending.approval_id, first_approval)
             test.eq(still_pending.generation, pending_gen)
 
-            -- Approving the request installs v1.0.1 and records v1.0.0 as previous_digest.
             harness.approve(workspace, assert(first_approval))
             reconcile.drain()
             local inst2 = assert((install.get(slot)))
@@ -609,7 +578,6 @@ local function define_tests()
             test.is_nil(inst2.approval_id)
             test.eq(assert(registry.get(ns .. ":app")).meta.application.title, "Follow v2")
 
-            -- A subsequent drain with v1.0.0 still on the Sync feed must not file a downgrade approval back to v1.0.0.
             reconcile.drain()
             local after_follow = assert((install.get(slot)))
             test.is_nil(after_follow.approval_id, "follow must not request a downgrade to an older shared version")
@@ -644,7 +612,6 @@ local function define_tests()
             end
 
             local probe_ok, probe_err = pcall(function()
-                -- Bound caller can resolve its own workspace's exact folder, never another workspace.
                 local own = assert(probe(actor_a, {pol_wsf_a}, ws_a))
                 test.eq(own.root_ref, "bee.node:machine")
                 test.eq(own.directory, "/")
@@ -654,7 +621,6 @@ local function define_tests()
                 test.is_nil(probe(actor_a, {pol_wsf_a}, "not-a-hex-workspace-id"))
                 test.is_nil(probe(actor_a, {pol_wsf_none}, ws_a))
 
-                -- Unbound caller without grant is denied; host service principals resolve the exact folder.
                 test.is_nil(probe(actor_unbound, {pol_wsf_none}, ws_a))
                 local by_activation = assert(probe(actor_activation, {service_pol}, ws_a))
                 test.eq(by_activation.subpath, expected_subpath)
@@ -667,7 +633,6 @@ local function define_tests()
             assert(pol_cleanup:apply())
             assert(probe_ok, tostring(probe_err))
 
-            -- Validate actual binding ref, workspace_id equality, root kind, and subpath safety.
             local ref_id = "bee.gov:workspace_folder_read_ref"
             local orig_ref = assert(registry.get(ref_id))
             local stub_id = "bee.tests.gov:wsf_stub_" .. id
@@ -780,12 +745,10 @@ local function define_tests()
                     test.eq(fault_code(harness.library(workspace, req)), "INVALID")
                 end
             end
-            -- None of the malformed writes touched the slot or persisted v3 from the share.
             assert_slot_intact()
             local saved_v3 = artifact.load(v3.digest)
             test.is_nil(saved_v3, "invalid install expected_generation must reject before saving artifact")
 
-            -- Explicit zero and stale generations remain rejected with CONFLICT and leave the slot intact.
             for _, stale in ipairs({0, base_gen - 1}) do
                 for _, req in ipairs({
                     {operation = "install", slot = name, source_owner = source_node, version_key = d3.version_key, descriptor_digest = d3.descriptor_digest, expected_generation = stale},
@@ -798,7 +761,6 @@ local function define_tests()
             end
             assert_slot_intact()
 
-            -- Omitted (nil) and explicit valid generations continue to succeed.
             local followed = harness.value(harness.library(workspace, {operation = "follow", slot = name, enabled = true}))
             test.is_true(followed.follow == true)
             test.eq(followed.generation, base_gen + 1)
@@ -820,7 +782,6 @@ local function define_tests()
             test.eq(removed.phase, "removed")
             test.is_nil((registry.get(ns .. ":app")))
 
-            -- Explicit expected_generation = 0 succeeds on a fresh slot.
             local fresh_name = "genf" .. id:sub(1, 6)
             local fresh_ns = "app." .. fresh_name
             local fresh_art = make_artifact(fresh_ns, "1.0.0", "GenGuard Fresh", source_node)

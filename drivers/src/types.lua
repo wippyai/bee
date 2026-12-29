@@ -1,6 +1,5 @@
--- MIT. The driver binding schema: what a provider declares it supports.
--- Metadata describes; host admission decides. Every field is decoded by
--- bee.drivers.profiles:profile before anything reads it.
+-- MIT. The driver binding schema a provider declares, decoded by
+-- bee.drivers.profiles:profile; host admission decides.
 type Mode = "window" | "session" | "batch"
 type Protocol = "stream-json" | "acp" | "app-server" | "rpc" | "sdk" | "native" | "pty" | "http-events"
 type HookTransport = "command" | "http" | "mcp_tool" | "plugin"
@@ -19,11 +18,10 @@ type Interrupt = {methods: {InterruptMethod}, adapter_ref: string?}
 type McpTransport = "stdio" | "streamable_http" | "sse" | "ws"
 type ToolFilter = {syntax: string, adapter_ref: string}
 type Mcp = {client_transports: {McpTransport}, bridge_ref: string?, tool_filter: ToolFilter?, initialize_timeout_ms: integer?, call_timeout_ceiling_ms: integer?}
--- git_writable_roots: the profile admits Git metadata roots as extra writable
--- roots, in the arguments its CLI descriptor declares.
+-- Admits Git metadata roots as writable roots in descriptor arguments.
 type Sandbox = {providers: {string}, required_placement_features: {string}, git_writable_roots: boolean?}
--- A permission exchange is enabled only by an adapter pinned by reference
--- and digest; none means a permission-denied outcome stays terminal.
+-- Permission exchange needs an adapter pinned by ref and digest; none leaves
+-- denial terminal.
 type PermissionMode = "none" | "adapter"
 type PermissionExchange = {mode: PermissionMode, adapter_ref: string?, adapter_digest: string?}
 type Profile = {
@@ -53,21 +51,17 @@ type Binding = {
     profiles: {Profile},
     default_profile: string,
 }
--- A launch specification: declarative, resolved by placement, never run here.
--- A host file a launch needs before it starts, named by the environment
--- variable that locates its directory and a safe relative path inside it, or
--- by the user's home plus a default directory. Placement checks existence
--- only; the driver never reads the file's contents.
+-- Declarative launch, resolved by placement.
+-- Required file: found by env variable or home plus default directory; placement
+-- checks existence only.
 type RequiredFile = {variable: string, path: string, default_directory: string?}
--- Window advisories keep compatibility file paths and the descriptor
--- alternatives. Placement observes files; other kinds remain unknown there.
--- The command is display text, never an instruction to execute login.
+-- Window advisories for observed files; other kinds stay unknown. command is
+-- display text.
 type LoginEvidence = {provider: string, command: string, files: {RequiredFile}, any_of: {login_evidence.Evidence}?}
 type LocateStatus = "ready" | "missing" | "unconfigured" | "incompatible" | "unknown"
 type LocatePlatform = {os: string?, arch: string?, compatible: boolean?}
 type LocateExecutable = {name: string, present: boolean?, version: string?}
--- refused marks a login check whose evidence the host refused to read, such
--- as a login file with unsafe permissions; reason carries the refusal.
+-- The host refused to read the evidence; reason says why.
 type LocateLogin = {evidence: "file_exists" | "any_of" | "not_required", path: string?, exists: boolean?, refused: boolean?}
 type LocateResult = {capabilities: {[string]: {supported: boolean, reason: string?}}?, provider: string, status: LocateStatus, executable: LocateExecutable,
     login: LocateLogin, platform: LocatePlatform, checked_at: string?, reason: string?}
@@ -76,20 +70,18 @@ type ProviderHomeFile =
     | {source_path: string, path: string, kind: "config", optional: boolean, write_back: false, container_content: string?, container_omit: {string}?}
     | {source_path: nil, path: string, kind: "state", optional: boolean, write_back: false}
 type ProviderHomeEnvironment = {variable: string, directory: string}
--- A private managed home receives only these provider-owned files from the
--- machine login source. `variable` and `directory` select the child CLI's
--- provider home; files stay relative to HOME so the projection is auditable.
+-- A private home receives only these provider files; variable and directory set
+-- the provider home, relative to HOME.
 type ProviderHome =
     {provider: string, private: boolean, variable: string, directory: string, extra_variables: {ProviderHomeEnvironment}?, files: {ProviderHomeFile}}
     | {provider: string, private: boolean, variable: nil, directory: nil, extra_variables: {ProviderHomeEnvironment}?, files: {ProviderHomeFile}}
 type Launch = {
     executable: string,
-    -- Arguments only. Placement prepends the separately selected executable.
+    -- Arguments only; placement prepends the executable.
     argv: {string},
     stdin: string?,
     stdin_eof: boolean?,
-    -- stdin_close: the harness ends its session when stdin closes, so the
-    -- owner closes it after settlement and stop stays the fallback.
+    -- stdin_close: the owner closes stdin after settlement, with stop as fallback.
     session_end: string?,
     environment: {string},
     working_directory_ref: string?,
@@ -99,7 +91,7 @@ type Launch = {
     provider_home: ProviderHome?,
     readiness: string,
 }
--- What a normalizer reports when the protocol says the turn is over.
+-- What a normalizer reports when the protocol ends a turn.
 type Outcome = "succeeded" | "failed" | "cancelled" | "uncertain"
 type Usage = events.Usage
 type RateLimits = events.RateLimits
@@ -120,7 +112,7 @@ local json = require("json")
 local values = require("values")
 local login_evidence = require("login_evidence")
 local M = {}
--- Executable-backed provider login flows remain an explicit integration gate.
+-- Provider login flows are unproven.
 M.AUTHENTICATION_STATUS = "unproven"
 function M.decode_terminal(value: unknown): (Terminal?, string?)
     local object = bounds.object(value)

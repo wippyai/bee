@@ -1,6 +1,4 @@
 -- SPDX-License-Identifier: MIT
--- Approved driver host selection: only a live installed driver slot exposes
--- its harness binding and machine login through driver_bindings / driver_logins.
 local test = require("test")
 local fixtures = require("fixtures")
 local registry = require("registry")
@@ -50,12 +48,10 @@ local function define_tests()
                 return false
             end
 
-            -- Materialized without an applied gov_install row: NOT admitted.
             assert((materialize.apply(art, assert(review), 1, "appr-drv-1")))
             test.is_false(has_binding())
             test.is_false(has_login())
 
-            -- Recorded as applied in gov_install: BOTH binding and login admitted.
             assert((artifact.save(art)))
             assert((store.cas_install(slot, 0, {
                 wanted_digest = art.digest, set_wanted = true,
@@ -66,7 +62,6 @@ local function define_tests()
             test.is_true(has_binding())
             test.is_true(has_login())
 
-            -- Removed from gov_install and cleared: neither admitted.
             assert((store.cas_install(slot, 1, {
                 wanted_digest = nil, set_wanted = true,
                 review = nil, set_review = true,

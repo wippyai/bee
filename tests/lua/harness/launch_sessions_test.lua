@@ -1,4 +1,4 @@
--- MIT. Sessions launch behaviour.
+-- MIT.
 local test = require("test")
 local carrier_fixtures = require("carrier_fixtures")
 local principals = require("principals")
@@ -123,9 +123,7 @@ local function define_tests()
             end)
         end)
         test.it("readmits a recorded window with fresh grants and its original action and session", function()
-            -- Construct committed predecessor state through the actual owners.
-            -- No native process is started: placement completion is an explicit
-            -- store fixture, not evidence of native process cleanup.
+            -- Placement completion is a store fixture, not process cleanup evidence.
             local entry = registry.get(RETAINED_DEFINITION)
             if not entry then error("retained definition") end
             local original = entry.data
@@ -207,8 +205,6 @@ local function define_tests()
             window_policy.retain_ms = prior_retention
             policy_entry.data = window_policy
             apply(policy_entry)
-            -- A mutated saved reference cannot select another session, and a
-            -- caller that pins a plan gets that plan or none.
             request.workspace_id = fresh("foreign-workspace")
             local refused_resume = call("bee.tests.harness.launch:admit", request)
             test.eq(code(refused_resume), "CONFLICT", tostring(refused_resume.error and refused_resume.error.message))
@@ -223,8 +219,6 @@ local function define_tests()
             local foreign, foreign_error = funcs.new():with_actor(security.new_actor("bee.test.foreign")):with_scope(scope()):call("bee.tests.harness.launch:admit", request)
             if foreign_error then error(tostring(foreign_error)) end
             test.is_false((principals.reply(foreign)).ok)
-            -- Current resource authority must approve again; the old grant
-            -- and committed hook do not authorize a new attempt.
             value(call("bee.tests.resources:associate", {workspace_id = workspace, name = "session", root_ref = ROOT, subpath = "", allowed_access = "read"}))
             request.request_id = fresh("revoked-resume")
             test.is_false(call("bee.tests.harness.launch:admit", request).ok)

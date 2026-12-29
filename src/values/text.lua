@@ -1,8 +1,7 @@
 -- SPDX-License-Identifier: MIT
--- Byte bounds of UTF-8 text.
+-- UTF-8 byte bounds.
 local M = {}
--- cut is the longest prefix of value within limit bytes that ends on a
--- character boundary.
+-- Longest prefix within limit ending on a character boundary.
 function M.cut(value: string, limit: integer): string
     if limit <= 0 then return "" end
     if #value <= limit then return value end
@@ -10,8 +9,7 @@ function M.cut(value: string, limit: integer): string
     while cut > 0 and value:byte(cut + 1) >= 0x80 and value:byte(cut + 1) < 0xC0 do cut = cut - 1 end
     return value:sub(1, cut)
 end
--- tail is the longest suffix of value within limit bytes that starts on a
--- character boundary.
+-- Longest suffix within limit starting on a boundary.
 function M.tail(value: string, limit: integer): string
     if limit <= 0 then return "" end
     if #value <= limit then return value end
@@ -19,8 +17,7 @@ function M.tail(value: string, limit: integer): string
     while from <= #value and value:byte(from) >= 0x80 and value:byte(from) < 0xC0 do from = from + 1 end
     return value:sub(from)
 end
--- sequence_length is the length of the well-formed character that starts at
--- index, of the bytes above ASCII.
+-- Length of the well-formed non-ASCII character at index.
 local function sequence_length(value: string, index: integer): integer?
     local lead = value:byte(index)
     local length: integer, low, high = 0, 0x80, 0xBF
@@ -42,8 +39,7 @@ local function sequence_length(value: string, index: integer): integer?
     return length
 end
 
--- valid is value with each byte that is part of no character replaced by
--- U+FFFD.
+-- Replaces stray bytes with U+FFFD.
 function M.valid(value: string): string
     return (value:gsub("[\128-\255]+", function(run: string): string
         local parts: {string} = {}
@@ -57,8 +53,8 @@ function M.valid(value: string): string
         return table.concat(parts)
     end))
 end
--- Characters that draw nothing or change how the text around them reads:
--- bidirectional controls, joiners, fillers, variation selectors and tags.
+-- Invisible or direction-changing characters: bidi controls, joiners, fillers,
+-- variation selectors and tags.
 local INVISIBLE: {{integer}} = {{0x00AD, 0x00AD}, {0x034F, 0x034F}, {0x061C, 0x061C}, {0x115F, 0x1160}, {0x17B4, 0x17B5},
     {0x180B, 0x180F}, {0x200B, 0x200F}, {0x2028, 0x202E}, {0x2060, 0x206F}, {0x3164, 0x3164}, {0xFE00, 0xFE0F},
     {0xFEFF, 0xFEFF}, {0xFFA0, 0xFFA0}, {0xFFF0, 0xFFFB}, {0x1BCA0, 0x1BCA3}, {0x1D173, 0x1D17A}, {0xE0000, 0xE0FFF}}
@@ -73,7 +69,6 @@ local function hidden(sequence: string): boolean
     return false
 end
 
--- visible is value without its invisible formatting characters.
 function M.visible(value: string): string
     return (value:gsub("[\194-\244][\128-\191]+", function(sequence: string): string
         return hidden(sequence) and "" or sequence

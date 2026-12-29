@@ -1,11 +1,6 @@
--- MIT. The one way an operation reaches a Hive supervisor. It runs in the
--- caller's security context: the caller must hold bee.hive.call.<op>, the
--- action that guards the operation, on the target node, or the operation is
--- refused here
--- and never reaches a supervisor. It sends the operation to the target node's
--- supervisor, which accepts operations only from this function, and returns
--- that supervisor's PID, the sender of the reply. caller is the PID on this
--- node the reply and any events go to.
+-- MIT. The one way to a Hive supervisor: the caller must hold bee.hive.call.<op>
+-- on the target node, and supervisors accept only this function. Returns the
+-- supervisor PID that sends replies to caller.
 local process = require("process")
 local security = require("security")
 local system = require("system")

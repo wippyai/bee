@@ -1,4 +1,4 @@
--- MIT. Saved profile values stay within the host-selected launch policy.
+-- MIT.
 local test = require("test")
 local preferences = require("preferences")
 

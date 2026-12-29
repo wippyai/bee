@@ -1,9 +1,5 @@
--- MIT. Bee packs declare native needs as package metadata: native
--- requirements on their definitions, or the native identity manifest of the
--- binary they were built with. A pack set without either is Lua only and runs
--- on any binary. Only the running executable's identity, supplied by the
--- caller, is evidence for the binary; a pack set with native needs is refused
--- without it.
+-- MIT. Packs declare native needs by requirements or the build identity manifest;
+-- Lua-only sets run anywhere, others need the running executable's identity.
 local bounds = require("bounds")
 local semver = require("semver")
 local binary_identity = require("binary_identity")

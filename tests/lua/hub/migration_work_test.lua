@@ -1,5 +1,4 @@
--- MIT. Migration work tests cover the measured package definition and the
--- narrow runtime receipt used during interrupted Hub publication.
+-- MIT.
 local test = require("test")
 local migration_work = require("migration_work")
 local plan = require("plan")

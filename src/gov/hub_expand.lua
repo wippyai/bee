@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: MIT
--- Hub package expansion helper (shared by Hub backend and gov Hub installs).
+-- Hub package expansion for the Hub backend and gov installs.
 local registry = require("registry")
 local bounds = require("bounds")
 local artifact = require("artifact")
@@ -14,15 +14,13 @@ local M = {}
 type Object = {[string]: unknown}
 type Edge = graph.Edge
 type HubConfig = {route: string, component: string, version: string, digest: string, requirements: requirements_pkg.Result}
--- artifact is present for a package that carries an application.
+-- artifact is set for a package carrying an application.
 type HubExpanded = {artifact: artifact.Artifact?, governed: boolean}
 
--- stays holds the packages the change leaves as they are installed.
+-- Packages left installed by the change.
 type Stays = {[string]: boolean}
 
--- configuration is what a package still asks the person to fill, nil when
--- nothing is missing. An installed package that stays keeps the values it was
--- installed with and asks nothing.
+-- What a package still asks the person to fill; a staying package keeps its values.
 function M.configuration(root: graph.Edge, resolved: graph.Result, stays: Stays): HubConfig?
     local declared: {requirements_pkg.Requirement}, missing: {string} = {}, {}
     local dig = ""
@@ -39,8 +37,7 @@ function M.configuration(root: graph.Edge, resolved: graph.Result, stays: Stays)
         requirements = {requirements = declared, missing = missing}}
 end
 
--- carries_application says whether a change installs an application, which the
--- governed delivery installs with its own capabilities.
+-- Applications install through governed delivery with their capabilities.
 local function carries_application(resolved: graph.Result, stays: Stays, root_meta: Object?): boolean
     if root_meta and root_meta.type == "application" then return true end
     for _, pkg in ipairs(resolved.packages) do
@@ -51,8 +48,7 @@ local function carries_application(resolved: graph.Result, stays: Stays, root_me
     return false
 end
 
--- read resolves a package and says how it installs. database names the
--- database the host keeps for a library; an application lists its own.
+-- database is the host database of a library; applications list their own.
 function M.read(root: graph.Edge, local_node: string?, database: graph.Bind?): (HubExpanded?, string?, HubConfig?)
     local checked, invalid = inspection.decode({component = root.component, version = root.version, parameters = root.parameters})
     if not checked then return nil, invalid end

@@ -1,5 +1,4 @@
--- MIT. Host policy resolves declared executable variables at the policy
--- boundary, fences their values in its digest, and refuses unavailable names.
+-- MIT.
 local test = require("test")
 local policy = require("policy")
 local definitions = require("definitions")
@@ -196,13 +195,9 @@ local function define_tests()
                 access = {policy = "app-open-runtime", traits = {"bee.app:runtime"}}}
             local host, host_error = policy.decode("test:policy", raw)
             if not host or not host.gateway_surface then error(tostring(host_error)) end
-            -- A profile chooses what to offer the child out of what the host
-            -- admits. It does not unsay the declaration, so a profile that
-            -- leaves out application_open must not make the surface unreadable.
             local narrowed, narrowed_error = policy.decode("test:policy", raw, nil,
                 {options = {}, mcp_tools = {"thread_read"}, instructions = ""})
             if not narrowed or not narrowed.gateway_surface then error(tostring(narrowed_error)) end
-            -- What reaches the child is still only what the profile offered.
             test.eq(#narrowed.gateway_tools, 1)
             test.eq(narrowed.gateway_tools[1], "thread_read")
         end)
@@ -245,7 +240,6 @@ local function define_tests()
             local surface = assert(stock.gateway_surface)
             test.eq(table.concat(surface.base_tools :: {string}, ","), "thread_read")
             test.eq(table.concat((surface.access :: {traits: {string}}).traits, ","), "bee.app:share,bee.app:tools")
-            -- A profile that leaves application tools out is not offered them.
             local narrowed = assert(policy.decode("test:policy", raw, nil,
                 {options = {}, mcp_tools = {"thread_read"}, instructions = ""}))
             test.eq(table.concat(narrowed.gateway_tools, ","), "thread_read")

@@ -1,6 +1,4 @@
--- MIT. What a person relies on when a native attempt starts, stops and
--- resumes: one child per key, a revoke that reaches the child whatever became
--- of its notice, and a sign-out that lasts.
+-- MIT.
 local test = require("test")
 local bounds = require("bounds")
 local json = require("json")
@@ -39,8 +37,6 @@ local function start(attempt_id: string): string
     return native_fixture.attempt_of(native_fixture.call(OWNER, "start", {attempt_id = attempt_id})).execution_state
 end
 
--- lost leaves an attempt as a Bee that died between creating the child and
--- recording it does: claimed by a runner that is gone, with no identity.
 local function lost(attempt_id: string): string
     local runner = tostring(process.pid()):gsub("|0x%x+}$", "|0x7ffffff0}")
     local db = assert(store.open())
@@ -100,7 +96,6 @@ local function define_tests()
             test.contains(tostring(launch_environment.folders_changed(request)), "folder files was replaced")
             native_fixture.shell("rmdir '" .. base .. name .. "' && ln -s / '" .. base .. name .. "'")
             local refused = tostring((launch_environment.record_folders(request)))
-            -- Tools that walk the run's folder follow links: none to the machine root stays.
             native_fixture.shell("rm '" .. base .. name .. "'")
             test.eq(refused, "DENIED", "a folder outside its root, however it is spelled")
         end)
@@ -168,8 +163,7 @@ local function define_tests()
         test.it("gives a session back whose leftover processes no signal ends only on the person's explicit word, and keeps saying so", function()
             local session_ref = native_fixture.fresh("stuck-session")
             local attempt_id = prepare(native_fixture.retained_launch(OWNER, session_ref, "first"))
-            -- A group whose only member ended and was never reaped: no signal
-            -- empties it while its parent lives.
+            -- A dead unreaped member keeps the group while its parent lives.
             local mark = native_fixture.shell("pwd"):gsub("\n$", "") .. "/.wippy/" .. native_fixture.fresh("stuck")
             native_fixture.shell("setsid sh -c 'setsid sh -c \"echo \\$\\$ > " .. mark .. "; exit 0\" & echo $$ > " .. mark .. ".parent; exec sleep 60' >/dev/null 2>&1 </dev/null & while [ ! -s " .. mark .. " ] || [ ! -s " .. mark .. ".parent ]; do sleep 0.05; done")
             local group = assert(math.tointeger(tonumber((native_fixture.shell("cat " .. mark):gsub("%s", "")))))
@@ -472,7 +466,6 @@ local function define_tests()
         test.it("takes what an agent runs from its row alone, and only for the process that carries it", function()
             local request = native_fixture.launch({"sh", "-c", "true"}, "process_group")
             local attempt_id = prepare(request)
-            -- An agent may call any function as the owner of its own attempt.
             local client = funcs.new():with_actor(principals.actor(OWNER, nil))
                 :with_scope(security.new_scope({assert(security.policy("bee.tests.placement.native:any_function_policy"))}))
             local function code(target: string, value: unknown): string?
@@ -486,7 +479,6 @@ local function define_tests()
             end
             test.eq(code("bee.placement.native.binding:attach", {attempt_id = attempt_id, recipient = tostring(process.pid()), generation = 1}), "FORBIDDEN")
             test.eq(state_of(attempt_id), "intended")
-            -- Its owner reads how it stands; nobody else does.
             local outcome = assert(placement_decode.outcome(native_fixture.value(native_fixture.call(OWNER, "outcome", {attempt_id = attempt_id})), attempt_id))
             test.eq(outcome.attempt.execution_state, "intended")
             test.is_nil(outcome.conversation)
@@ -495,7 +487,6 @@ local function define_tests()
             test.eq(stranger.error and stranger.error.code, "FORBIDDEN")
             local unknown = native_fixture.call(OWNER, "outcome", {attempt_id = "never-recorded"})
             test.eq(unknown.error and unknown.error.code, "NOT_FOUND")
-            -- No stage takes anything but the attempt it names.
             local spec = native_fixture.resolved(request)
             for _, method in ipairs({"start", "attach", "stop", "cleanup", "clear", "reconcile"}) do
                 local refused = native_fixture.call(OWNER, method, {attempt_id = attempt_id, spec = spec})

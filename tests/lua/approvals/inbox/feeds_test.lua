@@ -1,6 +1,4 @@
--- MIT. The inbox feed adapter keeps an owner-qualified cache, applies typed
--- incremental events, and replaces that cache after a reset so revoked data
--- and stale route addresses disappear together.
+-- MIT.
 local test = require("test")
 local principals = require("principals")
 local bounds = require("bounds")

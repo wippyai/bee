@@ -1,4 +1,4 @@
--- MIT. Observation closure preserves already delivered process exits.
+-- MIT.
 local test = require("test")
 local process = require("process")
 local exits = require("exits")

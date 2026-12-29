@@ -1,23 +1,20 @@
--- MIT. Semantic desktop colors and presentation preferences.
+-- MIT. Desktop colors and presentation preferences.
 --
--- A theme is a palette over fixed roles. Themes are registry entries of type
--- TYPE (data: title and one terminal color per role), so any module can add
--- one; the node resolves the chosen entry and hands the palette to displays
--- and apps, which never read themes from the registry themselves.
+-- A theme is a palette over semantic roles from a TYPE registry entry, so any
+-- module can add one; the node resolves it and hands the palette to displays and
+-- apps.
 --
--- ok, warn and error are status roles: they color a state word or a data mark
--- past a declared threshold, always beside text that carries the same meaning.
+-- ok, warn and error color a state word or mark, beside text of the same meaning.
 type Theme = {id: string, title: string, ground: string, surface: string, text: string,
     muted: string, border: string, accent: string, pattern: string, ok: string, warn: string, error: string,
     on_accent: string?, on_accent_background: string?, terminal_text: string?, terminal_surface: string?}
 type Page = {foreground: string, background: string}
--- Preferences are what a display paints with: the node's palette, the
--- background pattern and the taskbar style.
+-- The node's palette, background and taskbar style.
 type Preferences = {theme: Theme, background: string, taskbar: string}
 local M = {}
 
 M.TYPE = "bee.ui.theme"
--- TOPIC carries appearance changes to running apps as {appearance = value}.
+-- Carries {appearance = value} to running apps.
 M.TOPIC = "bee.ui.appearance"
 M.ROLES = {"ground", "surface", "text", "muted", "border", "accent", "pattern", "ok", "warn", "error"}
 M.OPTIONAL_ROLES = {"on_accent", "on_accent_background", "terminal_text", "terminal_surface"}
@@ -41,8 +38,7 @@ local patterns: {[string]: Pattern} = {
     hex = pattern(4, {"⬡   ", "  ⬡ "}),
 }
 
--- Shared wallpaper samples for the desktop and the Settings thumbnails.
--- Callers clip the returned repeated tile to their canvas rectangle.
+-- Wallpaper tiles shared by desktop and Settings thumbnails.
 function M.background_row(id: string, width: integer, y: integer, height: integer): string
     local found = patterns[id]
     if found then
@@ -52,15 +48,14 @@ function M.background_row(id: string, width: integer, y: integer, height: intege
     return string.rep(" ", width)
 end
 
--- Selection text is independent of wallpaper color (notably on classic navy).
+-- Independent of wallpaper color.
 function M.selection_text(theme: Theme): string return theme.on_accent or theme.ground end
 
 function M.selection_background(theme: Theme, accent: string?): string
     return theme.on_accent_background or accent or theme.accent
 end
 
--- Named instance accents affect chrome only. Each palette has a paired readable
--- selection foreground; application page colors stay owned by the theme.
+-- Instance accents color chrome only, each with a readable selection foreground.
 local accent_dark: {[string]: string} = {amber = "#ffc963", cyan = "#67dce5", green = "#a6df8a", rose = "#ffa5c5", violet = "#d3b0ff"}
 local accent_terminal: {[string]: string} = {amber = "ansi:3", cyan = "ansi:6", green = "ansi:2", rose = "ansi:1", violet = "ansi:5"}
 local accent_light: {[string]: string} = {amber = "#9c6200", cyan = "#006d80", green = "#28703a", rose = "#9f3158", violet = "#744394"}
@@ -76,8 +71,7 @@ function M.instance_accent(theme: Theme, name: string?): (string, string)
     return dark, "#000000"
 end
 
--- The color of a named semantic role: surface, text, muted, border, accent, ok,
--- warn or error. Any other name is text.
+-- Color of a semantic role; unknown names are text.
 function M.role(theme: Theme, name: string?): string
     if name == "surface" then return theme.surface end
     if name == "muted" then return theme.muted end
@@ -89,7 +83,7 @@ function M.role(theme: Theme, name: string?): string
     return theme.text
 end
 
--- RGB ramps blend from a to b; terminal colors retain their palette identity.
+-- Blends RGB; terminal colors keep identity.
 function M.mix(a: string, b: string, k: number): string
     local weight = math.max(0, math.min(1, k))
     if a:sub(1, 1) ~= "#" or b:sub(1, 1) ~= "#" then return weight == 0 and a or b end
@@ -102,8 +96,7 @@ function M.mix(a: string, b: string, k: number): string
     return "#" .. table.concat(parts)
 end
 
--- The page colors of an app viewport; terminal apps may use their own pair.
--- A default pair removes the viewport page override.
+-- Viewport page colors; a default pair removes the override.
 function M.page(theme: Theme, terminal: boolean): Page?
     local foreground = terminal and (theme.terminal_text or theme.text) or theme.text
     local background = terminal and (theme.terminal_surface or theme.surface) or theme.surface
@@ -132,9 +125,7 @@ local function color(value: unknown): string?
     return nil
 end
 
--- Terminal colors are #rrggbb, ansi:0 through ansi:15, default, default:dim
--- or default:reverse. Optional selection colors pair readable highlights.
--- decode_theme validates every required and supplied optional role.
+-- Colors: #rrggbb, ansi:0-15, default, default:dim or default:reverse.
 function M.decode_theme(value: unknown): Theme?
     if type(value) ~= "table" or type(value.id) ~= "string" or type(value.title) ~= "string" then return nil end
     local ground, surface, text, muted = color(value.ground), color(value.surface), color(value.text), color(value.muted)
@@ -153,8 +144,7 @@ function M.decode_theme(value: unknown): Theme?
         terminal_surface = color(value.terminal_surface)}
 end
 
--- decode validates preferences as a node sends them: {theme = palette,
--- background = id, taskbar = "labels" | "icons"}.
+-- Validates {theme, background, taskbar = "labels" | "icons"}.
 function M.decode(value: unknown): Preferences?
     if type(value) ~= "table" then return nil end
     local theme = M.decode_theme(value.theme)
@@ -163,8 +153,7 @@ function M.decode(value: unknown): Preferences?
     return {theme = theme, background = value.background, taskbar = value.taskbar}
 end
 
--- chosen returns the preferences a {appearance = value} carries (an app's
--- start options or a TOPIC message), or the defaults.
+-- Preferences of an {appearance = value} carrier, else defaults.
 function M.chosen(value: unknown): Preferences
     if type(value) == "table" then
         local decoded = M.decode(value.appearance)

@@ -1,6 +1,4 @@
--- MIT. A palette carries an id, a title and a terminal color for every role;
--- preferences carry a palette, a known background and a taskbar style.
--- Anything else is refused, and a missing value falls back to the defaults.
+-- MIT.
 local test = require("test")
 local appearance = require("appearance")
 

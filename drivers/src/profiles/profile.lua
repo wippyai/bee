@@ -1,6 +1,4 @@
--- MIT. Decodes a binding's meta.driver record into typed profiles. Every
--- field has an exact shape or a conservative default; unknown fields and
--- unsupported values are rejected, never guessed.
+-- MIT. Decodes meta.driver into typed profiles; unknown fields and values are refused.
 local bounds = require("bounds")
 local types = require("types")
 local M = {}

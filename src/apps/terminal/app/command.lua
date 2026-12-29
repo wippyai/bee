@@ -1,4 +1,4 @@
--- MIT. The native executor parses quoting without shell expansion/evaluation.
+-- MIT. The native executor parses quoting without shell expansion.
 local bounds = require("bounds")
 local M = {}
 type Options = {arguments: {string}, workspace: {path: string}?}

@@ -1,6 +1,5 @@
--- MIT. What the agent's window and its permission hook read and record of the
--- turn they hold: each needs the Sessions owner's scope and names its turn by
--- the claim it was given.
+-- MIT. What an agent's window and permission hook read and record of their turn:
+-- each needs the Sessions owner's scope and names the turn by its claim.
 local sql = require("sql")
 local access = require("access")
 local boundary = require("boundary")

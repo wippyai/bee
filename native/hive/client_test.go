@@ -53,7 +53,7 @@ func TestClientDesktopRequiresARunningFolderNodeUnlessNodeIsExplicit(t *testing.
 	_, peerNode, err := Prepare(dir, t.TempDir(), hive, &Members{})
 	require.NoError(t, err)
 
-	// Explicit --node works even without a running node in this folder.
+	// Explicit --node works without a node running in this folder.
 	plan, err := Component().Plan(context.Background(), app.Launch{
 		Command: "bee",
 		State:   t.TempDir(),
@@ -65,7 +65,6 @@ func TestClientDesktopRequiresARunningFolderNodeUnlessNodeIsExplicit(t *testing.
 	require.Equal(t, clientCommand, plan.Command)
 	require.Equal(t, []string{peerNode, "--desktop", desktopID}, plan.Args)
 
-	// Flag order does not matter.
 	plan, err = Component().Plan(context.Background(), app.Launch{
 		Command: "bee",
 		State:   t.TempDir(),
@@ -75,7 +74,7 @@ func TestClientDesktopRequiresARunningFolderNodeUnlessNodeIsExplicit(t *testing.
 	require.NoError(t, err)
 	require.Equal(t, []string{peerNode, "--desktop", desktopID}, plan.Args)
 
-	// Explicit --node alone targets that node without discovery fallback.
+	// Explicit --node targets that node without discovery.
 	plan, err = Component().Plan(context.Background(), app.Launch{
 		Command: "bee",
 		State:   t.TempDir(),
@@ -110,7 +109,7 @@ func TestClientExplicitNodeOverridesFolderNodeAndChecksTrust(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{peerNode, "--desktop", desktopID}, plan.Args)
 
-	// Untrusted local node without a published key is refused before boot.
+	// An unknown local node without a published key is refused before boot.
 	const unknownNode = "bee-0123456789abcdef0123456789abcdef"
 	_, err = Component().Plan(context.Background(), app.Launch{
 		Command: "bee",
@@ -120,7 +119,7 @@ func TestClientExplicitNodeOverridesFolderNodeAndChecksTrust(t *testing.T) {
 	})
 	require.ErrorContains(t, err, "not a trusted node")
 
-	// UUIDv5 adopted node ids are accepted when published.
+	// Published UUIDv5 adopted node ids are accepted.
 	const adoptedNode = "793c2287-0ef9-5880-89ae-881bade4c960"
 	pub, err := os.ReadFile(dir + "/" + nodesDir + "/" + peerNode + keySuffix)
 	require.NoError(t, err)
@@ -134,7 +133,7 @@ func TestClientExplicitNodeOverridesFolderNodeAndChecksTrust(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{adoptedNode, "--desktop", desktopID}, plan.Args)
 
-	// In a multi-machine hive, a remote node may not have a local key file yet.
+	// In a multi-machine hive a remote node may lack a local key file.
 	hive.Advertise = "127.0.0.1"
 	hive.Seeds = []string{"127.0.0.1:40009"}
 	require.NoError(t, WriteHive(dir, *hive))

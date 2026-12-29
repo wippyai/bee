@@ -1,14 +1,11 @@
--- MIT. What ends the attempts that rest on something taken back: a revoked
--- grant they hold, a credential they were given that got another source or
--- value. It runs in the transaction that takes it back, and only changes their
--- rows; supervision reads those rows and stops the processes.
+-- MIT. Ends attempts that rest on a revoked grant or replaced credential: rows
+-- change in the revoking transaction and supervision stops processes.
 local sql = require("sql")
 local bounds = require("bounds")
 local store = require("store")
 local M = {}
 type Store = sql.Transaction | sql.DB
--- An attempt that is stopping is already to end, unless it only waits for
--- what its ended agent left.
+-- A stopping attempt is already ending unless it waits for leftovers.
 local LIVE = "SELECT attempt_id, execution_state FROM bee_attempts WHERE (execution_state IN ('intended', 'starting', 'running') OR (execution_state = 'stopping' AND exit_source IS NOT NULL)) AND "
 local RESTING = LIVE .. [[(json_extract(trust_json, '$.grant_id') = ? OR json_extract(trust_json, '$.parent_grant_id') = ?
     OR attempt_id IN (SELECT requester_id FROM bee_approval_grants WHERE domain = 'attempt' AND (grant_id = ? OR json_extract(provenance_json, '$.approving_grant_id') = ?)))]]
@@ -28,7 +25,7 @@ local function finish(tx: Store, statement: string, args: {unknown}, kind: strin
     end
     return nil
 end
--- A grant ends when it is revoked and when its time is over.
+-- A grant ends on revocation or expiry.
 function M.ended(tx: Store, grant_id: string, state: "revoked" | "expired", what: string): string?
     return finish(tx, RESTING, {grant_id, grant_id, grant_id, grant_id}, "grant." .. state, what .. (state == "revoked" and " was revoked" or " expired"))
 end

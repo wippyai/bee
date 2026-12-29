@@ -1,4 +1,4 @@
--- MIT. Coalesce short pipe reads into protocol-sized output frames.
+-- MIT. Coalesces short pipe reads into protocol frames.
 local protocol = require("protocol")
 local M = {}
 M.MAX_BYTES = protocol.MAX_CHUNK_BYTES

@@ -1,5 +1,5 @@
--- MIT. The Agent window's selection phase, before any native child exists.
--- It owns the same broker terminal throughout selection and execution.
+-- MIT. The Agent window's selection phase before a native child exists; it owns
+-- the broker terminal through execution.
 local tty = require("tty")
 local process = require("process")
 local channel = require("channel")
@@ -35,9 +35,7 @@ local M = {}
 type Channel = channel.Channel
 type Object = {[string]: unknown}
 type Snapshot = sessions_protocol.SessionSnapshot
--- capacity is how many rows a list has room for.
 type Shown = {rows: {string}, hits: {frame.Hit}, controls: frame.Controls?, capacity: integer?}
--- What a finished read shows; it returns the status that goes with it.
 type Show = () -> string?
 -- The form's owner calls run as this Agent's own actor.
 local function ask(target: string, request: Object): caller.Reply
@@ -45,8 +43,7 @@ local function ask(target: string, request: Object): caller.Reply
     if err then return caller.unknown() end
     return caller.decode(raw) or caller.unknown()
 end
--- What a key asks for in each screen; a button or a row menu asks for the
--- same things by the same names.
+-- Keys, buttons and row menus request actions by these names.
 local SESSION_KEYS: {[string]: string} = {["ctrl+d"] = "details", ["ctrl+x"] = "close_session", ["ctrl+r"] = "remove_session", ["ctrl+e"] = "rename_session", ["ctrl+k"] = "stop_work", esc = "back"}
 local LIST_KEYS: {[string]: string} = {n = "new_session", p = "profiles", x = "close_listed", d = "remove_listed", e = "rename_listed", m = "mcp_clients", a = "allowances",
     c = "closed", w = "workspace", r = "refresh", up = "up", down = "down", enter = "open", esc = "finish", ["ctrl+d"] = "details_listed"}
@@ -70,9 +67,8 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
     local menu, clicks = frame.menu(), frame.clicks()
     local shown: Shown = {rows = {}, hits = {}}
     local dirty, announced = true, false
-    -- ending is set once the window ends, with the reason when it failed.
     local ending: {error: string?}? = nil
-    -- Work off the input loop hands back what the loop does with its result.
+    -- Off-loop work returns what the loop does with its result.
     local running = true
     local results = channel.new(1)
     local function later(work: () -> (() -> ()))
@@ -81,16 +77,14 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
             if running then results:send(apply) end
         end)
     end
-    -- The screens over the lists, innermost first. launching is the agent a
-    -- new session opens for, shown until its terminal attaches.
+    -- launching shows until the new session's terminal attaches.
     local starting: {form: spawn_form.State, entry: agents.Entry}? = nil
     local allowances: allowance_form.State? = nil
     local editing: profile_view.State? = nil
     local conversation: agents.Conversation? = nil
     local details: {entry: Snapshot, access: {string}?, profile: string?}? = nil
     local launching: string? = nil
-    -- The sessions list, or the catalog of agents while it is open. applied
-    -- stays in the status line until the next key.
+    -- applied stays in the status line until the next key.
     local directory: {Snapshot} = {}
     local waits: agents.Waits = {}
     local workspace_names: {[string]: agents.Workspace} = {}
@@ -105,8 +99,7 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
     local attachment_error: string? = nil
     local load_serial, loading, reload_pending = 0, false, false
     local barrier: string? = nil
-    -- The open session: its draft, the work queued on it, and the sidebar
-    -- session a right click selected while it stays open.
+    -- selected is the sidebar session a right click picked.
     local draft = message_draft.new(sessions_protocol.MAX_INPUT_BYTES, true)
     local remembered: {[string]: agents.Conversation} = {}
     local opening, session_busy, refresh_pending = false, false, false
@@ -115,8 +108,7 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
     local queued_text: string? = nil
     local sidebar_mark: string? = nil
     local open_key, open_target = "", ""
-    -- renaming is the session whose name the person is typing; asked is what
-    -- Enter does once a question is confirmed, for the target it names.
+    -- renaming is the session being named; asked is what a confirmation does.
     local renaming: {entry: Snapshot, listed: boolean, name: message_draft.Draft}? = nil
     local asked: {prompt: string, target: () -> Object?, run: (Object) -> ()}? = nil
 
@@ -125,13 +117,11 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
         for index, row in ipairs(rows) do if row.session == entry.session and row.node == entry.node then return index end end
         return nil
     end
-    -- show_rows replaces the listed sessions; the selection stays on the
-    -- session it was on wherever that session moves.
+    -- The selection follows its session across the new rows.
     local function show_rows(rows: {Snapshot})
         local chosen = directory[selected]
         directory, selected = rows, chosen and row_of(rows, chosen) or within(selected, #rows)
     end
-    -- show_catalog lists the agents the search shows, selection kept.
     local function show_catalog()
         local chosen = listed.items[selected]
         listed = agents.visible_profiles(catalog, show_unavailable, query, sort)
@@ -147,8 +137,7 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
         local found, err = agents.waits(refs)
         return found and found.waits or {}, err
     end
-    -- sessions_read reads the sessions and the workspaces they live in. With
-    -- local_only the other bees' rows stay as they are shown.
+    -- With local_only peer rows stay as shown.
     local function sessions_read(local_only: boolean?): (integer) -> Show
         local workspace_filter, closed_requested = filtered and launch.workspace_id or nil, show_closed
         local kept: {Snapshot}? = nil
@@ -200,7 +189,7 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
         end
     end
     local load: (boolean?) -> ()
-    -- read shows what work finds; a read started later supersedes it.
+    -- A later read supersedes an earlier one.
     local function read(message: string, work: (integer) -> Show)
         load_serial = load_serial + 1
         local serial = load_serial
@@ -229,8 +218,7 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
         load()
     end
 
-    -- start_task runs one piece of work on the open session after those
-    -- queued before it.
+    -- Work on the open session runs in order.
     local function refresh(current: agents.Conversation) agents.refresh(current) end
     local leave_session: () -> ()
     local function start_task(task: (agents.Conversation) -> ())
@@ -263,7 +251,6 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
         queued_tasks, queued_text = {}, nil
         show_list(false)
     end
-    -- begin opens one session away from the input loop.
     local function begin(message: string, work: () -> (agents.Conversation?, string?))
         if opening then return end
         opening, status, dirty = true, message, true
@@ -335,9 +322,7 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
         if of_list then return directory[selected] end
         return conversation and conversation.session.snapshot
     end
-    -- control closes, removes or renames the listed or the open session. The
-    -- list is read again after it; the open session keeps its key, so a
-    -- retry resolves the same operation.
+    -- The list is read again after it; the key makes a retry idempotent.
     local function control(verb: agents.Verb, of_list: boolean, entry: Snapshot?, name: string?)
         if not of_list then
             start_task(function(current: agents.Conversation)
@@ -360,7 +345,6 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
             end)
         end
     end
-    -- question asks before run does something to a session.
     local function question(action: string, of_list: boolean, title: string, prompt: string, run: (Object) -> ())
         local function target(): Object?
             local entry = subject(of_list)
@@ -373,7 +357,6 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
         asked = {prompt = prompt, target = target, run = run}
         if not opened then status = err or "Confirmation is unavailable" end
     end
-    -- answer does what the person was asked, or withdraws the question.
     local function answer(agreed: boolean)
         local current = asked
         local target = agreed and current and current.target()
@@ -398,23 +381,19 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
         question(of_list and "remove_listed" or "remove", of_list, "Delete session?", agents.removal_message(entry.title, entry.lifecycle, entry.thread_shared == true),
             function() control("remove", of_list, subject(of_list)) end)
     end
-    -- rename opens the name line for a session, holding its explicit name; an
-    -- automatic title starts the line empty.
+    -- An automatic title starts the line empty.
     local function rename(of_list: boolean)
         local entry = subject(of_list)
         if not entry then return end
         if not agents.controls(entry.node, entry.peer_scope) then status = agents.UNCONTROLLED; return end
         renaming = {entry = entry, listed = of_list, name = message_draft.new(sessions_protocol.MAX_NAME_BYTES, false, entry.name)}
     end
-    -- facts are a session's access on other bees and the profile it started
-    -- from, which this bee knows only of its own sessions.
+    -- Access on other bees and source profile; only known for this bee's sessions.
     local function facts(entry: Snapshot, node: string?): ({string}?, string?)
         if node then return nil, nil end
         return allowance_form.agent_access(launch.workspace_id, entry.session), forms.profile_line(launch.workspace_id, entry.saved_profile)
     end
 
-    -- choose opens the start form of the selected agent, or says what it
-    -- needs before it can run.
     local function choose()
         local entry = listed.items[selected]
         if not entry or shown.capacity == 0 then return end
@@ -422,7 +401,7 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
         if entry.needs_setup then status = "Approve configuration setup in Needs you; this launch continues after approval." end
         starting = {form = spawn_form.new(agents.label(entry.driver, entry.title)), entry = entry}
     end
-    -- start opens a session of the agent; the same start again keeps its key.
+    -- Repeating the start keeps its key.
     local function start(entry: agents.Entry, options: unknown)
         if opening then return end
         local target = entry.kind .. ":" .. entry.ref .. ":" .. tostring(entry.revision) .. ":" .. assert(canonical.encode(options))
@@ -452,7 +431,6 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
         selected = selected > 0 and within(selected + step, catalog_open and #listed.items or #directory) or selected
     end
 
-    -- What each key, button and row action does, by the name they ask with.
     local ACTIONS: {[string]: () -> ()} = {
         up = function() move(-1) end, down = function() move(1) end, refresh = function() load() end,
         finish = function() ending = {} end, new_session = function() show_list(true) end, profiles = function() show_list(true) end,

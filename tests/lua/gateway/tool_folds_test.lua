@@ -1,5 +1,4 @@
--- MIT. Folded gateway tools: the name of a tool another tool carries is
--- retired.
+-- MIT.
 local test = require("test")
 local mcp = require("mcp")
 local surface = require("surface")

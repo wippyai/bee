@@ -1,9 +1,6 @@
--- MIT. Schema of the governance store: immutable artifacts,
--- generation-fenced installs and their slot locks, durable dedicated
--- application databases, caller-owned overlay staging, and the body each
--- application migration ran with, which outlives the installation as the
--- application's database does.
--- TABLES lists them in drop order.
+-- MIT. Governance store schema: artifacts, fenced installs and slot locks,
+-- dedicated databases, caller overlay staging and migration bodies that outlive
+-- the installation. TABLES lists them in drop order.
 local M = {}
 local STATEMENTS: {string} = {
     [[CREATE TABLE gov_artifact (

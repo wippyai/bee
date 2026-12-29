@@ -1,4 +1,4 @@
--- MIT. Untrusted saved preferences cannot smuggle host authority or unbounded data.
+-- MIT.
 local test = require("test")
 local protocol = require("protocol")
 local function define_tests()

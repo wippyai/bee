@@ -1,5 +1,4 @@
--- MIT. Bee's shipped launch routes request exactly the gateway hooks their
--- driver bindings declare and deliver.
+-- MIT.
 local test = require("test")
 local resolver = require("resolver")
 local registry = require("registry")

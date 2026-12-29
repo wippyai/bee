@@ -1,7 +1,4 @@
--- MIT. Another replica receiver for the suite: serves the route of the name it
--- starts with, keeps the versions it receives in memory and announces each
--- finished version on the event bus with the digest of the bytes it
--- assembled.
+-- MIT.
 local process = require("process")
 local channel = require("channel")
 local events = require("events")

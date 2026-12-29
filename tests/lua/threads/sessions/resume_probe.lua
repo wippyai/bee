@@ -1,6 +1,4 @@
--- MIT. Stands in for the window facades: it reports the session it was asked
--- to resume, the text it was asked to type, or the agent activity reported,
--- to the test listening under its name.
+-- MIT.
 local process = require("process")
 local sql = require("sql")
 local function report(topic: string, value: {[string]: unknown})

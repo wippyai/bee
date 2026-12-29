@@ -1,5 +1,4 @@
--- MIT. The node's peer directory reads a peer's listing when the peer joins
--- the hive and not otherwise, and drops it when the peer leaves.
+-- MIT.
 local test = require("test")
 local events = require("events")
 local sql = require("sql")

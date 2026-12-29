@@ -1,9 +1,7 @@
 -- SPDX-License-Identifier: MIT
--- Owner calls a bound subject makes through the gateway's private effect
--- paths: the call runs as the binding's subject in its workspace under an
--- explicit policy set, the host links the approval request and consume
--- policies, and an approved decision is consumed exactly once under one
--- effect key.
+-- Owner calls of a bound subject on private effect paths: runs as the subject in
+-- its workspace under explicit policies; an approved decision is consumed once
+-- under one effect key.
 local funcs = require("funcs")
 local security = require("security")
 local contract = require("contract")
@@ -25,7 +23,6 @@ type RuntimeGrant = {access_approval_id: string, access_proposal_digest: string,
 
 function M.fail(code: string, message: string): Reply return {ok = false, value = nil, error = {code = code, message = message}} end
 
--- linked: the registry identity a host-linked resource reference names.
 local function linked(reference: string, description: string): (string?, Reply?)
     local entry, entry_error = registry.get(reference)
     if entry_error or not entry then return nil, M.fail("UNAVAILABLE", description .. " reference is unavailable") end
@@ -36,7 +33,7 @@ local function linked(reference: string, description: string): (string?, Reply?)
 end
 M.linked = linked
 
--- The host-linked approval request and consume policies, in that order.
+-- Request and consume policies, in order.
 function M.approval_policies(): ({string}?, Reply?)
     local request, request_error = linked(M.REQUEST_POLICY_REF, "approval request policy")
     if not request then return nil, request_error end
@@ -47,10 +44,8 @@ end
 
 type Attribution = {actor: security.Actor, context: Object}
 
--- attribution: the bound subject as an actor and its authenticated call
--- context; owners read caller identity from these and never from a payload.
--- The actor carries the name the person knows the subject by when the gateway
--- looked it up.
+-- Owners read identity from this actor and context. The actor carries the person's
+-- name for the subject when known.
 local function attribution(binding: Binding, values: Object, grant: RuntimeGrant?, grants: {context.ResourceGrant}?): (Attribution?, Reply?)
     local meta: {[string]: string} = {}
     if binding.workspace_id then meta.workspace_id = binding.workspace_id end
@@ -86,9 +81,7 @@ function M.executor(binding: Binding, policies: {security.Policy}, values: Objec
     return scoped, nil
 end
 
--- contract: the host-selected binding of one owner contract, opened as the
--- bound subject under exactly these policies with the same authenticated
--- context an owner function call carries.
+-- Opens a contract binding as the subject under these policies.
 function M.contract(binding: Binding, policies: {security.Policy}, values: Object, contract_id: string, grants: {context.ResourceGrant}?): (Object?, Reply?)
     local who, failure = attribution(binding, values, nil, grants)
     if not who then return nil, failure end
@@ -116,8 +109,7 @@ function M.contract(binding: Binding, policies: {security.Policy}, values: Objec
     return methods, nil
 end
 
--- raw_call: one call as the bound subject under exactly these policies; the
--- reply object is the callee's own shape.
+-- The reply is the callee's own shape.
 function M.raw_call(binding: Binding, policy_ids: {string}, target: string, value: Object): (Object?, Reply?)
     local policies: {security.Policy} = {}
     for _, id in ipairs(policy_ids) do
@@ -134,7 +126,6 @@ function M.raw_call(binding: Binding, policy_ids: {string}, target: string, valu
     return reply, nil
 end
 
--- call: an owner call whose reply is {ok, value, error: {code, message}}.
 function M.call(binding: Binding, policy_ids: {string}, target: string, value: Object): Reply
     local reply, failure = M.raw_call(binding, policy_ids, target, value)
     if not reply then return failure or M.fail("UNAVAILABLE", "invalid owner reply") end
@@ -150,9 +141,7 @@ end
 type Hub = (Object, boolean) -> Object
 type Context = {binding_id: string, thread_id: string, action_id: string, attempt_id: string}
 
--- hub: the Hub facade as the bound subject; reads (manage false) run under the
--- call and read policies, an approved change (manage true) adds the apply
--- policy. A failed call becomes a Hub failure reply.
+-- The Hub facade as the subject; an approved change adds the apply policy.
 function M.hub(binding: Binding, call_policy: string, read_policy: string, apply_policy: string, target: string): Hub
     return function(value: Object, manage: boolean): Object
         local policies: {string} = {call_policy, read_policy}
@@ -165,7 +154,6 @@ function M.hub(binding: Binding, call_policy: string, read_policy: string, apply
     end
 end
 
--- hub_value: the value of one Hub read, or its failure.
 function M.hub_value(hub: Hub, value: Object): (unknown?, Reply?)
     local reply = hub(value, false)
     if reply.ok ~= true then
@@ -174,14 +162,11 @@ function M.hub_value(hub: Hub, value: Object): (unknown?, Reply?)
     return reply.value, nil
 end
 
--- context: the identity of one bound action.
 function M.context(binding: Binding): Context
     return {binding_id = binding.binding_id, thread_id = binding.thread_id,
         action_id = binding.action_id, attempt_id = binding.attempt_id}
 end
 
--- approvals: one approval owner operation under the call policy plus the
--- host-linked approval policies.
 function M.approvals(binding: Binding, call_policy: string, extra: {string}?): Approvals
     return function(operation: string, value: Object): Reply
         if operation == "request" then

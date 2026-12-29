@@ -1,5 +1,4 @@
--- MIT. The node's application library gives the owner and the test runner one
--- definition, admission, actor and scope for an app.
+-- MIT.
 local test = require("test")
 local application = require("application")
 local catalog = require("catalog")

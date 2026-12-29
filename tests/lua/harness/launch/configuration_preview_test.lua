@@ -5,7 +5,6 @@ local resolution = require("resolution")
 local catalog = require("catalog")
 local registry = require("registry")
 local POLICY = "bee.driver.muse.security:launch_policy_muse_window"
--- with_muse runs a case on a host that has Muse, whatever this one has.
 local function with_muse(body: () -> ())
     local original, installed = assert(registry.get(POLICY)), assert(registry.get(POLICY))
     installed.data.executables, installed.data.executable_env = {muse = "/bin/true"}, nil

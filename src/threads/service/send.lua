@@ -1,11 +1,7 @@
--- MIT. Owner-qualified send: a message that arrived through a forwarding
--- seam is committed by the destination thread owner under a request
--- identity that survives forwarding and retries, the caller's node and
--- idempotency key, with the payload digest the sender computed. The
--- caller is the local actor destination admission established for the
--- forwarded principal; local membership decides what it may commit.
--- An ambiguous timeout is answered by status against that identity,
--- never by a fresh send.
+-- MIT. Owner-qualified send: the destination thread owner commits a forwarded
+-- message under a request identity of node and idempotency key that survives
+-- retries, with the sender's payload digest. Local membership decides what the
+-- forwarded principal may commit. A sender resolves a timeout by status.
 local sql = require("sql")
 local hash = require("hash")
 local json = require("json")
@@ -20,11 +16,8 @@ local function failure(code: string, message: string): Result
     return transaction.failure(code, message)
 end
 local storage = transaction.statement_failure
--- The request identity is the thread, the authenticated principal (the
--- command's actor), the sending node and the sender's idempotency key:
--- two subjects on one node never collide or read each other's results.
--- The request digest covers every caller-controlled field, context
--- included, so a retry replays only an identical request.
+-- The request identity is thread, principal, sending node and idempotency key.
+-- The digest covers every caller field, context included.
 local function identity(object: {[string]: unknown}): (string?, string?, Result?)
     local caller_node = bounds.id(object.caller_node_id)
     if not caller_node then return nil, nil, failure("INVALID_ARGUMENT", "caller_node_id is not an identifier") end
@@ -68,8 +61,7 @@ function M.send(db: sql.DB, actor: string, request: unknown): Result
         return authority.remember(tx, actor, "send", mutation, {record_id = committed.record_id, sequence = committed.sequence, caller_node_id = caller_node, payload_digest = declared})
     end)
 end
--- send_status: what the owner committed under a request identity, or that
--- nothing was. A sender that lost the reply asks here before anything else.
+-- What the owner committed under a request identity, or that nothing was.
 function M.send_status(db: sql.DB, actor: string, request: unknown): Result
     local object = bounds.object(request)
     if not object then return failure("INVALID_ARGUMENT", "request must be an object") end

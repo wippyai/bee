@@ -1,6 +1,5 @@
--- MIT. Durable per-destination feed progress. A destination is one receiver
--- route on one node, named node/route. A cursor advances only after a
--- complete ordered page or pinned snapshot has been transferred.
+-- MIT. Per-destination feed progress (node/route); cursors advance after a
+-- complete page or snapshot.
 local sql = require("sql")
 local bounds = require("bounds")
 local database = require("database")

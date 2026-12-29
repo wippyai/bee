@@ -1,6 +1,4 @@
--- MIT. The Processes's hive pane: each node's samples become a bounded
--- history, a node that stops answering shows as away with gaps, and the pane
--- charts every node and lists its latest numbers.
+-- MIT.
 local test = require("test")
 local appearance = require("appearance")
 local viz = require("viz")

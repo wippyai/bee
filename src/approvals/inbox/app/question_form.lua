@@ -83,8 +83,7 @@ function M.draw(width: integer, height: integer, preferences: appearance.Prefere
     return {rows = frame.rows(painter), hits = painter.hits, controls = frame.controls(painter)}
 end
 
--- input: one key, paste or mouse event; "submit" and "cancel" come back for the app
--- to act on.
+-- "submit" and "cancel" return to the app.
 function M.input(state: {form: forms.Form}, event: tty.TTYEvent, drawn: Frame): string?
     if event.type == "paste" then forms.key(state.form, event); return nil end
     if event.type == "mouse" and event.action == "wheel" then

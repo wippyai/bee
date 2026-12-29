@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: MIT
--- Read the endpoint selected by the host from the native listener's state.
--- A discovered port describes a destination; it grants no gateway authority.
+-- Reads the host-selected endpoint from the native listener; a discovered port
+-- grants no authority.
 local registry = require("registry")
 local system = require("system")
 local configuration = require("configuration")

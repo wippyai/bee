@@ -1,4 +1,4 @@
--- MIT. Package browsing never emits an install or unbound filesystem request.
+-- MIT.
 local test = require("test")
 local base64 = require("base64")
 local contents = require("contents")

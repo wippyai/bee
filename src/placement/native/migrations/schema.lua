@@ -1,8 +1,6 @@
--- MIT. Schema of the placement store: bee_attempts, where one row is the
--- state of one execution; its large texts, kept apart so that a change of
--- state stays small; the files kept in a retained session home, and
--- measurements of host executables.
--- TABLES lists them in drop order.
+-- MIT. Schema of the placement store: one bee_attempts row per execution, its
+-- large texts apart so state changes stay small, retained session files and
+-- executable measurements. TABLES lists them in drop order.
 local M = {}
 local STATEMENTS: {string} = {
     [[CREATE TABLE bee_attempts (

@@ -1,5 +1,4 @@
--- MIT. Configurable MCP descriptions. Host admission supplies authority;
--- neither a tool declaration nor trait activation grants permissions.
+-- MIT. Configurable MCP descriptions; host admission supplies authority.
 local bounds = require("bounds")
 local json = require("json")
 local agent_tool = require("agent_tool")
@@ -45,7 +44,7 @@ local function decode_traits(raw_traits: unknown, names: {[string]: boolean}): (
     end
     return result, nil
 end
--- decode_tools validates a tool list without round-tripping empty lists through JSON.
+-- Decodes without a JSON round trip of empty lists.
 function M.decode_tools(raw_tools: unknown): ({Tool}?, string?)
     if type(raw_tools) == "table" and next(raw_tools) == nil then return {}, nil end
     local decoded, err = M.decode({tools = raw_tools, traits = {}})
@@ -101,9 +100,8 @@ function M.decode(raw: unknown): (Catalog?, string?)
     result.traits = decoded_traits
     return result, nil
 end
--- The base tool set and selectable traits are host-admitted. Activating a
--- trait can never widen the independent tool ceiling, even if its declaration
--- was changed after the host selected it.
+-- Base tools and selectable traits are host-admitted; a trait stays within the
+-- tool ceiling.
 function M.select(catalog: Catalog, ceiling: {string}, base: {string}, allowed_traits: {string}, active: {string}): ({Tool}?, string?)
     local permitted: {[string]: boolean} = {}
     local selected: {[string]: boolean} = {}
@@ -134,11 +132,8 @@ function M.select(catalog: Catalog, ceiling: {string}, base: {string}, allowed_t
     return tools, nil
 end
 type FrameworkTool = {alias: string, operation: string, description: string, schema: Object, annotations: Object}
--- from_framework: project an admitted agent closure's selected function
--- tools and traits into catalog declarations. The MCP name is an adapter
--- alias for the function id, never a second tool definition: authority
--- stays with the host policies the caller supplies per function id, and the
--- function still executes under a host-selected scope.
+-- Projects an agent closure's function tools and traits into catalog declarations.
+-- The MCP name aliases the function id and host policies keep authority.
 function M.from_framework(framework: unknown, policies: unknown): (Catalog?, string?)
     local value = bounds.object(framework)
     if not value then return nil, "framework closure must be an object" end

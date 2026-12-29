@@ -1,7 +1,4 @@
--- MIT. The native placement against the runtime it runs on: intent before
--- creation, fail-closed capability, a full runner flow with acknowledged
--- streams, stop escalation, uncertainty without identity, cleanup only
--- after a proven exit.
+-- MIT.
 local shared_fixtures = require("shared_fixtures")
 local test = require("test")
 local processes = require("processes")
@@ -56,7 +53,6 @@ local function fresh(prefix: string): string
     counter = counter + 1
     return prefix .. "-" .. tostring(math.floor(time.now():unix_nano() / 1000)) .. "-" .. tostring(counter)
 end
--- A caller is bound to the workspace it acts in, as host-issued principals are.
 local function caller(actor: string, workspace_id: unknown, extra: {string}?)
     local policies: {security.Policy} = {}
     for index, name in ipairs({"bee.tests.placement.native:client_test_policy", "bee.harness.security:attempt_run_policy", "bee.credentials.security:credential_manage_policy", "bee.credentials.security:credential_issue_policy"}) do
@@ -189,8 +185,6 @@ local function admit_grok_login_source(source: string)
     local applied, apply_error = changes:apply()
     if not applied then error("admit Grok login source: " .. tostring(apply_error)) end
 end
--- resource_call names a folder, revokes one an attempt holds, or tells which
--- grant the first folder of an attempt will be.
 local function resource_call(method: string, value: unknown): {[string]: unknown}
     local asked = assert(bounds.object(value))
     if method == "grant" then return {grant_id = tostring(asked.attempt_id) .. ":folder:1"} end
@@ -200,8 +194,6 @@ local function resource_call(method: string, value: unknown): {[string]: unknown
     if not typed.ok then error(method .. ": " .. tostring(typed.error and typed.error.code) .. ": " .. tostring(typed.error and typed.error.message)) end
     return assert(bounds.object(typed.value))
 end
--- resolved is the spec of a case's launch: the plain fixture agent's own, or
--- the host choices of the policy and driver it names.
 local function resolved(fields: {[string]: unknown}): (types.Spec?, {code: string, message: string}?)
     if fields.policy_ref == NO_PROVIDER_POLICY and fields.binding_ref == FIXTURE_BINDING then return spec_fixture.spec(fields), nil end
     return spec_fixture.choose(fields)
@@ -258,7 +250,6 @@ local function await(future: funcs.Future): unknown
     if type(data) ~= "table" then error("prepare race reply returned " .. type(data)) end
     return data
 end
--- login_destination is where a login of a fixture source goes in a home.
 local function login_destination(provider: string, name: string, format: unknown, optional: boolean?)
     local decoded = assert(formats.decode(format))
     local secret: credential_protocol.Secret = {workspace_id = "fixture", name = name, revision = 1, provider = provider, form = "file", source_ref = "bee.test:login",
@@ -326,8 +317,6 @@ local function provider_configuration(): {[string]: unknown}
     if not decoded then error(tostring(decode_error)) end
     local rendered, render_error = configuration.projection(decoded)
     if not rendered then error(tostring(render_error)) end
-    -- The provider projection includes its own diagnostic fields; the native
-    -- launch boundary accepts only the materialized configuration contract.
     return {revision = rendered.revision, path = rendered.path, content = rendered.content,
         digest = rendered.digest, provider_ref = rendered.provider_ref}
 end
@@ -457,9 +446,7 @@ local function shell(command: string): string
     return output
 end
 type HolderWatch = {path: string, wait: (timeout_ms: integer) -> boolean}
--- A FIFO whose write side the launched group holds open by running
--- `exec 9><path`: the watch ends when the last member of that group has
--- ended, however the group is ended.
+-- The group holds the FIFO writer, so the watch ends with its last member.
 local function holder_watch(): HolderWatch
     local path = shell("pwd"):gsub("\n$", "") .. "/.wippy/" .. fresh("holders")
     shell("mkfifo " .. quote.posix(path))

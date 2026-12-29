@@ -75,8 +75,7 @@ local function provider_home(loaded: Loaded): (string?, string?)
     if not executor then return nil, executor_error end
     return paths.resolve(path, executor)
 end
--- mask_source is the host path of the empty folder a launch binds over what it
--- masks, beside the attempt's configured home.
+-- Host path of the empty folder bound over masked paths, beside the configured home.
 local function mask_source(loaded: Loaded): (string?, string?)
     local path, path_error = local_attempts.configured_home(loaded.request)
     if not path then return nil, path_error end
@@ -88,7 +87,6 @@ local function mask_source(loaded: Loaded): (string?, string?)
     if not beside then return nil, "the attempt's home has no folder beside it" end
     return beside .. "/mask", nil
 end
--- verified judges one inspected container of this attempt.
 local function verified_container(loaded: Loaded, inspected: unknown, home: string, image_id: string): (spec_codec.Observation?, string?)
     local masked, masked_error = spec_codec.masked(inspected)
     if not masked then return nil, masked_error end
@@ -160,9 +158,7 @@ function M.find(loaded: Loaded): (spec_codec.Observation?, string?, boolean?)
     end
     return found, nil, false
 end
--- record writes the attempt of one spec that runs in a container: the image
--- is found or built, and its limits and mounts chosen, before
--- the row exists.
+-- Finds or builds the image and chooses limits and mounts before the row exists.
 function M.record(request: types.Spec, digest: string, progress_recipient: string?): Reply
     if environment.revoked() then return fail("DENIED", "Docker network and gateway admission was revoked") end
     local profile = request.placement_profile
@@ -240,12 +236,12 @@ function M.reconcile_loaded(loaded: Loaded): Reply
     end
     if absent then
         if loaded.attempt.execution_state == "exited" then return succeed(loaded.attempt) end
-        -- A runner that lives still owns the outcome of its creation.
+        -- A living runner owns the outcome of its creation.
         if loaded.attempt.execution_state == "stopping" and local_attempts.runner_present(loaded.row) then
             local_attempts.deliver_stop(loaded.attempt, loaded.row)
             return succeed(loaded.attempt)
         end
-        -- Creation intent is not absence proof after a lost dispatch.
+        -- A lost dispatch leaves creation intent unproven.
         return M.change(loaded.attempt.attempt_id, {change = "lose", evidence = {kind = "docker.missing", detail = "attempt container is absent; terminal outcome is unknown"}})
     end
     if not found then return fail("UNAVAILABLE", "Docker observation is missing") end
@@ -262,7 +258,7 @@ function M.reconcile_loaded(loaded: Loaded): Reply
         if not noted.ok then return noted end
         return M.stop_loaded(loaded, {mode = "forced"})
     end
-    -- A live realization is retained after owner restart; it is never invoked again.
+    -- A live realization is retained across owner restart and invoked once.
     return M.change(loaded.attempt.attempt_id, {change = "identify", facts = {identity_json = identity_json}, evidence = {kind = "docker.alive", detail = "container " .. found.backend_ref .. " remains " .. found.state}})
 end
 function M.status(value: unknown): Reply
@@ -272,8 +268,7 @@ function M.status(value: unknown): Reply
                 at = store.now(), detail = find_error or (absent and "exact container absent" or "exact container observed")}})
     end)
 end
--- activity reports the container's liveness; the processes inside it are not
--- counted, so a Docker agent is never proven idle.
+-- Reports container liveness only, so a Docker agent is never proven idle.
 function M.activity(value: unknown): Reply
     return with_loaded(value, function(loaded: Loaded): Reply
         local found = M.find(loaded)
@@ -311,7 +306,7 @@ function M.stop_loaded(loaded: Loaded, value: unknown): Reply
     local stopped, verify_error = M.find(loaded)
     if not stopped or stopped.state ~= "exited" then return fail("UNAVAILABLE", verify_error or "Docker stop is unproven") end
     local_attempts.retire_gateway(loaded.attempt, "container stopped")
-    -- Supervision may have recorded the exit it observed first.
+    -- Supervision may have recorded the exit first.
     local facts: store.Facts = {exit_code = stopped.exit_code, identity_json = json.encode(stopped)}
     local evidence = {kind = "docker.stopped", detail = "container " .. stopped.backend_ref .. " is proven stopped"}
     local proven = M.change(loaded.attempt.attempt_id, {change = "prove", facts = facts, evidence = evidence})
@@ -391,10 +386,8 @@ function M.pending(): boolean
     if not called then error(tostring(pending)) end
     return pending == true
 end
--- A live attempt whose recorded request or specification cannot be decoded
--- has grants nobody can verify: supervision records the decode failure,
--- moves the attempt to stopping and stops its recorded container, whose
--- runner then records the exit. The reason is recorded once.
+-- A live attempt with an undecodable request has unverifiable grants:
+-- supervision records it once, stops the container and the runner records the exit.
 local UNREADABLE = "request.unreadable"
 function M.stop_unreadable(attempt_id: string, reason: string): Reply
     local db, open_error = store.open()
@@ -445,8 +438,7 @@ function M.sweep(): Reply
             result = local_attempts.await_starter(loaded.attempt, loaded.row)
         elseif loaded and not types.ended(loaded.attempt.execution_state) then
             result = M.reconcile_loaded(loaded)
-            -- An exit this pass proves is settled in this pass: no later
-            -- container event announces an exit that already happened.
+            -- An exit proven in this pass is settled in it, since no later event announces it.
             if result.ok then loaded = M.load({attempt_id = row.attempt_id}, true) end
         end
         if loaded and types.ended(loaded.attempt.execution_state) then

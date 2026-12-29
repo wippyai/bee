@@ -1,5 +1,4 @@
--- MIT. Appearance cards, the About details and their hit rectangles. No
--- processes or node authority.
+-- MIT. Appearance cards, About details and hit rectangles.
 local tty = require("tty")
 local appearance = require("appearance")
 local frame = require("frame")
@@ -10,13 +9,12 @@ local forms = require("forms")
 type Pane = "theme" | "background" | "taskbar" | "edit_mode" | "about"
 type Grid = {columns: integer, rows: integer, capacity: integer, card_width: integer}
 type Frame = {rows: {string}, hits: {frame.Hit}, controls: frame.Controls?}
--- Build identifies the runtime, node and workspace folder.
 type Build = {runtime: string, node: string, folder: string}
 local super_edit = require("super_edit")
 local M = {}
 local function maximum(a: integer, b: integer): integer if a > b then return a end; return b end
 M.WEBSITE = "https://bee.wippy.ai"
--- bee_version is the installed Bee pack version once Hub status is read.
+-- Set once Hub status is read.
 local function bee_version(live: live_updates.Status?): string
     if not live then return "" end
     for _, item in ipairs(live.modules) do
@@ -25,14 +23,12 @@ local function bee_version(live: live_updates.Status?): string
     return ""
 end
 
--- pack_status is a pack's update state in a word or two.
 local function pack_status(item: live_updates.Pack, live: live_updates.Status): string
     if item.available_version == "" then return "not on Hub" end
     if item.update_available then return "update available" end
     return "current"
 end
 
--- pack_role colors a pack row by its update state.
 local function pack_role(status: string): string
     if status == "needs newer binary" then return "warn" end
     if status == "update available" then return "accent" end
@@ -42,8 +38,7 @@ end
 
 local LABEL_WIDTH = 8
 
--- about_details is the About document at width: the build, then the Bee
--- packs with their Hub releases, each under its heading.
+-- Build, then Bee packs with their Hub releases.
 local function about_details(width: integer, live: live_updates.Status?, pending: boolean?, build: Build?): {frame.Line}
     local lines: {frame.Line} = {}
     local room = maximum(1, width - 4)
@@ -117,14 +112,11 @@ local function about_details(width: integer, live: live_updates.Status?, pending
     end
     return frame.flow(lines, width - 2, LABEL_WIDTH)
 end
--- about_count is the number of About detail rows at width.
 function M.about_count(width: integer, live: live_updates.Status?, pending: boolean?, build: Build?): integer
     return #about_details(width, live, pending, build)
 end
 
--- about_actions reports whether About has room for its action bar.
 local function about_actions(height: integer): boolean return height >= 8 end
--- about_offset clamps a scroll offset of the About details to the rows height shows.
 function M.about_offset(offset: integer, width: integer, height: integer, live: live_updates.Status?, pending: boolean?, build: Build?): integer
     local capacity = maximum(0, height - (about_actions(height) and 6 or 5))
     return math.floor(math.max(0, math.min(maximum(0, M.about_count(width, live, pending, build) - capacity), offset)))
@@ -153,8 +145,7 @@ local TABS: {frame.Tab} = {{kind = "theme", label = "Themes", short = "Theme"}, 
     {kind = "taskbar", label = "Tabs", short = "Tabs"}, {kind = "edit_mode", label = "Edit mode", short = "Edit"},
     {kind = "about", label = "About", short = "About"}}
 
--- reaches_shell reports whether an area holds shell code, which runs in the
--- process that may read the raw causes of failures.
+-- Shell code runs in the process that may read raw failure causes.
 local function reaches_shell(areas: {string}): boolean
     for _, area in ipairs(areas) do
         if area == "bee" or area == "bee.shell" or area:sub(1, 10) == "bee.shell." then return true end
@@ -162,8 +153,7 @@ local function reaches_shell(areas: {string}): boolean
     return false
 end
 
--- confirm_message is the one-line question an edit-mode change asks the
--- person: the exact namespaces and duration, or what disabling removes.
+-- The question of an edit-mode change: namespaces and duration.
 function M.confirm_message(input: string, disabling: boolean?): (string?, string?)
     if disabling then
         return "Stop allowing changes in this workspace? This takes effect now, until you enable edit mode again.", nil
@@ -176,7 +166,6 @@ function M.confirm_message(input: string, disabling: boolean?): (string?, string
     end
     return message, nil
 end
--- count is the number of cards pane shows.
 function M.count(pane: Pane, themes: {appearance.Theme}): integer
     if pane == "about" or pane == "edit_mode" then return 0 end
     if pane == "taskbar" then return 2 end

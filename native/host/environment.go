@@ -1,14 +1,9 @@
 // SPDX-License-Identifier: MIT
 
-// Package host gives Bee's components a read-only view of nonsecret host
-// facts: the running Bee executable, the home and working folders, the node's
-// state directory, the names (never the values) of the environment variables, the identity of the
-// machine's current boot, and the absolute path of an installed executable by
-// its bare name. Drivers locate the harnesses installed on the machine through
-// it, generated hooks call back into the same Bee instead of finding another
-// one on PATH, and placement proves that a process of an earlier boot is gone.
-// Its hostprocess Lua module reports whether a recorded process group still
-// has members, so placement also proves that a child tree of the current boot
+// Package host gives components a read-only view of nonsecret host facts: the
+// Bee executable, folders, environment variable names, boot identity and
+// executable paths, plus process group membership. Drivers locate harnesses,
+// hooks call back into this Bee and placement proves earlier processes gone.
 // is gone.
 package host
 
@@ -61,7 +56,7 @@ func systemHostResolver() hostResolver {
 	}
 }
 
-// systemEnvironmentNames exposes only presence metadata, never values.
+// systemEnvironmentNames exposes names only.
 func systemEnvironmentNames() []string {
 	names := make([]string, 0)
 	for _, entry := range os.Environ() {
@@ -255,19 +250,15 @@ func (storage *hostEnvironment) List(context.Context) (map[string]string, error)
 // module at boot.
 type Component struct{}
 
-// New returns the host environment component.
 func New() *Component { return &Component{} }
 
 // Name implements boot.Component.
 func (*Component) Name() string { return "bee.host" }
 
-// DependsOn implements boot.Component: the storage registers into the
-// environment registry the env component creates, and the module into the
-// Lua engine.
+// DependsOn implements boot.Component.
 func (*Component) DependsOn() []string { return []string{"env", string(luaboot.EngineName)} }
 
-// Load implements boot.Component: it registers the storage before the
-// registry's environment variables are read.
+// Load registers the storage before environment variables are read.
 func (*Component) Load(ctx context.Context) (context.Context, error) {
 	environment := envapi.GetRegistry(ctx)
 	if environment == nil {

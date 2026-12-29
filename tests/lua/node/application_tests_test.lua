@@ -1,4 +1,4 @@
--- MIT. Application tests follow registry ownership and explicit associations.
+-- MIT.
 local test = require("test")
 local application_tests = require("application_tests")
 type Object = {[string]: unknown}

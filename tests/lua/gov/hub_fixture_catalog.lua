@@ -1,4 +1,4 @@
--- MIT. Immutable fixture catalog with application metadata and capabilities.
+-- MIT.
 local artifact = require("artifact")
 local requirements = require("requirements")
 local graph = require("graph")
@@ -105,9 +105,6 @@ local function package(component: string, version: string, content: {{[string]: 
     return {component = component, version = version, digest = measured.digest, entries = entries, requirements = holes,
         next_offset = nil, eof = true, metadata = metadata}, nil
 end
--- attacks serves each hostile application as one version of bee/attack and
--- each hostile library as one of acme/attack, whose 1.1.0 is
--- legitimate and whose 1.2.0 asks for broad authority.
 local function attacks(): graph.Source
     return {versions = function(component: string, _page: integer): ({string}?, boolean?, string?)
         if component == "acme/dependency" then return {"1.0.0"}, false, nil end

@@ -1,4 +1,4 @@
--- MIT. Native placement home regressions.
+-- MIT.
 local test = require("test")
 local operations = require("operations")
 local bounds = require("bounds")
@@ -123,8 +123,6 @@ local function home_tests()
                 if file.kind == "login" then
                     test.eq(file.path, ".claude/.credentials.json")
                     login_path = file.path
-                    -- This fixture checks the CLI-visible layout; it does not
-                    -- exercise refreshing or return synthetic bytes to a host.
                     file.write_back = false
                 elseif file.kind == "config" then
                     test.eq(file.path, ".claude/settings.json")
@@ -275,8 +273,6 @@ local function home_tests()
             local projected_request = spec_fixture.spec(raw)
             test.is_nil(launch_checks.login_notice(projected_request, "/owner", exists, "/owner/.codex/auth.json"))
             test.eq(#checked, 3)
-            -- A retained login projection cannot satisfy a provider whose
-            -- own home override points outside the retained home.
             projected_request.environment.CODEX_HOME = "/other"
             local projected_elsewhere = launch_checks.login_notice(projected_request, "/owner", exists, "/owner/.codex/auth.json")
             test.eq(projected_elsewhere and projected_elsewhere.code, "LOGIN_REQUIRED")
@@ -307,9 +303,6 @@ local function home_tests()
             end
         end)
         test.it("finds login evidence in the host home the carrier selects", function()
-            -- A host-home window names HOME by the nested env reference, so the
-            -- notice must resolve that same reference; otherwise it inspects the
-            -- private attempt home, where the provider never stores evidence.
             local host_home = native_fixture.shell("pwd"):gsub("\n$", "") .. "/.wippy/" .. native_fixture.fresh("host-home")
             native_fixture.shell("mkdir -p " .. quote.posix(host_home .. "/.codex") .. " && printf {} > " .. quote.posix(host_home .. "/.codex/auth.json"))
             local original = registry.get("bee.env:machine_home")
@@ -327,8 +320,6 @@ local function home_tests()
                 raw.profile_id = "window"
                 raw.environment_refs = {HOME = "bee.env:machine_home"}
                 local spec = assert(bounds.object(raw.launch))
-                -- The login exists in the host home and never in the private
-                -- attempt home, so only host-home resolution clears it.
                 spec.login = {provider = "codex", command = "codex login", files = {{variable = "HOME", path = ".codex/auth.json"}}}
                 local decoded = spec_fixture.spec(raw)
                 test.is_nil(launch_checks.prepare_login_notice(decoded, "/private-attempt-home", nil))
@@ -429,23 +420,18 @@ local function home_tests()
             test.is_true(by_name[acct_c] == true)
             test.is_true(by_name[acct_empty] == false)
 
-            -- Attach and detach symlink on a session home without touching the account directory.
             local skey = assert(homes.session_key(native_fixture.OWNER, native_fixture.fresh("acct-session")))
             local spath = assert(homes.ensure_session(skey))
             local shome_os = assert(homes.os_path(spath .. "/home"))
             local executor = assert(resources.executor())
             local shared = assert(accounts.shared(assert((descriptors.load("bee.drivers.agy.descriptor:cli")))))
             test.is_nil(accounts.attach("agy", acct_c, shome_os, executor, shared))
-            -- Re-attaching the same account is idempotent; attaching a different one is refused.
             test.is_nil(accounts.attach("agy", acct_c, shome_os, executor, shared))
             local conflict = accounts.attach("agy", acct_a, shome_os, executor, shared)
             test.is_true(type(conflict) == "string" and conflict:find("different account", 1, true) ~= nil)
             test.is_nil(accounts.detach(shome_os, executor))
-            -- Account files remain untouched after detach.
             test.is_true(accounts.signed_in("agy", acct_c))
 
-            -- Two sessions of one account share its login and conversations and
-            -- nothing else; a login one of them replaced is the account's.
             local second_os = assert(homes.os_path(assert(homes.ensure_session(assert(homes.session_key(native_fixture.OWNER, native_fixture.fresh("acct-session"))))) .. "/home"))
             local cli = "/" .. accounts.AGY_CLI_DIR
             for _, home in ipairs({shome_os, second_os}) do test.is_nil(accounts.attach("agy", acct_c, home, executor, shared)) end
@@ -457,8 +443,6 @@ local function home_tests()
             native_fixture.shell("printf newer > '" .. shome_os .. login .. ".next' && mv '" .. shome_os .. login .. ".next' '" .. shome_os .. login .. "'")
             test.is_nil(accounts.attach("agy", acct_c, shome_os, executor, shared))
             test.eq(native_fixture.shell("cat '" .. second_os .. login .. "'"), "newer")
-            -- A file held under another name, a link and a directory that leads
-            -- elsewhere are not a login the CLI wrote.
             local secret = native_fixture.shell("pwd"):gsub("\n$", "") .. "/.wippy/" .. native_fixture.fresh("secret")
             native_fixture.shell("mkdir '" .. secret .. "' && printf other > '" .. secret .. "/antigravity-oauth-token-unified' && ln -f '" .. secret .. "/antigravity-oauth-token-unified' '" .. shome_os .. login .. "'")
             test.not_nil(accounts.attach("agy", acct_c, shome_os, executor, shared))
@@ -469,7 +453,6 @@ local function home_tests()
             for _, home in ipairs({shome_os, second_os}) do test.is_nil(accounts.detach(home, executor)) end
             test.is_true(accounts.signed_in("agy", acct_c))
 
-            -- prepare_login_notice uses unified/standard account check and names `bee account login agy <name>`.
             local raw = native_fixture.launch({"sh", "-c", "true"}, "direct_process")
             raw.profile_id = "window"
             raw.account_ref = acct_empty
@@ -483,7 +466,6 @@ local function home_tests()
             local decoded_c = spec_fixture.spec(raw)
             test.is_nil(launch_checks.prepare_login_notice(decoded_c, "/private-home", nil))
 
-            -- Idempotent conversation retention when target DB already exists in the account home.
             local conv_id = "bd66d927-5852-4324-b408-ee900653a5db"
             ensure_dir(account_vol, "/agy/" .. acct_c .. "/.gemini/antigravity-cli/conversations")
             assert(account_vol:writefile("/agy/" .. acct_c .. "/.gemini/antigravity-cli/conversations/" .. conv_id .. ".db", "bee-evolved-db"))
@@ -492,7 +474,6 @@ local function home_tests()
             test.is_true(retained.retained)
             test.eq(account_vol:readfile("/agy/" .. acct_c .. "/.gemini/antigravity-cli/conversations/" .. conv_id .. ".db"), "bee-evolved-db")
 
-            -- Cleanup test account fixtures.
             homes.remove_tree(account_vol, "/agy/" .. acct_a)
             homes.remove_tree(account_vol, "/agy/" .. acct_c)
             homes.remove_tree(account_vol, "/agy/" .. acct_empty)
@@ -702,10 +683,6 @@ local function home_tests()
             local conflict = native_fixture.call(native_fixture.OWNER, "prepare", other)
             test.is_false(conflict.ok)
             test.eq(conflict.error and conflict.error.code, "CONFLICT")
-            -- The attempt id is the durable identity and its uniqueness is not
-            -- scoped to the idempotency key, so a request that repeats a
-            -- recorded attempt under a fresh key is refused by the identity
-            -- rather than the key, and has to say so.
             local repeated = native_fixture.launch({"sh", "-c", "true"}, "direct_process")
             repeated.attempt_id = request.attempt_id
             local collided = native_fixture.call(native_fixture.OWNER, "prepare", repeated)

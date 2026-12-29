@@ -1,4 +1,4 @@
--- MIT. Interactive delivery enters through the authenticated Session boundary.
+-- MIT.
 local test = require("test")
 local harness = require("harness")
 local funcs = require("funcs")
@@ -453,7 +453,6 @@ local function define_tests()
                 hook("Stop", nil, "The first answer.")
                 local delivered = assert(received(typed), "the large message was not typed")
                 test.eq(delivered.text, owner_text(reserved_turn(journal, opened.session), large, "sessions-owner"))
-                -- Claude submits a long paste wrapped as pasted content.
                 hook("UserPromptSubmit", '\n\n<pasted_content id="a602">\n' .. delivered.text .. '\n</pasted_content id="a602">\n')
                 hook("Stop", nil, "Read it all.")
                 test.eq(harness.value(journal:call("work_describe", {work = sent.work})).phase, "settled")

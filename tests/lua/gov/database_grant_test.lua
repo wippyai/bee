@@ -1,5 +1,4 @@
--- MIT. An approved app.database request installs a database the host
--- places under its application database root.
+-- MIT.
 local registry = require("registry")
 local test = require("test")
 local bounds = require("bounds")

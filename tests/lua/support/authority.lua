@@ -1,4 +1,4 @@
--- MIT. Policy scopes selected by individual test suites.
+-- MIT.
 local security = require("security")
 local M = {}
 function M.scope(names: {string}): security.Scope

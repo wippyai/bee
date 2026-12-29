@@ -1,4 +1,4 @@
--- MIT. Focused broker test cases.
+-- MIT.
 local test = require("test")
 local bounds = require("bounds")
 local principals = require("principals")
@@ -229,14 +229,12 @@ function M.define(workspace: string)
         admit_sources(ws)
         write_file(UNPRIVILEGED_LOGIN_SOURCE, "auth.json", CODEX_FILE_SENTINEL)
 
-        -- UNPRIVILEGED_LOGIN_SOURCE is present in bee.credentials.env:credential_sources allowlist metadata,
-        -- but absent from bee.credentials.security:credential_file_policy resources.
+        -- UNPRIVILEGED_LOGIN_SOURCE is allowlisted but absent from the file policy resources.
         local defined = value(call(manager, "define", {workspace_id = ws, name = "unprivileged", provider = "codex", source = {kind = "fs_directory", ref = UNPRIVILEGED_LOGIN_SOURCE}}))
         test.eq(defined.destination, "auth.json")
         test.eq(defined.form, "file")
         clean(call(manager, "define", {workspace_id = ws, name = "unprivileged", provider = "codex", source = {kind = "fs_directory", ref = UNPRIVILEGED_LOGIN_SOURCE}}))
 
-        -- The selection inspects the login through fs.get; it fails closed because registry source metadata alone cannot grant filesystem access.
         local selected = call(user, "select", {workspace_id = ws, name = "unprivileged"})
         test.eq(code(selected), "UNAVAILABLE")
         clean(selected)
@@ -264,24 +262,19 @@ function M.define(workspace: string)
         local attempt = fresh("attempt")
         local proj = issue(user, ws, "codex_login", attempt)
 
-        -- 1. Outsider cannot check or materialize
         test.eq(code(call(outsider, "check", {attempt_id = attempt})), "DENIED")
         test.eq(code(call(outsider, "materialize", {attempt_id = attempt, name = proj.name})), "DENIED")
 
-        -- 2. Workspace manager cannot check or materialize
         test.eq(code(call(manager, "check", {attempt_id = attempt})), "DENIED")
         test.eq(code(call(manager, "materialize", {attempt_id = attempt, name = proj.name})), "DENIED")
 
-        -- 3. The caller who starts the attempt cannot check or materialize directly
         test.eq(code(call(user, "check", {attempt_id = attempt})), "DENIED")
         test.eq(code(call(user, "materialize", {attempt_id = attempt, name = proj.name})), "DENIED")
 
-        -- 4. Foreign user cannot check or materialize
         test.eq(code(call(other, "check", {attempt_id = attempt})), "DENIED")
         test.eq(code(call(other, "materialize", {attempt_id = attempt, name = proj.name})), "DENIED")
 
-        -- Calls reach the probe; the filesystem check itself must deny access.
-        -- The positive control proves the same file and probe can read it.
+        -- The filesystem check itself denies access; the positive control proves the probe reads the file.
         local admitted = caller(USER, {"bee.tests.credentials:fs_test_policy"})
         local positive, positive_error = bound(admitted, ws):call("bee.tests.credentials:probe_direct_fs_read", CODEX_LOGIN_SOURCE)
         if positive_error or type(positive) ~= "table" then error("direct read control did not execute") end
@@ -295,7 +288,6 @@ function M.define(workspace: string)
             test.is_nil(denied.value)
         end
 
-        -- 6. Admitted runner reads only what the attempt was given
         test.eq(code(call(runner, "materialize", {attempt_id = fresh("wrong-attempt"), name = proj.name})), "NOT_FOUND")
     end)
 end

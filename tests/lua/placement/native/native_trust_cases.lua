@@ -1,4 +1,4 @@
--- MIT. Focused native configuration test cases.
+-- MIT.
 local test = require("test")
 local funcs = require("funcs")
 local security = require("security")
@@ -215,7 +215,6 @@ function M.define()
     end)
     test.it("renders agy tool permissions as exactly the served Bee tools", function()
         local allow = assert(assert(descriptors.load("bee.drivers.agy.descriptor:cli")).tool_allow)
-        -- What the CLI saved of its own answers is replaced at every launch.
         local source = '{"modelProvider":"gemini","permissions":{"allow":["mcp(other/search)","command(rm)","mcp(bee/revoked)"]}}'
         test.eq(assert(trust.allow_tools(allow, {"thread_read", "session"}, source)),
             '{"modelProvider":"gemini","permissions":{"allow":["mcp(bee/session)","mcp(bee/thread_read)"]}}')
@@ -231,8 +230,6 @@ function M.define()
         codex = {file = ".codex/config.toml", policy = "trust_launch_policy",
             home = {provider = "codex", private = true, variable = "CODEX_HOME", directory = ".codex", files = {}}},
     }
-    -- folder_case is one saved profile of a driver, its folder under the
-    -- approved root and, when consented, the person's folder trust for it.
     local function folder_case(driver: string, name: string, consented: boolean): {[string]: unknown}
         local binding = "bee.drivers." .. driver .. ".binding:binding"
         local profile = native_fixture.fresh(name)
@@ -259,8 +256,6 @@ function M.define()
         return {driver = driver, profile = profile, folder = folder, path = path, authority = base.grant_id, consent = consent, home = home,
             settings = assert(homes.os_path(home .. "/home/" .. DRIVERS[driver].file))}
     end
-    -- The child is a shell that drops the arguments a driver's delivery and
-    -- writable roots put before the script.
     local function shell_child(): string
         local path = assert(resources.directory(native_fixture.ROOT)) .. "/trust-child.sh"
         native_fixture.shell(quote.line({"sh", "-c", 'printf "%s\\n" "#!/bin/sh" "while [ \\"\\$1\\" != -c ]; do shift; done" "exec sh \\"\\$@\\"" > "$1"; chmod +x "$1"', "write-child", path}))
@@ -289,7 +284,6 @@ function M.define()
     local function cleanup_attempt(attempt_id: string)
         native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "cleanup", {attempt_id = attempt_id}))
     end
-    -- claimed is a prepared attempt this process runs, as its runner does.
     local function claimed(case: {[string]: unknown}, options: {[string]: unknown}): string
         local attempt_id = prepare_attempt(case, {"-c", "true"}, options)
         local db = assert(store.open())
@@ -298,7 +292,6 @@ function M.define()
         db:release()
         return attempt_id
     end
-    -- ended finishes a claimed attempt no child was started for.
     local function ended(attempt_id: string)
         local db = assert(store.open())
         local row = assert(store.row(db, attempt_id))
@@ -335,8 +328,6 @@ function M.define()
         local driver = assert(bounds.id(case.driver))
         assert(homes.publish_configuration(assert(bounds.text(case.home, 512)), DRIVERS[driver].file, content, {}, true))
     end
-    -- launched runs one attempt to its end and answers the trust file as the
-    -- child found it.
     local function launched(case: {[string]: unknown}, options: {[string]: unknown}): string
         local driver = assert(bounds.id(case.driver))
         local observed = "observed"
@@ -383,8 +374,6 @@ trust_level = "trusted"
         local case = folder_case("agy", "agy-delivered", true)
         local path = assert(bounds.text(case.path, 4096))
         seed(case, '{"colorScheme":"dark"}')
-        -- The start asks for no folder trust, as a session an agent starts does:
-        -- the person's live grant alone trusts the folder.
         test.eq(launched(case, {folder_trust = "ask", model_provider = "gemini"}),
             '{"modelProvider":"gemini","trustedWorkspaces":["' .. path .. '"]}')
         test.eq(settings(case), '{"modelProvider":"gemini"}')
@@ -415,7 +404,6 @@ trust_level = "trusted"
             local published = native_fixture.shell(quote.line({"cat", assert(homes.os_path(assert(bounds.text(case.home, 512)) .. "/home/" .. "observed"))}))
             test.not_nil((published:find(assert(bounds.text(case.path, 4096)), 1, true)))
             cleanup(attempt_id)
-            -- The same launch without the person's consent authors the same file.
             test.eq(settings(case), launched(folder_case(driver, driver .. "-unconsented", false), {folder_trust = "ask"}))
         end)
     end
@@ -492,7 +480,6 @@ trust_level = "trusted"
         test.is_nil(recorded(attempt_id))
         ended(attempt_id)
     end)
-    -- failing publishes with a write that fails, having reached the disk or not.
     local function failing(attempt_id: string, uncertain: boolean)
         local db = assert(store.open())
         local publish = homes.publish_configuration
@@ -519,9 +506,6 @@ trust_level = "trusted"
             ended(attempt_id)
         end
     end)
-    -- materialized runs materialization of a claimed attempt, as its runner
-    -- does, after adjust changed what the attempt delivers; it answers the
-    -- refusal and what the attempt's log kept of it.
     local function materialized(case: {[string]: unknown}, options: {[string]: unknown}, adjust: (types.Spec) -> ()): (string, {string})
         local attempt_id = claimed(case, options)
         local db = assert(store.open())
@@ -598,8 +582,6 @@ trust_level = "trusted"
         test.not_nil((tostring(started.start_failure):find(PROJECT_HOOKS .. ".agents/hooks.json", 1, true)), tostring(started.start_failure))
         test.eq(settings(case), source)
     end)
-    -- with_extra_root hands every launch of body one more writable root, as a
-    -- workdir preparer does.
     local function with_extra_root(root: string, body: () -> ())
         local host = assert(registry.get("bee.placement.native.env:workdir_preparers"))
         local config = assert(registry.get("bee.tests.placement.native:preparer_fixture_config"))

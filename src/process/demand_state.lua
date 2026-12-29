@@ -9,10 +9,9 @@ function M.new(): Owner
     return {phase = "absent", pid = nil, generation = 0, drained = -1, pending = false}
 end
 
--- Terminal snapshots acknowledge lifecycle commands; a PID's EXIT alone does
--- not acknowledge a stop or make the runtime supervisor able to accept a start.
--- started_at identifies an executed start; last_update also changes when a
--- terminal controller updates its details with a start command still queued.
+-- Terminal snapshots acknowledge lifecycle commands; EXIT alone does not prove
+-- a stop. started_at marks an executed start; last_update also moves when a
+-- terminal controller updates details with a start queued.
 function M.transition(owner: Owner, event: string, pid: string?, generation: integer?, current: Snapshot?): string
     local terminal = current and (current.status == "stopped" or current.status == "exited" or current.status == "unknown")
     if terminal then

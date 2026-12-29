@@ -1,6 +1,4 @@
 -- SPDX-License-Identifier: MIT
--- Reads a cause the way the person's shell does: through the read function
--- with a scope holding bee.diagnostics.read.
 local funcs = require("funcs")
 local authority = require("authority")
 local bounds = require("bounds")
@@ -22,14 +20,12 @@ function M.recent(): {Entry}
     end
     return entries
 end
--- entry is the newest one kept for a subject.
 function M.entry(kind: string, id: string): Entry?
     for _, held in ipairs(M.recent()) do
         if held.kind == kind and held.id == id then return held end
     end
     return nil
 end
--- attempt answers the newest cause kept for an attempt.
 function M.attempt(id: string): string?
     local held = M.entry("attempt", id)
     return held and held.cause

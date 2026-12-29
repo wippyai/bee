@@ -1,5 +1,4 @@
--- MIT. A native Claude session with a login keeps its onboarding and its folder
--- trust in one file that Bee authors on every launch.
+-- MIT.
 local test = require("test")
 local bounds = require("bounds")
 local principals = require("principals")
@@ -23,8 +22,6 @@ local UNTRUSTED = '{"hasCompletedOnboarding":true,"projects":{}}'
 type Case = {consented: boolean, retained: boolean, source_login: boolean, write_back: boolean?}
 type Session = {profile: string, path: string, home: string, root: string, observed: string, observed_login: string, launch: (string) -> ()}
 
--- session is one saved Claude profile with its folder and login source. Each
--- launch runs a child that records what it finds and then runs body.
 local function session(case: Case): Session
     native_fixture.admit_claude_login_source(SOURCE, case.write_back)
     local login = SOURCE_ROOT .. "/.claude/.credentials.json"
@@ -94,7 +91,6 @@ end
 local function read(path: string): string
     return native_fixture.shell(quote.line({"sh", "-c", 'if [ -e "$1" ]; then cat "$1"; fi', "read", path}))
 end
--- bound counts the retained digests of one file of a session's home.
 local function bound(session_ref: string, path: string): integer
     local db = assert(store.open())
     local rows = assert(db:query("SELECT COUNT(*) AS count FROM bee_placement_session_files WHERE owner_id = ? AND session_ref = ? AND path = ?",
@@ -107,8 +103,6 @@ local function writes(content: string, name: string): string
 end
 local function define_tests()
     test.describe("Native Claude login session", function()
-        -- The shipped Claude login asks for write-back; the other rows cover a
-        -- source that admits none.
         for _, row in ipairs({{consented = true, retained = true}, {consented = false, retained = true},
             {consented = true, retained = false}, {consented = false, retained = false},
             {consented = true, retained = true, write_back = true}, {consented = true, retained = false, write_back = true}}) do
@@ -121,9 +115,7 @@ local function define_tests()
                 for launch_number = 1, 2 do
                     case.launch(writes(REFRESHED, ".credentials.json") .. writes(POISON, ".claude.json"))
                     test.eq(read(case.observed), trusted)
-                    -- A retained home keeps the login its CLI refreshed.
                     test.eq(read(case.observed_login), retained and launch_number == 2 and REFRESHED or LOGIN)
-                    -- The composed file has no retained digest.
                     test.eq(bound(case.profile, ".claude/.claude.json"), 0)
                     test.eq(bound(case.profile, ".claude/settings.json"), retained and 1 or 0)
                     if retained then
@@ -145,8 +137,6 @@ local function define_tests()
                 return read(assert(homes.os_path(case.home .. "/home/" .. relative))) ~= ""
             end
             test.is_false(present(".claude/settings.json"))
-            -- The login and its marker are the CLI's and never bound; the
-            -- composed file is not bound and ended without the consented trust.
             test.is_true(present(".claude/.credentials.json"))
             test.is_true(present(".bee-retained-login-ready.json"))
             test.eq(read(assert(homes.os_path(case.home .. "/home/.claude/.claude.json"))), UNTRUSTED)
@@ -160,7 +150,6 @@ local function define_tests()
             case.launch("rm \"$CLAUDE_CONFIG_DIR/.credentials.json\"\n")
             test.eq(read(case.observed), UNTRUSTED)
             test.eq(read(case.observed_login), REFRESHED)
-            -- A home whose person signed out holds no login.
             case.launch("")
             test.eq(read(case.observed), '{"projects":{}}')
         end)

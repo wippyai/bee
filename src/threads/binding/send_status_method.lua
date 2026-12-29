@@ -1,4 +1,4 @@
--- MIT. Authority method send_status: the caller's actor, the linked store, one operation.
+-- MIT.
 local boundary = require("boundary")
 local send = require("send")
 local types = require("types")

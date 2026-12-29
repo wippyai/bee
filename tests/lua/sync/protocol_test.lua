@@ -1,6 +1,4 @@
--- MIT. The pure consumer refuses malformed envelopes, tracks one owner/feed,
--- pins authorization scope through a snapshot, and leaves domain projection
--- folding to the source-specific reducer.
+-- MIT.
 local test = require("test")
 local bounds = require("bounds")
 local protocol = require("protocol")

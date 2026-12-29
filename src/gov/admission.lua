@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: MIT
--- Single installation authority: reads host ceilings from src/gov/_index.yaml,
--- enforces every rule over typed EntryFacts, and produces a Review or Refusal.
+-- The installation authority: reads host ceilings from src/gov/_index.yaml,
+-- enforces every rule over typed EntryFacts and returns a Review or Refusal.
 local registry = require("registry")
 local hash = require("hash")
 local json = require("json")
@@ -36,7 +36,7 @@ M.DRIVER_OWNER_PREFIX = "bee.gov.drivers:"
 M.APP_OWNER_PREFIX = "bee.gov.apps:"
 M.HUB_OWNER_PREFIX = "bee.packages:"
 M.REVIEW_VERSION = 1
--- Libraries belong to the node, so their install slots name no workspace.
+-- Libraries belong to the node, so their slots name no workspace.
 M.LIBRARY_WORKSPACE = "hub"
 
 M.CONFIG_OBJECTS = {
@@ -104,9 +104,8 @@ M.protected_kernel_opened = kernel.opened
 M.protected_kernel_area = kernel.area
 M.protected_kernel_opened_areas = kernel.opened_areas
 
--- content is what an artifact installs: its entries with every requirement's
--- value written into the entries it targets. Admission judges it and
--- materialization applies it, so no value arrives after the judgement.
+-- Installed entries with requirement values written in; admission judges and
+-- materialization applies this same content.
 function M.content(art: artifact.Artifact): ({artifact.Entry}?, Refusal?)
     local entries, entries_err = artifact.entries(art)
     if not entries then return nil, entries_err end
@@ -120,7 +119,7 @@ function M.content(art: artifact.Artifact): ({artifact.Entry}?, Refusal?)
     return linked :: {artifact.Entry}, nil
 end
 
--- Profile selection from host ceilings in src/gov/_index.yaml (by exact ID).
+-- Profiles come from host ceilings by exact ID.
 local function valid_slot_name(name: string): boolean
     return #name > 0 and #name <= 120 and not name:find("%c")
 end
@@ -140,12 +139,11 @@ function M.overlay_owner(workspace: string, slot_name: string): (string?, string
     end
 end
 
--- library_slot is the install slot of a library and its owner.
+-- The install slot of a library and its owner.
 function M.library_slot(component: string): (Slot, string)
     return {workspace = M.LIBRARY_WORKSPACE, name = "hub:" .. component}, M.HUB_OWNER_PREFIX .. component
 end
 
--- library_database is the database the host keeps for a library.
 function M.library_database(component: string): Database
     local _, owner = M.library_slot(component)
     local entry, problem = capabilities.library_database(owner)
@@ -214,7 +212,7 @@ function M.profile_for(workspace: string, slot_name: string, source_node: string
         local_node = checked
     end
 
-    -- Check explicit profiles (including time-bounded super-edit profiles).
+    -- Explicit profiles, including time-bounded super-edit.
     local explicit: {unknown} = {}
     if data.profiles ~= nil then
         local parsed, perr = bounds.array(data.profiles, 64)
@@ -246,7 +244,7 @@ function M.profile_for(workspace: string, slot_name: string, source_node: string
         end
     end
 
-    -- Driver slot: driver.<name>
+    -- Driver slot driver.<name>.
     if slot_name:sub(1, 7) == "driver." then
         local ceiling, denied = ceiling_of(data, "workspace_drivers", slot_name)
         if not ceiling then return nil, denied end
@@ -259,7 +257,7 @@ function M.profile_for(workspace: string, slot_name: string, source_node: string
         return make_profile("workspace_drivers:" .. slot_name:sub(8), slot, owner, base_ns, ceiling, names, "driver", cfg.workspace_folder), nil
     end
 
-    -- Application slot (local, hive-shared, or Hub governed app hub:<owner>/<name>).
+    -- Application slot: local, hive-shared or hub:<owner>/<name>.
     local ceiling, denied = ceiling_of(data, "workspace_applications", slot_name)
     if not ceiling then return nil, denied end
     if slot_name:sub(1, 4) == "hub:" then
@@ -314,10 +312,8 @@ local function namespace_admitted(ns: string, allowed_names: {string}, super_edi
     return false
 end
 
--- THE SINGLE ADMISSION AUTHORITY: admission(artifact, profile) -> Review | Refusal.
--- private_refusal is why generated folders may not be installed. A volume
--- exposes its whole tree, so it must not hold Bee's private state either; a
--- command runs as the person and may start above it.
+-- The single admission authority. Generated folders may not expose Bee's private
+-- state: volumes expose whole trees and commands run as the person.
 function M.private_refusal(volumes: {unknown}, executors: {unknown}): string?
     for _, raw in ipairs(volumes) do
         local data = bounds.object((bounds.object(raw) or {}).data)
@@ -336,8 +332,7 @@ function M.private_refusal(volumes: {unknown}, executors: {unknown}): string?
     return nil
 end
 
--- The fields of an entry that name a path on this machine, and whether the
--- entry exposes the whole tree below it.
+-- Path fields of an entry and whether they expose the tree below.
 local HOST_PATHS: {[string]: {field: string, tree: boolean}} = {
     ["fs.directory"] = {field = "directory", tree = true},
     ["db.sql.sqlite"] = {field = "file", tree = false},
@@ -345,9 +340,7 @@ local HOST_PATHS: {[string]: {field: string, tree: boolean}} = {
     ["exec.native"] = {field = "default_work_dir", tree = false},
 }
 
--- named_path_refusal is why a package's own entry may not name its path. A
--- relative folder without a project base lies inside the package and may not
--- leave it; a path the host fills from a variable cannot be judged.
+-- A package path must stay inside the package; a variable-filled path cannot be judged.
 local function named_path_refusal(entry: artifact.Entry): string?
     local named = HOST_PATHS[entry.kind]
     if not named then return nil end
@@ -381,7 +374,7 @@ function M.admission(art: artifact.Artifact, profile: Profile, opts: {
         end
     end
 
-    -- Read live host registry state for protected kernel & collision checks.
+    -- Live registry state for kernel and collision checks.
     local snap = cfg.snapshot or registry.snapshot()
     local state = cfg.resident and {entries = cfg.resident} or (snap and snap:state()) or nil
     local base_entries: {[string]: {id: string, kind: string, package: string}} = {}
@@ -428,7 +421,7 @@ function M.admission(art: artifact.Artifact, profile: Profile, opts: {
         end
     end
 
-    -- Build protected kernel & transitive dependency closure.
+    -- Protected kernel and its dependency closure.
     local manifest, _, manifest_err = kernel.build(state and state.entries or {})
     if not manifest then return nil, M.refusal("UNAVAILABLE", M.PROTECTED_KERNEL_ID, manifest_err or "protected kernel is unavailable") end
     local kernel_names = set_of(manifest.entries)
@@ -452,7 +445,7 @@ function M.admission(art: artifact.Artifact, profile: Profile, opts: {
         end
     end
 
-    -- Decode capability catalog and extract application capability requests.
+    -- Capability catalog and requested capabilities.
     local raw_cat = snap and snap:get("bee.capability:catalog") or registry.get("bee.capability:catalog")
     local vocabulary, voc_err = capability_model.decode(raw_cat)
     if not vocabulary then return nil, M.refusal("UNAVAILABLE", "bee.capability:catalog", voc_err or "capability catalog unavailable") end
@@ -473,7 +466,7 @@ function M.admission(art: artifact.Artifact, profile: Profile, opts: {
     local pol_ceiling: {[string]: boolean} = {}
     for _, p in ipairs(profile.policies) do pol_ceiling[p.id] = true end
 
-    -- Decode every entry ONCE into EntryFacts.
+    -- Each entry is decoded once into EntryFacts.
     local facts_list: {EntryFacts} = {}
     local by_id: {[string]: EntryFacts} = {}
     local own_namespaces: {[string]: boolean} = {}
@@ -501,7 +494,7 @@ function M.admission(art: artifact.Artifact, profile: Profile, opts: {
         end
     end
 
-    -- Protected kernel check runs before namespace collision so kernel edits always report PROTECTED_KERNEL.
+    -- The kernel check precedes collisions so kernel edits report PROTECTED_KERNEL.
     for _, f in ipairs(facts_list) do
         if kernel_set[f.id] then
             return nil, M.refusal("PROTECTED_KERNEL", f.id, "entry is a protected kernel definition or dependency",
@@ -509,7 +502,7 @@ function M.admission(art: artifact.Artifact, profile: Profile, opts: {
         end
     end
 
-    -- Check namespace collisions with existing host entries.
+    -- Namespace collisions with host entries.
     local shared_ns: {[string]: boolean} = {}
     for id, existing in pairs(base_entries) do
         local ns = namespace_of(id)
@@ -522,8 +515,7 @@ function M.admission(art: artifact.Artifact, profile: Profile, opts: {
         end
     end
 
-    -- The person installs one application: its capabilities, policies and
-    -- database belong to that one identity.
+    -- One application per install: capabilities, policies and database belong to it.
     if profile.subject == "app" and #applications ~= 1 then
         local found = #applications == 0 and "declares no application" or "declares several applications: " .. table.concat(applications, ", ")
         return nil, M.refusal("APPLICATION_COUNT", profile.slot.name, "content " .. found,
@@ -533,15 +525,13 @@ function M.admission(art: artifact.Artifact, profile: Profile, opts: {
     local function own_namespace(ns: string): boolean
         return own_namespaces[ns] == true and not shared_ns[ns]
     end
-    -- holds reports whether an owner of the namespaces answers to the identity.
     local function holds(namespaces: {[string]: any}, identity: string): boolean
         for ns in pairs(namespaces) do
             if identity == ns or identity:sub(1, #ns + 1) == ns .. ":" or identity:sub(1, #ns + 1) == ns .. "." then return true end
         end
         return false
     end
-    -- Broad authority is not refused to a library: the Review names each power
-    -- of each entry and the person approves the list.
+    -- A library's broad authority is shown per entry for the person to approve.
     local broad: {broad_authority.Item} = {}
     local stated: {[string]: boolean} = {}
     local function widen(f: EntryFacts, power: string, of: string?)
@@ -553,11 +543,10 @@ function M.admission(art: artifact.Artifact, profile: Profile, opts: {
     local depends: {[string]: boolean} = {}
 
     local library = profile.subject == "library"
-    -- A library keeps its data in the one database the host provides for it.
+    -- A library uses its host-provided database.
     local own_database = library and M.library_database(profile.component).id or nil
-    -- foreign_database is the database of someone else a library's policy names.
-    -- One that allows opening databases names its own or the package's; one that
-    -- allows every action is broad authority, yet names no other database.
+    -- The foreign database a library policy names; opening databases must name its
+    -- own, while allow-all is broad authority.
     local function foreign_database(policy: Policy): string?
         if policy.effect == "deny" then return nil end
         local opens, all = false, #policy.actions == 0
@@ -586,7 +575,7 @@ function M.admission(art: artifact.Artifact, profile: Profile, opts: {
         end
     end
 
-    -- Enforce all security rules over EntryFacts.
+    -- Security rules over EntryFacts.
     local all_bindings: {Binding} = {}
     local all_requirements: {Requirement} = {}
     local all_migrations: {Migration} = {}
@@ -614,8 +603,8 @@ function M.admission(art: artifact.Artifact, profile: Profile, opts: {
             return nil, M.refusal("APPLICATION_MENU", f.id, "application names no menu",
                 "list a bee.menu entry such as bee.shell:apps_menu in meta.application.menus")
         end
-        -- Content names no identity of the host's or another owner's. A library
-        -- runs as itself, and may join a group of a package it depends on.
+        -- Content names no host or foreign identity; a library may join a group of its
+        -- dependency.
         for _, actor in ipairs(f.actors) do
             local own = holds(own_namespaces, actor)
             if not library or actor == "" or (not own and (holds(ns_owner, actor) or holds(profile.reserved or {}, actor))) then
@@ -694,8 +683,7 @@ function M.admission(art: artifact.Artifact, profile: Profile, opts: {
             return nil, M.refusal("AUTHORITY_DENIED", f.id, "policy asks for " .. causes .. ", the authority over the causes of failures kept for the person",
                 "remove it from the policy; no package holds that authority")
         end
-        -- A policy is narrow when each action is nobody else's and each
-        -- resource is the package's own.
+        -- A policy is narrow when actions and resources belong to the package.
         if library and f.policy then
             local wide = #f.policy.actions == 0 or #f.policy.resources == 0
             for _, action in ipairs(f.policy.actions) do
@@ -739,8 +727,7 @@ function M.admission(art: artifact.Artifact, profile: Profile, opts: {
         if grp_refusal then
             return nil, M.refusal("GROUP_DENIED", f.id, grp_refusal, "join only groups in the package's own namespaces")
         end
-        -- A library may offer itself as the default of a contract its declared
-        -- dependency owns; every other default is refused.
+        -- A library may offer itself only as the default of its dependency's contract.
         local claimed = false
         for _, contract in ipairs(f.binding_defaults) do
             local held = base_entries[contract]
@@ -801,7 +788,7 @@ function M.admission(art: artifact.Artifact, profile: Profile, opts: {
         for _, m in ipairs(f.migrations) do all_migrations[#all_migrations + 1] = m end
     end
 
-    -- Realize capabilities into dedicated SQLite databases, folders, policies.
+    -- Capabilities become dedicated databases, folders and policies.
     local gen_policies: {Policy} = {}
     local databases: {Database} = {}
     local folders: {Folder} = {}
@@ -886,7 +873,7 @@ function M.admission(art: artifact.Artifact, profile: Profile, opts: {
         end
     end
 
-    -- Check migrations: strictly scoped to the app's own dedicated SQLite database(s).
+    -- Migrations use only the app's dedicated databases.
     table.sort(all_migrations, function(a: Migration, b: Migration): boolean
         local ao = a.ordinal > 0 and a.ordinal or math.huge
         local bo = b.ordinal > 0 and b.ordinal or math.huge
@@ -911,7 +898,7 @@ function M.admission(art: artifact.Artifact, profile: Profile, opts: {
         end
     end
     if not library then
-        -- A migration that ran keeps its body, and later versions keep it.
+        -- Applied migrations keep their body in later versions.
         local ran, ran_err = store.applied_migrations(profile.slot)
         if not ran then return nil, ran_err end
         local shipped: {[string]: string} = {}
@@ -927,7 +914,7 @@ function M.admission(art: artifact.Artifact, profile: Profile, opts: {
         end
     end
 
-    -- Driver-specific admission rules.
+    -- Driver admission rules.
     local drivers_list: {string}, reads: {string} = {}, {}
     if profile.subject == "driver" then
         local dbs, derr = driver_access.bindings(entries :: {Object})
@@ -939,7 +926,7 @@ function M.admission(art: artifact.Artifact, profile: Profile, opts: {
         drivers_list, reads = dbs, listed
     end
 
-    -- The Review names every policy the content ships and every entry it starts.
+    -- The Review names every shipped policy and started entry.
     local starts: {string}, executables: {string}, listed: {[string]: boolean} = {}, {}, {}
     for _, f in ipairs(facts_list) do
         for _, path in ipairs(f.executables) do
@@ -986,13 +973,9 @@ function M.admission(art: artifact.Artifact, profile: Profile, opts: {
     return review, nil
 end
 
--- libraries admits every package of a Hub plan that changes, each as its own
--- owner beside the resident entries and the other packages, and returns the
--- broad authority the person approves. changes names what the plan does to
--- each component: content is judged beside what stays, and an installed
--- package is judged again when the request for root or an arriving package
--- gives it parameters, since the linker then rewrites it. A Bee release replaces the host itself:
--- it answers only for entries another owner holds.
+-- Admits each changing package of a Hub plan as its own owner and returns the
+-- broad authority to approve. A package is re-judged when root or an arriving
+-- package gives it parameters; a Bee release answers only for foreign entries.
 function M.libraries(resident: {unknown}, packages: {LinkedPackage}, planned: {[string]: string}, root: string): ({broad_authority.Item}?, Refusal?)
     local host: Object = {}
     local owners: {[string]: string} = {}
@@ -1064,7 +1047,7 @@ function M.libraries(resident: {unknown}, packages: {LinkedPackage}, planned: {[
     return broad, nil
 end
 
--- Canonical encoding + digest for Review (ONLY artifact and approved Review get canonical bytes).
+-- Canonical bytes and digest; only artifact and Review get them.
 function M.encode_review(review: Review): (string?, string?, Refusal?)
     local bytes, enc_err = canonical.encode(review, 262144)
     if not bytes then return nil, nil, M.refusal("INVALID", nil, tostring(enc_err or "cannot encode review")) end
@@ -1137,7 +1120,7 @@ function M.review_equal(a: Review, b: Review): boolean
     return ab ~= nil and bb ~= nil and ab == bb
 end
 
--- widens reports whether a version may do anything the installed one may not.
+-- Whether a version may do more than the installed one.
 function M.widens(installed: Review, other: Review): boolean
     for _, field in ipairs({"policies", "bindings", "executables", "starts", "reads"}) do
         local held: {[string]: boolean} = {}
@@ -1150,7 +1133,7 @@ function M.widens(installed: Review, other: Review): boolean
 end
 
 M.hub_configuration = hub_expand.configuration
--- read_hub reads a package as this node would install it.
+-- Reads a package as this node would install it.
 function M.read_hub(root: hub_expand.Edge, local_node: string?): (hub_expand.HubExpanded?, string?, hub_expand.HubConfig?)
     return hub_expand.read(root, local_node, function(component: string): string return M.library_database(component).id end)
 end

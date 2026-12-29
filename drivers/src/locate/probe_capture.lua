@@ -1,5 +1,4 @@
--- MIT. Drain both pipes of a host process and observe completion or a
--- caller-declared wait bound.
+-- MIT. Drains both pipes until exit or the wait bound.
 local channel = require("channel")
 local time = require("time")
 

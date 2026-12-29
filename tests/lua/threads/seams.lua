@@ -2,9 +2,6 @@
 local controllers = require("controllers")
 local registry = require("registry")
 local process = require("process")
--- The Sessions SDK suites' synthetic owners answer the session contracts
--- unless a suite hands the contract back to the node's owner by marking the
--- synthetic binding default = false.
 local OWNERS: {[string]: string} = {
     ["bee.threads.sessions:contract"] = "bee.tests.threads.sessions:fake_owner",
     ["bee.threads.sessions:catalog"] = "bee.tests.threads.sessions:fake_catalog_owner",

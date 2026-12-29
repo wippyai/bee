@@ -1,5 +1,5 @@
--- MIT. Sessions owns admission and the public session operations; Threads
--- remains the only durable store.
+-- MIT. Sessions owns admission and the public session operations; Threads is the
+-- durable store.
 local sql = require("sql")
 local bounds = require("bounds")
 local ctx = require("ctx")
@@ -52,7 +52,7 @@ function M.source_identity(raw: unknown): Reply
     return succeed({session = who.id, thread_id = stored.thread_ref, workspace_id = who.workspace})
 end
 
--- operation_of is the caller's earlier operation under a key.
+-- The caller's earlier operation under a key.
 local function operation_of(operation_key: string): (work_queries.Operation?, Result)
     local found: work_queries.Operation? = nil
     local read = replies.read(function(tx: sql.Transaction, who: Principal): Result
@@ -63,8 +63,7 @@ local function operation_of(operation_key: string): (work_queries.Operation?, Re
     return found, read
 end
 
--- input_problem says why a message cannot be a work's input: it is text that
--- fits a prompt, or a typed JSON value.
+-- A work input is prompt-sized text or a typed JSON value.
 local function input_problem(value: unknown): string?
     if type(value) == "string" then
         return #value > protocol.MAX_INPUT_BYTES and "input text exceeds " .. tostring(protocol.MAX_INPUT_BYTES) .. " bytes" or nil
@@ -75,7 +74,7 @@ local function input_problem(value: unknown): string?
     return nil
 end
 
--- output_problem says why an agent cannot reply in the output asked of it.
+-- Why an agent cannot reply in the requested output.
 local function output_problem(value: unknown): string?
     return value ~= nil and value ~= work_store.OUTPUT and "an agent replies in text; output must be " .. work_store.OUTPUT or nil
 end
@@ -107,9 +106,8 @@ local function normalize_spec(raw: unknown, input: unknown): (Object?, unknown, 
     return copied, input, nil
 end
 
--- open starts a session: the agent's own program runs in a terminal that
--- Bee keeps whether or not anyone watches it. Messages are typed into it;
--- the person opens its terminal from Agents.
+-- Starts a session: the agent's program runs in a terminal Bee keeps watched or
+-- not; messages are typed into it.
 function M.open(raw_request: unknown): Reply
     local request, refused = request_input(raw_request)
     if not request then return assert(refused) end
@@ -221,7 +219,7 @@ local function verify_window_exit(route: journal.Route, attempt: string, operati
     if call_error or not placement or placement.ok ~= true or not evidence or evidence.attempt_id ~= attempt then
         return unavailable("interactive exit cannot be reconciled", operation_key)
     end
-    -- An agent that ended is detached though processes it left still run.
+    -- An agent that ended is detached even with processes it left running.
     if (evidence.execution_state ~= "exited" and evidence.execution_state ~= "stopping") or evidence.exit_source == nil then
         return fail("CONFLICT", "interactive attachment has no proven process exit", operation_key)
     end
@@ -242,8 +240,7 @@ function M.attach(raw_request: unknown): Reply
     local request, refused = request_input(raw_request)
     if not request then return assert(refused) end
     local operation_key = key(request.operation_key)
-    -- The session records the admission of each attempt it attaches, as the
-    -- launch resolved it; its hooks are judged under the attempt's own plan.
+    -- Each attached attempt records its admission; its hooks are judged under its plan.
     local admitted = object(request.admission)
     local definition, thread = admitted and ref(admitted.definition), bounds.id(request.thread_id)
     local origin, title = bounds.id(request.origin_request_id), bounds.text(request.title, 512)
@@ -276,14 +273,12 @@ function M.attach(raw_request: unknown): Reply
     if current.thread_ref ~= thread or current.route.definition ~= definition then
         return fail("CONFLICT", "interactive key belongs to another admitted window", operation_key)
     end
-    -- Without an attempt the caller only learns which session its key names.
+    -- Without an attempt the caller learns which session its key names.
     local attempt = bounds.id(request.attempt_id)
     if not attempt then return succeed(created) end
-    -- An opened session's agent starts later, under what holds then: the same
-    -- attempt attaches again when its choices differ.
+    -- The same attempt reattaches when its choices differ at start time.
     local attach_key = "attach:" .. attempt .. ":" .. tostring(admitted.plan_digest):sub(1, 16)
-    -- A turn an earlier attempt accepted, such as before the node stopped, ends
-    -- with the proved exit of that attempt.
+    -- An earlier attempt's accepted turn ends with that attempt's proved exit.
     local left = current.active_turn
     if left and left.phase == "accepted" and left.attempt_id and left.attempt_id ~= attempt then
         local before, before_read = operation_of(attach_key)
@@ -295,9 +290,8 @@ function M.attach(raw_request: unknown): Reply
             if not ended.ok then return ended end
         end
     end
-    -- A later start is resolved under today's policy, profile and driver. One
-    -- that may do more than the start the session last ran under needs the
-    -- person; the answer holds for this attempt alone.
+    -- A later start resolves under today's policy, profile and driver. One allowing
+    -- more than the last start needs the person, for this attempt alone.
     if current.route.native_attempt_id then
         local more = authority.wider(current.route.authority, admitted.authority :: authority.Authority)
         if #more > 0 then
@@ -318,11 +312,9 @@ function M.attach(raw_request: unknown): Reply
     return attached.ok and succeed(created) or replies.answer(attached, operation_key)
 end
 
--- restore reports what reopens a window session whose terminal is gone: the
--- admitted definition, the saved profile, the request that first
--- admitted it, the operation key that created it, the principal that owns it,
--- its last native attempt and its thread. A window app resumes
--- the native conversation from these facts through admission's continuation.
+-- What reopens a window session whose terminal is gone: definition, profile,
+-- admitting request, operation key, owner, last attempt and thread. A window app
+-- resumes the conversation from these through admission's continuation.
 function M.restore(raw_request: unknown): Reply
     local request, refused = request_input(raw_request)
     if not request then return assert(refused) end
@@ -356,8 +348,7 @@ function M.detach(raw_request: unknown): Reply
     if not security.can("bee.sessions.attach", tostring(route.definition)) and not security.can("bee.sessions.window_exit", session) then
         return fail("DENIED", "interactive detach requires a host grant", operation_key)
     end
-    -- A terminal whose agent did not start attached nothing to prove exited;
-    -- what waits for it fails with the reason.
+    -- A terminal whose agent did not start attached nothing; waiting work fails.
     if start_failure then
         if route.delivery ~= "hook" then return fail("STALE", "detach belongs to another attachment", operation_key) end
         return delivery.start_failed(session, attempt, start_failure)
@@ -368,8 +359,8 @@ function M.detach(raw_request: unknown): Reply
     return end_window_attempt(session, attempt, operation_key)
 end
 
--- origin_of is the session of the authenticated peer bee a request came from;
--- the second result is whether the origin a peer names is attested.
+-- The session of the peer bee a request came from; the second result is whether
+-- the origin is attested.
 local function origin_of(): (work_store.Origin?, boolean)
     local peer = object(ctx.get("bee.hive.caller"))
     if not peer or peer.origin == nil then return nil, true end
@@ -380,8 +371,8 @@ local function origin_of(): (work_store.Origin?, boolean)
     return {session = session, thread_id = thread}, true
 end
 
--- send queues a message for the session and types it into the agent when it
--- has no turn in flight; a stopped session resumes to take it.
+-- Queues a message and types it when no turn is in flight; a stopped session
+-- resumes.
 function M.send(raw_request: unknown): Reply
     local request, refused = request_input(raw_request)
     if not request then return assert(refused) end
@@ -401,8 +392,7 @@ function M.send(raw_request: unknown): Reply
     local origin, attested = origin_of()
     if not attested then return fail("DENIED", "session origin requires an authenticated Hive peer", operation_key) end
     local reply, problem = delivery.send(session, operation_key, request.input, origin, catalog_service.delivery_refusal)
-    -- The message is queued either way; delivery that cannot happen immediately
-    -- happens when the agent next starts or ends a turn.
+    -- The message stays queued and is delivered at the agent's next start or turn end.
     if problem then logger:warn("Session message not delivered yet", {session = session, cause = problem}) end
     return reply
 end
@@ -438,12 +428,9 @@ function M.close(raw_request: unknown): Reply
     return succeed({operation = (closing.value :: Object).operation, subject = session, state = "requested", effect = "close"})
 end
 
--- remove deletes a session and what Bee keeps only for it. Its thread and
--- records stay, unless history asks to remove them too, which a thread
--- shared with other sessions, apps or peers refuses. The request is recorded
--- first. A session that is not closed closes: its agent stops, and the close
--- completes the removal once placement proves the agent exited. Until then
--- the session is removing.
+-- Deletes a session and what Bee keeps for it. Thread and records stay unless
+-- history asks, which a shared thread refuses. The request is recorded first; a
+-- live session closes and removal completes once placement proves the exit.
 function M.remove(raw_request: unknown): Reply
     local request, refused = request_input(raw_request)
     if not request then return assert(refused) end
@@ -453,7 +440,7 @@ function M.remove(raw_request: unknown): Reply
         or (request.history ~= nil and type(request.history) ~= "boolean") then
         return fail("INVALID", "remove requires a session and operation_key; history is a boolean", operation_key)
     end
-    -- The request and the close it needs commit together.
+    -- The request and its close commit together.
     local recorded = replies.write(function(tx: sql.Transaction, who: Principal): Result
         local requested = session_store.request_removal(tx, who, session, request.history == true, operation_key)
         if not requested.ok then return requested end
@@ -476,8 +463,7 @@ function M.remove(raw_request: unknown): Reply
     return succeed({operation = (recorded.value :: Object).operation, session = session, state = left and "removing" or "removed"})
 end
 
--- rename gives the session an explicit name that its title shows from then
--- on; an empty name returns it to its automatic title.
+-- An empty name returns the automatic title.
 function M.rename(raw_request: unknown): Reply
     local request, refused = request_input(raw_request)
     if not request then return assert(refused) end
@@ -509,7 +495,7 @@ function M.cancel(raw_request: unknown): Reply
     if request.expected_incarnation ~= nil and request.expected_incarnation ~= 1 then
         return fail("STALE", "session incarnation changed", operation_key)
     end
-    -- The turn an agent has is read with the request that cancels it.
+    -- The turn is read with the request that cancels it.
     local target: {turn: string, claim: string, attempt: string, route: journal.Route}? = nil
     local cancelled = replies.write(function(tx: sql.Transaction, who: Principal): Result
         local receipt = work_store.cancel(tx, who, work, reason, operation_key)
@@ -533,7 +519,7 @@ function M.cancel(raw_request: unknown): Reply
         local ended = end_window_attempt(held.route.session_ref, held.attempt, operation_key)
         return ended.ok and succeed(cancelled.value) or ended
     end
-    -- The agent can end its turn while its process stops: that result stands.
+    -- A turn the agent ended while its process stops keeps its result.
     local ended = replies.write(function(tx: sql.Transaction, who: Principal): Result
         local state, refused = work_queries.describe(tx, who, work)
         if not state then return assert(refused) end

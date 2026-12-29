@@ -1,5 +1,5 @@
--- MIT. Probe one activated external driver from its validated descriptor.
--- Login checks use metadata and silent exit codes; credential bytes are never read.
+-- MIT. Probes an external driver from its descriptor. Login checks use metadata
+-- and exit codes and leave credential bytes unread.
 local bounds = require("bounds")
 local descriptor_codec = require("descriptor")
 local driver_resolver = require("driver_resolver")
@@ -84,8 +84,7 @@ local function platform_probe(cache: Cache): Platform
     return platform
 end
 
--- measured runs a version or help probe of a host executable through the
--- probe cache: the output depends only on the executable file and argv.
+-- Probe output depends on the file and argv, so it is cached.
 local function measured(argv: {string}, timeout_ms: integer?): (string?, integer?, string?, boolean?)
     local home = env.get("bee.env:machine_home")
     return probe_cache.measure(argv, type(home) == "string" and home or nil, function(command: {string})
@@ -163,16 +162,13 @@ local function unknown(provider: string, reason: string): driver_types.LocateRes
     return result
 end
 
--- The executable a launch under policy_ref runs for the descriptor's
--- executable name: the policy's binding of that name, else the name itself,
--- found on PATH, as planning selects it.
+-- The policy's binding of the name, else the name on PATH.
 local function bound_executable(pinned: registry.Snapshot, policy_ref: string?, name: string): (string?, string?)
     if not policy_ref then return name, nil end
     local entry, entry_error = pinned:get(policy_ref)
     local object = not entry_error and bounds.object(entry) or nil
     if not object then return nil, "launch policy " .. policy_ref .. " is not in the registry" end
-    -- An unset host variable leaves the name to PATH, as an unconfigured
-    -- executable does before the host selects one.
+    -- An unset host variable leaves the name to PATH.
     local decoded, decode_error = launch_policy.decode(policy_ref, object, function(ref: string): (string?, string?)
         local value, value_error = env.get(ref)
         if value_error and value_error:kind() == errors.NOT_FOUND then return "", nil end
@@ -222,7 +218,7 @@ function M.locate(pinned: registry.Snapshot, binding_ref: string, profile_id: st
 
     local platform = platform_probe(cache)
     local supported = bounds.object(selected.platform) or {}
-    -- A descriptor without an os or arch list admits every one.
+    -- No os or arch list admits all.
     local function admits(values: unknown, value: string): boolean
         return type(values) ~= "table" or bounds.member(value, values) ~= nil
     end
@@ -307,7 +303,7 @@ function M.locate(pinned: registry.Snapshot, binding_ref: string, profile_id: st
     local selected_profile = driver_resolver.profile(pinned, binding_ref, profile_id)
     local interactive = selected_profile and selected_profile.mode == "window" and selected_profile.protocol == "pty"
     local names = environment_names()
-    -- A CLI that declares no login evidence needs no account and has no checks.
+    -- A CLI without login evidence needs no account.
     local declared_login = selected.login_evidence
     local checks = declared_login and login_evidence.probe(declared_login, {
         file = login_exists,

@@ -23,7 +23,7 @@ local function failure(raw: unknown): Failure?
     return {code = code, message = message, field = field, retryable = retryable, remedy = remedy}
 end
 
--- reply decodes the reply envelope an application tool or test run returns.
+-- The reply envelope of an app tool or test run.
 function M.reply(raw: unknown): Reply?
     local object = bounds.object(raw)
     if not object or bounds.fields(object, {"ok", "value", "error"}) then return nil end

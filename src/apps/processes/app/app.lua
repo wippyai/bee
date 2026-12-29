@@ -1,8 +1,5 @@
--- MIT. Processes: an on-demand observer of this node's runtime and of
--- the hive. It samples processes, services and memory each second while
--- live, and on the Hive pane each node's numbers from its owner; nothing is
--- sampled while it is closed. Stopping an app asks the node, which owns the
--- apps.
+-- MIT. Processes: samples this node's and the hive's runtime numbers each second
+-- while open and live. Stopping an app asks the node.
 local history_values = require("history_values")
 local tty = require("tty")
 local client = require("client")
@@ -19,10 +16,8 @@ local hive = require("hive")
 local application = require("application")
 local confirmation = require("confirmation")
 
--- A finished job: a stop's problem, or one round of hive samples.
 type Result = {problem: string?, samples: {hive.Sample}?}
 
--- sample_hive asks every node of the hive that serves desktops for its stats.
 local function sample_hive(): Result
     local samples: {hive.Sample} = {}
     for _, node in ipairs(client.nodes()) do
@@ -48,7 +43,7 @@ local function main(value: unknown)
     local results: channel.Channel<Result> = channel.new(4)
     assert(tty.start())
     local output = assert(tty.surface())
-    -- The sampling clock runs while samples are taken; a paused view holds none.
+    -- A paused view holds no clock.
     local ticker: time.Ticker? = assert(time.ticker("1s"))
     local width, height = tty.screen_size()
     local preferences = appearance.chosen(value)
@@ -60,7 +55,6 @@ local function main(value: unknown)
     local offset, capacity = 0, 0
     local hits: {frame.Hit} = {}
     local paused, by_steps, services = false, false, false
-    -- mode is the pane shown: processes, services or hive.
     local mode = "processes"
     local hive_state = hive.new(node)
     local hive_selected = ""
@@ -131,8 +125,7 @@ local function main(value: unknown)
         else
             ticker = assert(time.ticker("1s"))
         end
-        -- A resumed series starts a fresh rate interval, rather than pretending
-        -- a paused minute was a one-second sample.
+        -- A resumed series starts a fresh rate interval.
         if not paused then
             snapshot = probe.sample(); last_time = time.now():unix_nano()
             history_values.append(history, snapshot, nil, 0); order(); reveal()

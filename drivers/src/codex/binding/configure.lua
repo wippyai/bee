@@ -1,5 +1,4 @@
--- MIT. The pure Codex configuration contract: the carrier and placement
--- select both this method and its provider from their pinned host records.
+-- MIT. Pure Codex configuration contract; hosts select method and provider.
 local configuration = require("configuration")
 local configure_protocol = require("configure_protocol")
 local universal = require("universal")

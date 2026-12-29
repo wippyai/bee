@@ -1,4 +1,4 @@
--- MIT. Host vocabulary is decoded before it can describe an app request.
+-- MIT.
 local test = require("test")
 local fixtures = require("fixtures")
 local bounds = require("bounds")
@@ -22,8 +22,7 @@ local function fixture(): {[string]: unknown}
             }}}
 end
 
--- A catalog carrying the Hive exposure template, whose parameter kinds the
--- model decodes whether or not this host installs that capability.
+-- The model decodes the Hive template's parameter kinds whether or not the host installs it.
 local function hive_fixture(): {[string]: unknown}
     return {id = "tests.capability:hive_catalog", kind = "registry.entry",
         meta = {type = "bee.capability_catalog"}, data = {revision = 1, never = {"exec"}, capabilities = {
@@ -35,7 +34,6 @@ local function hive_fixture(): {[string]: unknown}
                 resources = {{kind = "hive.operations", mode = "exposed", source = "host_selected_operations"}}}}}}
 end
 
--- The host catalog this node installs, found by its registry type.
 local function shipped(): {[string]: unknown}
     local found = assert(registry.find({["meta.type"] = catalog.TYPE}))
     test.eq(#found, 1)

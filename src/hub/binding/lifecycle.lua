@@ -1,7 +1,5 @@
--- MIT. Hub stops the services a change touches before its definitions change
--- and starts what the approved definitions start. The runtime supervisor owns
--- each transition and its order: it stops dependents first and starts
--- requirements first; Hub asks for the state and follows the updates.
+-- MIT. Hub stops touched services before definitions change and starts approved
+-- ones; the runtime supervisor orders the transitions.
 local registry = require("registry")
 local events = require("events")
 local system = require("system")
@@ -52,10 +50,8 @@ end
 type Transition = {action: string, desired: string, settled: (lifecycle.State, integer?) -> boolean}
 local STOP: Transition = {action = "stop", desired = "stopped", settled = lifecycle.stopped}
 local START: Transition = {action = "start", desired = "running", settled = lifecycle.started}
--- transition asks the supervisor for one state of every service and follows
--- the updates it publishes until all are there or one fails. A service the
--- supervisor does not hold is stopped; one it has yet to take from the
--- registry publishes its first update when it does.
+-- Requests one state of every service and follows until all reach it or one
+-- fails; a service not held is stopped.
 local function transition(ids: {string}, wanted: Transition): string?
     local waiting: {[string]: boolean} = {}
     local asked_at: {[string]: integer} = {}
@@ -100,7 +96,6 @@ local function transition(ids: {string}, wanted: Transition): string?
     subscription:close()
     return problem
 end
--- resume starts again what quiesce stopped, where it is still installed.
 function M.resume(work: lifecycle.Work): string?
     local by_id, problem = installed()
     if not by_id then return problem end
@@ -108,8 +103,7 @@ function M.resume(work: lifecycle.Work): string?
     for _, id in ipairs(work.resume) do if by_id[id] then starting[#starting + 1] = id end end
     return transition(starting, START)
 end
--- quiesce stops every service the change updates or removes, and records what
--- ran before: the supervisor also stops the services that depend on them.
+-- Stops updated or removed services and records what ran; dependents stop too.
 function M.quiesce(work: lifecycle.Work): string?
     local problem = definitions(work, false) or M.allowed(work)
     if problem then return problem end
@@ -130,8 +124,7 @@ function M.quiesce(work: lifecycle.Work): string?
     end
     return problem or definitions(work, false) or removal_obligations()
 end
--- published checks that the installed definitions are the captured ones and
--- that no removed service is left running.
+-- Definitions match the captured ones and removed services are stopped.
 function M.published(work: lifecycle.Work): string?
     local problem = definitions(work, true) or M.allowed(work)
     if problem then return problem end
@@ -141,8 +134,7 @@ function M.published(work: lifecycle.Work): string?
     end
     return nil
 end
--- start brings up the services the approved definitions start by themselves
--- and those that ran before; a service that does neither stays down.
+-- Starts auto-start services and those that ran before.
 function M.start(work: lifecycle.Work): string?
     local starting: {string} = {}
     for _, service in ipairs(work.services) do

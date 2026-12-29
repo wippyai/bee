@@ -1,5 +1,5 @@
--- MIT. Opens the node database that holds the Threads schema; wippy/migration
--- applies the bee.threads.migrations entries to it at boot.
+-- MIT. Opens the node database holding the Threads schema; wippy/migration
+-- applies the bee.threads.migrations entries at boot.
 local sql = require("sql")
 local M = {}
 M.RESOURCE = "bee:db"

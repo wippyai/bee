@@ -1,4 +1,4 @@
--- MIT. Export configuration is generic across application and non-application content.
+-- MIT.
 local test = require("test")
 local distributor = require("distributor")
 

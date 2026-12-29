@@ -1,5 +1,5 @@
--- MIT. Built-in gateway tools that one tool with an operation argument
--- carries. A folded name stays reserved, so nothing declares it again.
+-- MIT. Built-in tools carried by one tool with an operation argument; folded names
+-- stay reserved.
 local M = {}
 type Fold = {tool: string, operation: string}
 local FOLDS: {[string]: Fold} = {
@@ -17,7 +17,7 @@ local FOLDS: {[string]: Fold} = {
     publish_request = {tool = "hub_publish", operation = "publish"},
     publish_status = {tool = "hub_publish", operation = "status"},
 }
--- The operations each carrier takes, in published order.
+-- In published order.
 local OPERATIONS: {[string]: {string}} = {
     session_manage = {"close", "remove", "rename"},
     profile = {"get", "list", "put", "propose", "status"},

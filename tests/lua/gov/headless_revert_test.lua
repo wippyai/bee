@@ -1,7 +1,4 @@
 -- SPDX-License-Identifier: MIT
--- Going back (G4) and headless revert: goes back when older artifact covers
--- applied migrations; refuses plainly when newer version ran migrations the
--- older artifact does not know.
 local test = require("test")
 local fixtures = require("fixtures")
 local uuid = require("uuid")
@@ -46,8 +43,6 @@ local function app_with_migrations(slot: string, version: string, migs: {{id: st
     return assert((artifact.create(entries, {node = "local", component = "app." .. slot, version = version, maker = "test"})))
 end
 
--- library asks the destination as the Library app: inside the boundary every
--- app runs in, with the delivery operations the Library holds.
 local function library(operation: string, slot: string): {[string]: unknown}
     local actor = assert(security.new_actor("bee.application:" .. WS .. ":library", {workspace_id = WS}))
     local scope = app_scope.boundary({"bee.apps.library:destination_client", "bee.apps.library:delivery_operations"})
@@ -74,7 +69,6 @@ local function define_tests()
             local r2 = assert((admission.admission(v2, profile)))
             local r3 = assert((admission.admission(v3, profile)))
 
-            -- Apply v1 then v2 (same migration set): back succeeds.
             local ok_run, run_err = pcall(function()
                 assert((materialize.provide_databases(profile.owner, r1.databases)))
                 assert((store.save_databases(slot, r1.databases)))
@@ -99,7 +93,6 @@ local function define_tests()
                 test.not_nil(back_ok, tostring(berr and berr.message))
                 test.eq(assert(back_ok).install.applied_digest, v1.digest)
 
-                -- Apply v3 (adds m2): going back to v1 must be refused plainly.
                 assert((migrate.run(v3, r3)))
                 assert((materialize.apply(v3, r3, 4, "appr-3")))
                 assert((store.cas_install(slot, 3, {

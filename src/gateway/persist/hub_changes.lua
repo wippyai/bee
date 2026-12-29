@@ -1,6 +1,5 @@
--- MIT. Hub changes the person approved and the gateway has yet to make. A row
--- is written by the decision and leaves with the change's outcome, so a crash
--- between the two leaves work the owner repeats under the same plan digest.
+-- MIT. Approved Hub changes still to be made. The decision writes a row and the
+-- outcome removes it, so a crash repeats the work under the same plan digest.
 local sql = require("sql")
 local bounds = require("bounds")
 local clock = require("clock")
@@ -17,7 +16,6 @@ function M.rows(tx: sql.Transaction): Rows
         return err and "STORAGE: record approved Hub change: " .. tostring(err) or nil
     end}
 end
--- pending lists the changes of one kind, or of either, still to be made.
 function M.pending(kind: Kind?): ({Change}?, string?)
     local db, open_error = database.open()
     if not db then return nil, open_error end
@@ -32,7 +30,6 @@ function M.pending(kind: Kind?): ({Change}?, string?)
     end
     return changes, nil
 end
--- finish records what became of the change and retires its row together.
 function M.finish(approval_id: string, state: outcome.State, result: {[string]: unknown}): string?
     local db, open_error = database.open()
     if not db then return open_error end

@@ -1,8 +1,4 @@
 -- SPDX-License-Identifier: MIT
--- The daemon's event stream: a message to the owner on bee.test.docker.event
--- reports one container event, or ends the stream when it carries ended. The
--- stream announces itself to a test that registers bee.test.docker.watching,
--- and to the supervision controller in the order of its supervision reports.
 local process = require("process")
 local channel = require("channel")
 local M = {}

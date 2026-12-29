@@ -1,7 +1,5 @@
--- MIT. The carrier's gateway bridge: admits, readies and revokes the
--- attempt's gateway binding, drains the hooks the gateway queued under the
--- carrier's epoch, and answers the permission and extension hooks that
--- reach the carrier over HTTP.
+-- MIT. The carrier's gateway bridge: admits, readies and revokes the binding,
+-- drains queued hooks and answers permission and extension hooks.
 local json = require("json")
 local spec_codec = require("spec")
 local bounds = require("bounds")
@@ -22,18 +20,16 @@ local permission_context = part_output.permission_context
 local reply_of = part_planning.reply_of
 local M = {}
 M.GATEWAY = "bee.gateway.binding"
--- Who the binding of an attempt speaks for: its session, or its owner.
+-- Who a binding speaks for: its session, or its owner.
 local function subject(spec: Spec): string
     return spec.session_ref and spec.session_ref:match("^bs:") and spec.session_ref or spec.owner_id
 end
--- The gateway binding of an attempt under a carrier epoch: admitted after
--- the durable action and attempt preparation, superseding whatever an
--- earlier or retried carrier admitted, and identified in the checkpoint.
+-- Admitted after action and attempt preparation, superseding an earlier
+-- carrier's binding, and recorded in the checkpoint.
 function M.admit(io: IO, spec: Spec, epoch: integer): (string?, string?)
     local gateway = spec.gateway
     if not gateway then return nil, nil end
-    -- The admitted attempt's workspace is host-selected and travels as the
-    -- binding's workspace: every call the bound subject makes carries it.
+    -- The admitted attempt's host-selected workspace scopes every bound call.
     local surface_value = spec.gateway_surface
     local preferences = spec.selection.preferences
     if preferences then
@@ -62,8 +58,7 @@ function M.admit(io: IO, spec: Spec, epoch: integer): (string?, string?)
     step(io, "gateway_admitted")
     return binding_id, nil
 end
--- Readiness under the current listener generation with a valid binding,
--- taken immediately before placement starts the child.
+-- Readiness under the current listener generation, checked just before start.
 function M.ready(io: IO, binding_id: string): string?
     local ready, ready_error = must(io, M.GATEWAY .. ":ready", {binding_id = binding_id})
     if ready_error then return "gateway readiness: " .. ready_error end
@@ -83,24 +78,18 @@ function M.takes_hooks(session: Session): boolean
     local gateway = session.spec.gateway
     return session.checkpoint.gateway_binding ~= nil and gateway ~= nil and #gateway.hooks > 0
 end
--- What a hook step's failure means: an owner that refuses will refuse again;
--- anything else may pass.
+-- An owner refusal repeats; other failures may pass.
 local LASTING = {"CONFLICT", "DENIED", "INVALID", "INVALID_ARGUMENT", "INVALID_STATE", "UNAUTHENTICATED", "NOT_FOUND"}
 local function passing(code: string?): boolean return not code or not bounds.member(code, LASTING) end
 M.RETRY_MS = 1000
--- drain_hooks: claim what the gateway queued for this binding under this
--- carrier's epoch, commit it through the carrier's own commit path, then
--- acknowledge, until the queue is empty; a crash between the commit and the
--- acknowledgment is recovered by the next claim, whose commit replays.
--- Nothing here settles anything or extends an attempt. The first value says
--- whether the queue is empty, the third whether asking again may help.
+-- Claims queued hooks, commits and acknowledges until empty; a crash between
+-- replays. The first value is whether empty, the third whether to retry.
 function M.drain_hooks(io: IO, session: Session, deadline: integer?): (boolean, string?, boolean)
     local binding_id = session.checkpoint.gateway_binding
     if not binding_id or not M.takes_hooks(session) then return true, nil, false end
     while not deadline or io.now_ms() < deadline do
         local value, claim_refused, claim_code = must(io, M.GATEWAY .. ":hook_claim", {binding_id = binding_id, carrier_epoch = session.epoch, limit = M.DRAIN_BATCH})
-        -- An invalid binding may have rejected only unclaimed rows; a conflict
-        -- leaves takeover to this carrier's successor.
+        -- An invalid binding rejects unclaimed rows; a conflict leaves takeover to the successor.
         if claim_code == "DENIED" or claim_code == "CONFLICT" then return false, nil, false end
         if claim_refused then return false, claim_refused, passing(claim_code) end
         local claim, claim_error = gateway_protocol.hook_claim(value, binding_id, session.epoch)
@@ -119,10 +108,8 @@ function M.drain_hooks(io: IO, session: Session, deadline: integer?): (boolean, 
     end
     return false, "the hook drain budget ran out", false
 end
--- last_hooks ends the intake: no hook is taken any more, and what was taken
--- is committed within the host's drain budget, or within limit_ms where its
--- caller has less time, asking again where that may help. It answers when it
--- is done with the session, never before. false: some may be missing.
+-- Ends hook intake and commits what was taken within the drain budget or
+-- limit_ms. False: some may be missing.
 function M.last_hooks(io: IO, session: Session, limit_ms: integer?): (boolean, string?)
     if not M.takes_hooks(session) then return true, nil end
     local budget_ms = session.spec.timeouts.hook_drain_ms
@@ -142,8 +129,7 @@ function M.last_hooks(io: IO, session: Session, limit_ms: integer?): (boolean, s
         pause(M.RETRY_MS)
     end
 end
--- hook_of finds the queued evidence of a hook that names this carrier's
--- attachment, whose binding still holds.
+-- Queued evidence of a hook naming this attachment's binding.
 type Hook = {event_id: string, payload: Object, evidence: Object}
 local function hook_of(io: IO, session: Session, raw: unknown): (Hook?, string?)
     local input = bounds.object(raw)
@@ -176,8 +162,7 @@ function M.permission_hook(io: IO, session: Session, raw: unknown): (Object?, st
     if response_error then return nil, response_error end
     return {pending = line == nil, permission_response = line}, nil
 end
--- permission_hook_response: the response a held permission hook is waiting
--- for, once the exchange has written it; nil while the decision is pending.
+-- The response of a held permission hook, nil while the decision is pending.
 function M.permission_hook_response(io: IO, session: Session, event_id: string): (string?, string?)
     return hook_exchange.response(permission_context(io, session), event_id)
 end

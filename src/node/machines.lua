@@ -1,26 +1,21 @@
--- MIT. The names of the machines of the hive as the gossip reports them: each
--- node advertises the id of its machine and the name its person gave it, so a
--- rename reaches every node through the cluster membership.
+-- MIT. Machine names from gossip: each node advertises machine id and name.
 local system = require("system")
 local seam = require("seam")
 local M = {}
 M.ID = "bee.machine"
 M.NAME = "bee.machine_name"
--- ROLE is advertised as CLIENT by a node that displays another node and is
--- not a bee.
+-- CLIENT marks a node that displays another and is no bee.
 M.ROLE = "bee.role"
 M.CLIENT = "client"
 
--- A member is a cluster node with the metadata it advertises.
+-- A cluster node with its advertised metadata.
 type Member = {id: string, meta: {[string]: string}?}
 
--- is_bee reports whether member is a bee, not a display client.
 local function is_bee(member: Member): boolean
     return not (member.meta and member.meta[M.ROLE] == M.CLIENT)
 end
 
--- suffixed is name, or name with the lowest suffix from -2 up that taken does
--- not hold; names compare without regard to case.
+-- name or name with the lowest free suffix, case-insensitive.
 local function suffixed(name: string, taken: {[string]: boolean}): string
     local found = name
     local count = 2
@@ -31,10 +26,8 @@ local function suffixed(name: string, taken: {[string]: boolean}): string
     return found
 end
 
--- resolve names the machine of each node. Two machines advertising one name
--- are told apart the same way on every node: the machine with the lowest id
--- keeps the name and the others take -2, -3 in id order. Nodes that advertise
--- no machine and display clients are left out.
+-- Same-named machines: the lowest id keeps the name, others get -2, -3; clients
+-- are omitted.
 function M.resolve(members: {Member}): {[string]: string}
     local named: {[string]: string} = {}
     local ids: {string} = {}
@@ -62,7 +55,6 @@ function M.resolve(members: {Member}): {[string]: string}
     return by_node
 end
 
--- others lists the names the nodes of machines other than machine advertise.
 function M.others(members: {Member}, machine: string): {string}
     local names: {string} = {}
     local seen: {[string]: boolean} = {}
@@ -76,7 +68,7 @@ function M.others(members: {Member}, machine: string): {string}
     return names
 end
 
--- peers lists, sorted, the names of the other machines' bees as seen from node.
+-- Sorted names of other machines' bees.
 function M.peers(members: {Member}, node: string): {string}
     local machine = ""
     for _, member in ipairs(members) do
@@ -87,7 +79,6 @@ function M.peers(members: {Member}, node: string): {string}
     return names
 end
 
--- members reads the cluster's nodes with their advertised metadata.
 function M.members(): {Member}
     local found: {Member} = {}
     local reported = (seam.call("bee.node.machines.members") :: {Member}?) or system.cluster.members() or {}
@@ -97,7 +88,6 @@ function M.members(): {Member}
     return found
 end
 
--- bees lists the ids of the members that are bees, without the display clients.
 function M.bees(members: {Member}): {string}
     local found: {string} = {}
     for _, member in ipairs(members) do
@@ -106,12 +96,10 @@ function M.bees(members: {Member}): {string}
     return found
 end
 
--- nodes lists the ids of the cluster's bees.
 function M.nodes(): {string}
     return M.bees(M.members())
 end
 
--- read names the machine of each node of the cluster.
 function M.read(): {[string]: string}
     return M.resolve(M.members())
 end

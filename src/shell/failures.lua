@@ -1,10 +1,7 @@
 -- SPDX-License-Identifier: MIT
--- Recent failures: the panel the node's own shell draws over its desktop to
--- show the person the causes the node kept, newest first, with the raw cause
--- of the selected one. It is part of the shell's screen, never an app's
--- viewport. Every text it shows is stripped of control sequences and invisible
--- formatting characters, and every entry is named by its subject's identity
--- beside its title.
+-- Recent failures panel of the node's own shell: kept causes newest first with
+-- the selected raw cause. Text is stripped of control and invisible characters
+-- and entries carry the subject identity.
 local tty = require("tty")
 local time = require("time")
 local frame = require("frame")
@@ -15,10 +12,9 @@ local clean = diagnostic_text.line
 local M = {}
 M.UNAVAILABLE = "Diagnostics are unavailable: the node cannot use its failure store"
 type Entry = {kind: string, id: string, label: string, reason: string, cause: string, truncated: boolean, recorded_at: integer}
--- offset is the first listed entry, scroll the first shown line of the
--- selected cause.
+-- offset: first listed entry; scroll: first shown cause line.
 type Panel = {entries: {Entry}, loaded: boolean, problem: string?, selected: integer, offset: integer, scroll: integer}
--- The columns and rows the panel takes, shared by drawing and input.
+-- Shared by drawing and input.
 type Layout = {x: integer, y: integer, width: integer, height: integer, listed: integer, detail: integer, room: integer}
 
 function M.new(): Panel
@@ -29,7 +25,7 @@ local function identity(entry: Entry): string
     return entry.kind .. "\n" .. entry.id .. "\n" .. tostring(entry.recorded_at)
 end
 
--- loaded takes the node's answer and keeps the selection on its entry.
+-- Keeps the selection on its entry.
 function M.loaded(panel: Panel, entries: {Entry}, problem: string?)
     local chosen = panel.entries[panel.selected]
     local key = chosen and identity(chosen) or nil
@@ -49,8 +45,7 @@ local function layout(width: integer, height: integer): Layout
         detail = math.floor(math.max(0, tall - listed - 5)), room = math.floor(math.max(1, width - 4))}
 end
 
--- cause_lines are the selected cause as rows that fit, each line of the text
--- starting its own.
+-- The selected cause wrapped per line.
 local function cause_lines(entry: Entry, room: integer): {string}
     local rows: {string} = {}
     for line in (entry.cause .. "\n"):gmatch("(.-)\n") do
@@ -60,8 +55,7 @@ local function cause_lines(entry: Entry, room: integer): {string}
     return rows
 end
 
--- short keeps both ends of a long identity, so a list row still tells
--- subjects apart.
+-- Keeps both ends of a long identity.
 local function short(id: string): string
     if #id <= 24 then return clean(id) end
     return clean(utf8_text.cut(id, 12) .. "…" .. utf8_text.tail(id, 8))
@@ -122,8 +116,7 @@ local function select(panel: Panel, index: integer)
     if chosen ~= panel.selected then panel.selected, panel.scroll = chosen, 0 end
 end
 
--- respond takes one terminal event while the panel is open and reports whether
--- it closes.
+-- Reports whether the panel closes.
 function M.respond(panel: Panel, width: integer, height: integer, event: unknown): boolean
     if type(event) ~= "table" then return false end
     local shape = layout(width, height)

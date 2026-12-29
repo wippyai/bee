@@ -24,10 +24,8 @@ Usage:
   bee help              show this help
 `
 
-// Help writes the command overview.
 func Help(out io.Writer) { _, _ = io.WriteString(out, usage) }
 
-// isHelp reports whether args ask for the command overview.
 func isHelp(args []string) bool {
 	return len(args) == 1 && (args[0] == "help" || args[0] == "--help" || args[0] == "-h")
 }

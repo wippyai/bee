@@ -1,7 +1,4 @@
--- MIT. The node owner serves the person's displays, not the apps it runs: an
--- ordinary installed app, holding only the messaging every app holds, reaches
--- the Hive supervisor and asks for each node operation and each routed
--- service, and the node refuses it, changing nothing.
+-- MIT.
 local test = require("test")
 local process = require("process")
 local channel = require("channel")
@@ -33,8 +30,6 @@ local function call(op: string, args: Object): Object
     return value
 end
 
--- raw_event waits for the node's next event of kind; the suite's timeout
--- bounds a wait for an event that never comes.
 local function raw_event(events: unknown, kind: string): Object
     local inbox = events :: channel.Channel
     while true do
@@ -80,7 +75,6 @@ local function hostile(desktop: string): Hostile
     return {id = tostring(opened.id), pid = tostring(opened.pid), reports = reports}
 end
 
--- try asks the hostile app to run op through the Hive and returns what it got.
 local function try(app: Hostile, op: string, args: Object, key: string?, script: {Object}?, reply_topic: string?): Report
     assert(process.send(app.pid, "bee.tests.hostile.run", {op = op, args = args, key = key, script = script, reply_topic = reply_topic}))
     local deadline = time.after("10s")

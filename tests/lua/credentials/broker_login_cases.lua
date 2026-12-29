@@ -1,4 +1,4 @@
--- MIT. Focused broker test cases.
+-- MIT.
 local test = require("test")
 local bounds = require("bounds")
 local principals = require("principals")
@@ -68,8 +68,7 @@ function M.define(workspace: string)
         test.eq(value(present).path, ".codex/auth.json")
         clean(present)
         test.eq(value(call(user, "select", {workspace_id = ws, name = "missing_login"})).present, false)
-        -- The source allowlist admits this root, but the host file policy
-        -- deliberately omits it. The probe must fail closed.
+        -- The source allowlist admits this root and the file policy omits it.
         test.eq(code(call(user, "select", {workspace_id = ws, name = "denied_login"})), "UNAVAILABLE")
         test.eq(code(call(outsider, "select", {workspace_id = ws, name = "present_login"})), "DENIED")
     end)
@@ -105,15 +104,12 @@ function M.define(workspace: string)
         test.eq(code(call(runner, "check", request)), "CONFLICT")
         select_path(".codex/auth.json")
         value(call(runner, "check", request))
-        -- A changed host-selected format is fenced independently of the
-        -- source digest and cannot retarget a retained projection.
         local format_entry = registry.get("bee.drivers.codex.credentials:credential_format")
         if not format_entry then error("codex credential format") end
         local format_data = assert(bounds.object(format_entry.data))
         local file_data = assert(bounds.object(format_data.file))
         local saved_format_path = file_data.path
-        -- Keep the basename and source unchanged: only the destination
-        -- directory changes, so destination-name checks cannot prove this.
+        -- Basename and source are equal, so only the destination directory differs.
         file_data.path = ".moved/auth.json"
         local format_changes = registry.snapshot():changes()
         format_changes:update(format_entry)
@@ -166,8 +162,6 @@ function M.define(workspace: string)
         local mat = value(call(runner, "materialize", {attempt_id = attempt, name = proj.name}))
         test.eq(mat.value, CODEX_FILE_SENTINEL)
 
-        -- Agy selects an opaque host format. Arbitrary bytes pass through
-        -- without JSON parsing and are labeled as bytes for placement.
         write_file(CODEX_LOGIN_SOURCE, "antigravity-oauth-token", "opaque-login-bytes")
         write_file(CODEX_LOGIN_SOURCE, AGY_ONBOARDING, '{"consumerOnboardingComplete":"' .. ONBOARDING_SENTINEL .. '"}')
         local agy_def = value(call(manager, "define", {workspace_id = ws, name = "agy_login", provider = "agy",

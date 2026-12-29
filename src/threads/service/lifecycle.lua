@@ -1,6 +1,5 @@
--- MIT. Work lifecycle: admission, attempts, turns and terminal receipts.
--- Only a caller the host granted lifecycle authority commits these; every
--- transition is checked against the indexes in the same transaction.
+-- MIT. Work lifecycle: admission, attempts, turns and receipts, committed by
+-- callers with lifecycle authority.
 local sql = require("sql")
 local bounds = require("bounds")
 local record_bounds = require("record_bounds")
@@ -31,8 +30,7 @@ local function prepare(request: unknown, fields: {string}): (Prepared?, Result?)
     if not access.may_direct_lifecycle(mutation.thread_id) then return nil, failure("DENIED", "caller holds no lifecycle authority for the thread") end
     return {mutation = mutation, object = object}, nil
 end
--- A caller naming a carrier_epoch must hold the attempt's current epoch;
--- a stale carrier cannot settle turns, open turns or commit receipts.
+-- A caller naming a carrier_epoch must hold the attempt's current epoch.
 local function fenced(tx: sql.Transaction, thread_id: string, attempt_id: string, object: {[string]: unknown}): Result?
     if object.carrier_epoch == nil then return nil end
     local epoch = bounds.integer(object.carrier_epoch)
@@ -48,8 +46,7 @@ local function required(object: {[string]: unknown}, name: string): (string?, Re
     if not id then return nil, failure("INVALID_ARGUMENT", name .. " is not an identifier") end
     return id, nil
 end
--- Opens the thread for a lifecycle write: head present and open, and no
--- stored reply for this key. Returns the replay when there is one.
+-- Opens the thread for a lifecycle write and returns the replay when one exists.
 local function open_thread(tx: sql.Transaction, actor: string, operation: string, prepared: Prepared): (reader.Head?, authority.Context?, Result?)
     local head, head_err = reader.head(tx, prepared.mutation.thread_id)
     if head_err then return nil, nil, storage(head_err) end
@@ -102,9 +99,8 @@ function M.admit_action(db: sql.DB, actor: string, request: unknown): Result
         return authority.remember(tx, actor, "admit_action", prepared.mutation, {record_id = committed.record_id, sequence = committed.sequence, action_id = action_id, state = "admitted"})
     end)
 end
--- enter records on its thread one attempt that is being started, in the
--- transaction that records the attempt itself: its action, admitted unless an
--- earlier attempt did, and the plan it runs. An action has one live attempt.
+-- Records an attempt being started in its transaction: its action, admitted unless
+-- an earlier attempt did, and its plan. An action has one live attempt.
 type Entry = {thread_id: string, action_id: string, attempt_id: string, previous: string?, admitted: record_types.Admitted, prepared: record_types.Prepared}
 function M.enter(tx: sql.Transaction, actor: string, entry: Entry): (types.Committed?, Result?)
     if not access.may_direct_lifecycle(entry.thread_id) then return nil, failure("DENIED", "caller holds no lifecycle authority for the thread") end
@@ -140,8 +136,7 @@ function M.enter(tx: sql.Transaction, actor: string, entry: Entry): (types.Commi
     context.attempt_id = entry.attempt_id
     return authority.commit_record(tx, head, actor, "bee", {kind = "attempt.prepared", body = entry.prepared}, context, nil, nil, 2)
 end
--- start_attempt: a prepared attempt runs, from the placement's recorded
--- execution identity.
+-- A prepared attempt runs under the placement's recorded execution identity.
 function M.start_attempt(db: sql.DB, actor: string, request: unknown): Result
     local prepared, invalid = prepare(request, {"action_id", "attempt_id", "started"})
     if not prepared then return invalid or failure("INVALID_ARGUMENT", "invalid request") end

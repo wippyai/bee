@@ -1,6 +1,4 @@
--- MIT. A supervisor upgrading from code that admitted no operation keeps
--- none of the operations that code queued: each caller is refused with a
--- reply that says to retry. State saved under admission keeps its queues.
+-- MIT.
 local test = require("test")
 local upgrade = require("upgrade")
 

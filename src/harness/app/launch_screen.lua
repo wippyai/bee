@@ -1,5 +1,4 @@
--- MIT. What a window shows until its agent draws there: one screen at a time,
--- which the person can always leave.
+-- MIT. What a window shows until its agent draws there; the person can always leave.
 local tty = require("tty")
 local process = require("process")
 local channel = require("channel")
@@ -9,16 +8,14 @@ local frame_ui = require("frame")
 local restore_view = require("restore_view")
 local M = {}
 type Draw = (integer, integer, appearance.Preferences) -> frame_ui.View
--- take reads one value of a channel the screen also waits on; an answer other
--- than nil ends the screen with it.
+-- take reads a channel value; a non-nil answer ends the screen with it.
 type Wait = {channel: channel.Channel<unknown>, take: (unknown) -> string?}
 type Screen = {launch: client.Launch, input: tty.EventChannel, lifecycle: channel.Channel<process.Event>, closes: channel.Channel<process.Message>,
     preferences: appearance.Preferences, ready: boolean}
 function M.new(launch: client.Launch, input: tty.EventChannel, lifecycle: channel.Channel<process.Event>, closes: channel.Channel<process.Message>): Screen
     return {launch = launch, input = input, lifecycle = lifecycle, closes = closes, preferences = launch.appearance, ready = false}
 end
--- say tells the broker once that the window shows something. Everything that
--- takes long happens behind a screen, never before it.
+-- Slow work happens behind a screen; the broker hears once that one shows.
 local function say(screen: Screen)
     if not screen.ready then client.ready(screen.launch, {negotiate_close = true}) end
     screen.ready = true
@@ -31,8 +28,7 @@ function M.paint(screen: Screen, status: string, heading: string)
     say(screen)
     assert(output:close())
 end
--- hold shows a screen until a wait or a key ends it, and answers with what
--- did: "closed" when the person or the window's owner ended the window.
+-- "closed" means the person or the window's owner ended the window.
 function M.hold(screen: Screen, draw: Draw, waits: {Wait}, press: ((string) -> string?)?): string
     local output = assert(tty.surface())
     local width, height = tty.screen_size()

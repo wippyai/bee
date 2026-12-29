@@ -1,6 +1,5 @@
--- MIT. Antigravity CLI stream-json protocol normalization into thread observations.
--- The only terminal report is the result envelope; a stream that ends without
--- one is uncertain, whatever the process exit says.
+-- MIT. Agy stream-json into thread observations; only the result envelope ends a
+-- turn, and a stream without one is uncertain.
 local json = require("json")
 local events = require("events")
 local types = require("types")
@@ -11,9 +10,7 @@ local path_reader = require("paths")
 
 local M = {}
 M.PROTOCOL_REVISION = "agy-stream-json-1"
--- Agy's stream transport rejects frames larger than this bound. Keeping the
--- same ceiling here lets direct callers receive every bounded text frame while
--- refusing an envelope that bypassed transport framing.
+-- Agy's frame ceiling, also bounding direct callers.
 M.MAX_FRAME_BYTES = 1048576
 M.MAX_ANSWER_BYTES = events.MAX_TEXT_BYTES
 
@@ -41,8 +38,7 @@ local function decode_usage(value: unknown, field: string, provider_wire: boolea
         return decoded, nil
     end
     if provider_wire then
-        -- Provider aliases are validated before projecting onto portable fields.
-        -- total_tokens has no portable counterpart.
+        -- total_tokens has no portable field.
         allowed_fields[#allowed_fields + 1] = "cache_read_tokens"
         allowed_fields[#allowed_fields + 1] = "thinking_tokens"
         allowed_fields[#allowed_fields + 1] = "total_tokens"
@@ -270,10 +266,10 @@ function M.normalize(state: State, index: integer, envelope: {[string]: unknown}
         return {observations = out}
     end
 
-    -- Pin conversation identity on init; refuse conflicting later IDs.
+    -- The first conversation ID is pinned; later different ones are refused.
     if kind == "init" then
         if not envelope_cid then
-            -- Malformed init: missing valid conversation identity. Must not claim readiness.
+            -- An init without a conversation id claims no readiness.
             out[#out + 1] = events.notice(key(index, "init"), "warning", "malformed_init", "init envelope missing valid conversation_id")
             return {observations = out}
         end
@@ -290,7 +286,6 @@ function M.normalize(state: State, index: integer, envelope: {[string]: unknown}
         return {observations = out}
     end
 
-    -- Refuse conflicting later conversation IDs
     if envelope_cid and state.session_id and envelope_cid ~= state.session_id then
         out[#out + 1] = events.notice(key(index, "conflict"), "warning", "conflicting_conversation_id", "envelope conversation_id " .. envelope_cid .. " does not match pinned " .. state.session_id)
         if kind == "result" then
@@ -385,7 +380,7 @@ function M.normalize(state: State, index: integer, envelope: {[string]: unknown}
             end
         end
 
-        -- Per-step usage is disjoint. The result below is an aggregate snapshot.
+        -- Per-step usage is disjoint; the result aggregates.
         if body.state == "DONE" then
             local usage = decode_usage(body.usage, "step_update.usage", true)
             state.usage = events.add_usage(state.usage, events.model_usage(usage, state.model))

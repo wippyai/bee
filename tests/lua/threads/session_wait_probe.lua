@@ -1,4 +1,4 @@
--- MIT. A recorded wait whose blocking read raises, made as the calling session.
+-- MIT.
 local observation = require("observation")
 local commits = require("commits")
 

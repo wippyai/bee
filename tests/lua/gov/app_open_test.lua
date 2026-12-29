@@ -1,9 +1,4 @@
--- MIT. An agent starts an installed application on the person's desktop and
--- talks to it while it runs: the corpus starter is delivered to a workspace,
--- the person shows a desktop of that workspace, and a stock session asks for
--- bee.app:runtime, which the person approves in Needs you. application_open
--- then opens the app in a window on that desktop; opening the running
--- singleton again delivers new arguments to the same window.
+-- MIT.
 local test = require("test")
 local json = require("json")
 local funcs = require("funcs")
@@ -32,7 +27,6 @@ local function call(op: string, args: Object): Object
     return value
 end
 
--- screen_until reads the window until a row contains text.
 local function screen_until(view: tty.Viewport, text: string)
     local updates = assert(view:updates())
     while true do
@@ -59,8 +53,6 @@ local function install_starter(workspace: string)
     harness.settle(author, OVERLAY, workspace, requested, "1")
 end
 
--- close_opened closes the windows opened since before and waits until the
--- node reports each closed, so the desktop holds none when it closes.
 local function close_opened(events: unknown, before: {[string]: boolean})
     local waiting: {[string]: boolean} = {}
     for id in pairs(harness.running()) do
@@ -111,7 +103,6 @@ local function define_tests()
                 approval_id = requested.approval_id}))
             test.eq(granted.status, "granted")
             test.is_true(sessions.listed(session).application_open)
-            -- The agent finds what it can open in the installed inventory.
             local inventory = sessions.structured(sessions.tool_call(session, "components", {operation = "installed"}))
             local offered: Object? = nil
             for _, raw in ipairs(assert(bounds.array(inventory.applications, 256), "installed lists applications")) do
@@ -152,7 +143,6 @@ local function define_tests()
             test.is_true(missing:find("FAILED", 1, true) ~= nil, missing)
 
             view:close()
-            -- Needs you opened on the shown desktop for the access request.
             close_opened(events, before)
             test.neq(call("watch", {}).desktop, desktop)
             assert(desktops.close(desktop))
@@ -169,7 +159,7 @@ local function define_tests()
             test.is_true(scope:evaluate(actor, "process.registry.register", "app.hello:inbox") ~= "allow")
         end)
 
-        -- Runs last: the restart retires every binding the earlier cases hold.
+        -- Runs last: the restart retires the bindings earlier cases hold.
         test.it("keeps the access the person approved for a session when the node restarts it", function()
             local workspace = harness.isolated(OVERLAY .. "-restore")
             local subject = "bs:" .. node() .. ":" .. workspace .. ":restored"

@@ -1,6 +1,4 @@
 -- SPDX-License-Identifier: MIT
--- Concurrency, fencing, crash recovery, authority, and rejection tests for gov
--- slot mutations and reconciliation.
 local test = require("test")
 local fixtures = require("fixtures")
 local funcs = require("funcs")
@@ -96,14 +94,12 @@ local function define_tests()
             assert((artifact.save(art)))
             local rev = assert((admission.admission(art, profile)))
 
-            -- Hold durable lease as an independent writer.
             local lease1, lerr1 = store.acquire_slot(slot, "other_worker", {now_ms = clock, ttl_ms = 5000})
             test.is_nil(lerr1, lerr1 and lerr1.message or "")
             local held = assert(lease1)
             test.eq(held.fence, 1)
             test.is_false(held.recovered)
 
-            -- Every slot writer blocks with BUSY while another process holds the durable lease.
             local p_out, p_err = install.propose({slot = slot, expected_generation = 0, artifact = art.digest, review = rev}, {now_ms = clock})
             test.is_nil(p_out); test.eq(assert(p_err).code, "BUSY")
 
@@ -122,7 +118,6 @@ local function define_tests()
             local ex_out, ex_err = approval.propose({slot = slot, expected_generation = 0, artifact = art.digest, review = rev}, {now_ms = clock})
             test.is_nil(ex_out); test.eq(assert(ex_err).code, "BUSY")
 
-            -- Advance past TTL to simulate crash recovery; fence increments strictly.
             advance(6000)
             local lease2, lerr2 = store.acquire_slot(slot, "recovery_writer", {now_ms = clock, ttl_ms = 5000})
             test.is_nil(lerr2, lerr2 and lerr2.message or "")
@@ -130,13 +125,11 @@ local function define_tests()
             test.eq(next_held.fence, 2)
             test.is_true(next_held.recovered)
 
-            -- Stale holder releasing its expired lease cannot drop the newer holder's lease.
             assert((store.release_slot(held, {now_ms = clock})))
             local ok_f, ferr = store.prove_slot_fence(next_held, nil, {now_ms = clock})
             test.is_true(ok_f, ferr and ferr.message or "")
             assert((store.release_slot(next_held, {now_ms = clock})))
 
-            -- Boot recovery clears abandoned unexpired leases and bumps their fence token.
             local abandoned = assert((store.acquire_slot(slot, "crashed_boot", {ttl_ms = 60000})))
             local ok_boot, boot_err = reconcile.recover_all()
             test.is_true(ok_boot, tostring(boot_err))
@@ -182,7 +175,6 @@ end)
             assert((artifact.save(art2)))
             local rev2 = assert((admission.admission(art2, profile)))
 
-            -- Pause v1 reconcile right before migrate; let v2 supersede after lease expiry.
             local superseded = false
             local stale_out, stale_err = reconcile.reconcile(slot, {
                 now_ms = clock, ttl_ms = 1000,
@@ -199,7 +191,6 @@ end)
             test.is_nil(stale_out)
             test.eq(assert(stale_err).code, "CONFLICT")
 
-            -- Verify v1 migration did not run and v2 overlay stayed intact.
             local db_id = rev2.databases[1].id
             local applied = assert((migrate.applied_ids(db_id)))
             test.eq(#applied, 0)
@@ -233,7 +224,6 @@ end)
             assert((artifact.save(art2)))
             local rev2 = assert((admission.admission(art2, profile)))
 
-            -- Case 1: pause right before final commit so CAS hits CONFLICT; v2 overlay must stay live.
             local replaced = false
             local stale_out, stale_err = reconcile.reconcile(slot, {
                 now_ms = clock, ttl_ms = 1000,
@@ -254,7 +244,6 @@ end)
             test.eq(assert(bounds.object(read_approval(aid1).effect)).state, "canceled")
             test.not_nil(read_approval(aid1).effect_completed_at)
 
-            -- Case 2: pause right before fail_slot clear when v3 fails apply after v4 replaces it.
             local art3 = make_artifact(ns, "3.0.0", "Failing v3", node, {code = "return {main = function() return 3 end}"})
             assert((artifact.save(art3)))
             local rev3 = assert((admission.admission(art3, profile)))
@@ -310,7 +299,6 @@ end)
                 return false, admission.refusal("APPLY_FAILED", owner, "injected clear failure")
             end
 
-            -- Remove must fail closed when clear fails, keep applied_digest, and leave backlog true.
             local rm_out, rm_err = install.choose(
                 {slot = slot, expected_generation = installed.install.generation, operation = "remove"},
                 {clear_overlay = failing_clear})
@@ -322,7 +310,6 @@ end)
             test.not_nil(stuck.problem)
             test.is_true(reconcile.backlog())
 
-            -- Drain retries and converges cleanly once overlay clear succeeds.
             test.is_true(reconcile.drain())
             local cleaned = assert((install.get(slot)))
             test.is_nil(cleaned.wanted_digest)
@@ -330,7 +317,6 @@ end)
             test.is_nil(cleaned.problem)
             test.is_nil((registry.get(ns .. ":app")))
 
-            -- Migration staging cleanup failure must fail closed.
             local db_cap = {{capability = "app.database", parameters = {name = "mclear"}, reason = "Store"}}
             local mig_src = [[
 local mig = require("migration")
@@ -373,7 +359,6 @@ end)
             local installed = approve_outcome(workspace, assert(install.propose({slot = slot, expected_generation = 0, artifact = art.digest, review = rev})))
             test.eq(installed.phase, "installed")
 
-            -- Corrupt persisted review to NULL: reconcile must refuse and clear overlay rather than bypassing review.
             local db = assert((store.open()))
             assert(db:execute("UPDATE gov_install SET review = NULL WHERE workspace = ? AND slot = ?", {workspace, name}))
             db:release()
@@ -382,7 +367,6 @@ end)
             test.eq(assert(missing_out.install.problem).code, "REVIEW_MISSING")
             test.is_nil((registry.get(ns .. ":app")))
 
-            -- Corrupt persisted review to invalid JSON: fail closed with INVALID.
             db = assert((store.open()))
             assert(db:execute("UPDATE gov_install SET review = '{not-json' WHERE workspace = ? AND slot = ?", {workspace, name}))
             db:release()
@@ -391,7 +375,6 @@ end)
             test.eq(assert(bad_json_out.install.problem).code, "INVALID")
             test.is_nil((registry.get(ns .. ":app")))
 
-            -- Mismatched artifact digest in review: fail closed with INVALID.
             local other = make_artifact(ns, "2.0.0", "Other App", node, {code = "return {main = function() return 9 end}"})
             assert((artifact.save(other)))
             local other_rev = assert((admission.admission(other, profile)))
@@ -424,7 +407,6 @@ end)
             local aid = assert(proposed.install.approval_id)
             local gen = proposed.install.generation
 
-            -- Malformed host activation_profiles authority must fail closed.
             local entry = assert(registry.get("bee.gov:activation_profiles"))
             local orig_data = entry.data
             local broken = shallow_copy(orig_data)
@@ -473,7 +455,6 @@ end)
             test.eq(assert(bounds.object(view.effect)).state, "succeeded")
             test.eq(assert(bounds.object(view.effect_result)).digest, art1.digest)
 
-            -- Propose v2 on top of live v1, then deny v2.
             local art2 = make_artifact(ns, "2.0.0", "Denied v2", node, {code = "return {main = function() return 2 end}"})
             assert((artifact.save(art2)))
             local rev2 = assert((admission.admission(art2, profile)))
@@ -482,7 +463,6 @@ end)
             local gen2 = out2.install.generation
             harness.answer(workspace, aid2, "denied")
 
-            -- The refusal itself restores the choice and review of v1 and bumps the generation.
             local restored = assert((install.get(slot)))
             test.eq(restored.wanted_digest, art1.digest)
             test.is_nil(restored.approval_id)
@@ -497,7 +477,6 @@ end)
             test.is_true(admission.review_equal(restored_rev, rev1))
             test.eq(assert(registry.get(ns .. ":app")).meta.application.title, "Live v1")
 
-            -- Boot recovery after simulated restart converges cleanly back to v1 using the restored review.
             local snap = assert(registry.overlay(profile.owner))
             local ch = assert(snap:changes())
             for _, row in ipairs(assert(snap:entries())) do ch:delete(row.id) end
@@ -507,7 +486,6 @@ end)
             test.is_true(ok_boot, tostring(boot_err))
             test.eq(assert(registry.get(ns .. ":app")).meta.application.title, "Live v1")
 
-            -- Fresh slot denial leaves no wanted_digest, no review, and no churn on drain.
             local name_fresh = "freshrej" .. id
             local ns_fresh = "app." .. name_fresh
             local fresh_slot: admission.Slot = {workspace = workspace, name = name_fresh}
@@ -557,7 +535,6 @@ end)
                 now_ms = clock, ttl_ms = 1000,
                 apply_overlay = function(a: artifact.Artifact, r: admission.Review, g: integer, appr: string, wf: Object?): (boolean, admission.Refusal?)
                     checked_during_effect = true
-                    -- Advance well past TTL while slow external apply is actively running.
                     advance(10000)
                     local steal_l, steal_err = store.acquire_slot(slot, "stealer", {now_ms = clock, ttl_ms = 1000})
                     test.is_nil(steal_l)
@@ -572,7 +549,6 @@ end)
                     test.is_nil(fl_out); test.eq(assert(fl_err).code, "BUSY")
                     local rc_out, rc_err = reconcile.reconcile(slot, {now_ms = clock, ttl_ms = 1000})
                     test.is_nil(rc_out); test.eq(assert(rc_err).code, "BUSY")
-                    -- Main DB write transaction is NOT held during external work: another slot can write freely.
                     local other_row, other_err = store.cas_install(other_slot, 0, {follow = true, set_follow = true})
                     test.not_nil(other_row, other_err and other_err.message or "")
                     return materialize.apply(a, r, g, appr, wf)
@@ -584,8 +560,7 @@ end)
             test.eq(assert(installed1).install.applied_digest, art1.digest)
             test.eq(assert(registry.get(ns .. ":app")).meta.application.title, "Slow v1")
 
-            -- Crash mid-effect: expired lease with effect_active=1 resists time-based takeover
-            -- until exclusive startup recovery (recover_all) clears it and bumps the fence.
+            -- An expired lease with effect_active=1 yields only to startup recovery.
             local crashed = assert((store.acquire_slot(slot, "crashed_effect", {now_ms = clock, ttl_ms = 1000})))
             local ok_pin, pin_err = store.prove_slot_fence(crashed, nil, {now_ms = clock, ttl_ms = 1000, effect_active = true})
             test.is_true(ok_pin, pin_err and pin_err.message or "")

@@ -1,4 +1,4 @@
--- MIT. Turn a bounded executable version probe into safe locate facts.
+-- MIT. A bounded version probe as safe locate facts.
 local bounds = require("bounds")
 local M = {}
 

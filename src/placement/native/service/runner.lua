@@ -1,7 +1,5 @@
--- MIT. The runner of an attempt whose child has pipes: one process per
--- attempt that owns the executor handle, pumps bounded output to the bound
--- recipient, accepts acknowledged input, signals on request, and records the
--- exit it observed.
+-- MIT. The piped-child runner: owns the executor handle, pumps bounded output to
+-- the recipient, takes acknowledged input, signals and records the exit.
 local process = require("process")
 local channel = require("channel")
 local time = require("time")
@@ -21,8 +19,7 @@ local reasons = require("reasons")
 type Stream = "stdout" | "stderr"
 type Chunk = {stream: Stream, data: string?, eof: boolean}
 type Pending = {sequence: integer, stream: Stream, data: string?, eof: boolean, bytes: integer, truncated: boolean?}
--- adopt places this runner under the runner service, which cancels it when
--- the node stops, before the attempt is claimed.
+-- Placed under the runner service, which cancels it at node stop, before claiming.
 local function adopt(events: channel.Channel<process.Event>, attempt_id: string): string?
     local owner = process.registry.lookup(resources.RUNNERS, process.registry.LOCAL)
     if not owner or not process.monitor(owner) then return "the runner service is not running" end
@@ -49,7 +46,6 @@ local function adopt(events: channel.Channel<process.Event>, attempt_id: string)
     process.unmonitor(owner)
     return refusal
 end
--- supervise takes a claimed attempt to its end.
 local function supervise(run: runs.Run, events: channel.Channel<process.Event>, controls: channel.Channel<process.Message>, executor: executors.Executor,
     starter: string, reply_topic: string, expected_binding: string?, materialization_key: string?)
     local attempt_id, db, spec = run.attempt_id, run.db, run.spec
@@ -70,10 +66,9 @@ local function supervise(run: runs.Run, events: channel.Channel<process.Event>, 
     local refused = runs.launch(run, expected_binding, materialization_key, false, function(ready: executors.Ready): runs.Opened
         local options = ready.options
         local created = ready.runtime:exec(quote.line(ready.argv), {work_dir = options.work_dir, env = options.env, mounts = options.mounts, process_group = options.process_group})
-        -- The executor's own text is not recorded: it may quote the command
-        -- or the environment it refused.
+        -- Executor text may quote the command or environment.
         if not created then return {refused = "executor refused the command", absent = true} end
-        -- A host process gives its pipes before it starts, a container after.
+        -- A host process gives pipes before start, a container after.
         local host = executor.kind == "native"
         if host then stdout, stderr = created:stdout_stream(), created:stderr_stream() end
         local started, start_error = created:start()
@@ -100,9 +95,8 @@ local function supervise(run: runs.Run, events: channel.Channel<process.Event>, 
         stdin_closed = true
         note("stdin.materialized", "initial input supplied through an admitted source with EOF")
     elseif input then
-        -- The complete initial input goes first, then stdin is closed once
-        -- for a launch that reads until end of file; each step leaves
-        -- evidence so accepted input, closure and uncertainty stay distinct.
+        -- Initial input first, then stdin closes for read-until-EOF launches; each step
+        -- leaves evidence.
         local accepted = proc:write_stdin(input)
         if accepted then note("stdin.accepted", tostring(#input) .. " bytes of initial input") else note("stdin.uncertain", "initial input write failed") end
         if accepted and spec.launch.stdin_eof == true then
@@ -114,9 +108,7 @@ local function supervise(run: runs.Run, events: channel.Channel<process.Event>, 
             end
         end
     end
-    -- Pumps hand chunks to the loop through a small channel; a full channel
-    -- blocks the pump, and a blocked pump blocks the child. The exit is
-    -- learned independently from the runtime's done channel.
+    -- Full channels block pumps and so the child; exit arrives on the done channel.
     local chunks: channel.Channel<Chunk> = channel.new(4)
     local function pump(name: Stream, stream)
         coroutine.spawn(function()
@@ -131,8 +123,7 @@ local function supervise(run: runs.Run, events: channel.Channel<process.Event>, 
     pump("stdout", stdout)
     pump("stderr", stderr)
     local exits = assert(proc:done())
-    -- The recipient is watched: a carrier that dies while the child lives
-    -- has its binding retired here, independently of any replacement.
+    -- A carrier that dies with a live child has its binding retired here.
     if recipient then
         process.send(recipient, protocol.TOPIC_ATTACHED, {attempt_id = attempt_id, generation = generation})
     end
@@ -141,9 +132,7 @@ local function supervise(run: runs.Run, events: channel.Channel<process.Event>, 
     local next_sequence = 1
     local sent_through = 0
     local consumed_through = 0
-    -- Pipe reads can be much smaller than the requested read size. A short
-    -- coalescing window keeps line-oriented providers from turning each
-    -- flushed JSON line into a separate durable carrier commit.
+    -- A short coalescing window batches line-oriented reads into fewer commits.
     local coalesce_timer = time.after("1ms")
     local coalesce_armed = false
     local buffered = output_buffer.new()
@@ -178,14 +167,10 @@ local function supervise(run: runs.Run, events: channel.Channel<process.Event>, 
     local kill_timer = time.after("1ms")
     local kill_armed = false
     local kill_why = ""
-    -- Unacknowledged output outlives the child only for the retention
-    -- deadline; past it the loss is recorded, never mistaken for consumption.
+    -- Unacknowledged output is retained until the deadline, then recorded lost.
     local retain_timer = time.after("1ms")
     local retain_armed = false
-    -- An independently observed exit while descendants hold the pipes open
-    -- drains for a bounded time, then the streams are closed and the drain
-    -- is recorded. Time spent with pipe reads paused by spool backpressure
-    -- does not consume this drain budget; retention still bounds that wait.
+    -- An exit with pipes held open drains for a bounded time, excluding paused reads.
     local drain_point = {attempt_id = attempt_id, environment = spec.environment}
     local function drain_now(): time.Time
         return seam.now("bee.placement.native.service.runner.drain_clock", drain_point)
@@ -195,9 +180,7 @@ local function supervise(run: runs.Run, events: channel.Channel<process.Event>, 
     local drain_expired = false
     local drain_remaining = spec.timeouts.drain_ms
     local drain_started = drain_now()
-    -- A lost carrier's binding outlives it only for the takeover grace: a
-    -- replacement that attaches under a newer generation inherits it, and
-    -- nothing else keeps it alive.
+    -- A lost carrier's binding lasts the takeover grace for a replacement.
     local takeover_timer = time.after("1ms")
     local takeover_armed = false
     local lost_generation = 0
@@ -242,8 +225,8 @@ local function supervise(run: runs.Run, events: channel.Channel<process.Event>, 
         local kept: {Pending} = {}
         spooled = 0
         for _, item in ipairs(pending) do
-            -- A takeover replays acknowledged EOF markers because the carrier
-            -- checkpoint records complete output, not individual stream ends.
+            -- A takeover replays acknowledged EOF markers, as checkpoints record only complete
+            -- output.
             if item.sequence > through or item.eof then
                 kept[#kept + 1] = item
                 spooled = spooled + item.bytes
@@ -351,8 +334,7 @@ local function supervise(run: runs.Run, events: channel.Channel<process.Event>, 
             local detail = exit_code and ("exit code " .. tostring(exit_code)) or ("wait returned no code: " .. tostring(outcome.error))
             service.finish_child(db, attempt_id, {exit_code = exit_code, exit_source = "runner"}, detail, stop_requested)
             service.wake_supervision(db, attempt_id, executor.kind)
-            -- The child's end seals intake; the carrier drains what was
-            -- accepted and revokes when it closes.
+            -- Child exit seals intake; the carrier drains and revokes.
             runs.end_binding(run, "seal", "child exited")
             kill_armed = false
             if recipient then report_exit(recipient) end
@@ -364,7 +346,7 @@ local function supervise(run: runs.Run, events: channel.Channel<process.Event>, 
             local sender = tostring(message:from())
             local asked = bounds.object(message:payload():data())
             local data = runs.control(run, message, status)
-            -- The bound carrier may ask only whether its pending write was seen.
+            -- The bound carrier may only ask whether its pending write was seen.
             if recipient ~= nil and sender == recipient and asked and asked.command == "write_status" and type(asked.write_id) == "string" then
                 process.send(sender, protocol.TOPIC_WRITE_STATUS, {attempt_id = attempt_id, generation = generation, write_id = asked.write_id,
                     status = remembered_set[asked.write_id] and "accepted" or "unknown"})
@@ -391,7 +373,7 @@ local function supervise(run: runs.Run, events: channel.Channel<process.Event>, 
                             generation = next_generation
                             run.generation = generation
                             recipient = data.recipient
-                            -- Installation and its durable evidence precede both acknowledgements.
+                            -- Installation and evidence precede both acknowledgements.
                             note("attach.fenced", "runner installed generation " .. tostring(generation))
                             installed = true
                             process.send(recipient, protocol.TOPIC_ATTACHED, {attempt_id = attempt_id, generation = generation})
@@ -411,14 +393,12 @@ local function supervise(run: runs.Run, events: channel.Channel<process.Event>, 
                     else
                         refusal_reason = "generation is not newer than the attached generation"
                     end
-                    -- The fence answer goes to the service that asked: from here on
-                    -- only the named generation writes or acknowledges.
+                    -- From the fence answer on, only the named generation writes or acknowledges.
                     seam.hold("bee.placement.native.service.runner.attach_installed", {environment = spec.environment})
                     process.send(sender, protocol.TOPIC_FENCED, {attempt_id = attempt_id, generation = next_generation,
                         fenced = installed, refused = not installed, reason = refusal_reason})
                 elseif data.command == "close_stdin" and data.attempt_id == attempt_id and type(data.probe) == "string" then
-                    -- The owner ends a settled session by closing stdin; the
-                    -- fact is recorded apart from input acceptance and exit.
+                    -- Stdin closure is recorded apart from input acceptance and exit.
                     local closed_now = false
                     local reason: string? = nil
                     if stdin_closed then
@@ -445,8 +425,7 @@ local function supervise(run: runs.Run, events: channel.Channel<process.Event>, 
             local sender = tostring(message:from())
             if type(data) == "table" and type(data.write_id) == "string" and type(data.data) == "string" then
                 local write_id = data.write_id
-                -- The answer names the requester's generation so a fenced sender
-                -- can record its refusal; the runner's own generation decides.
+                -- The answer names the requester's generation; the runner's decides.
                 local asked: integer = generation
                 if type(data.generation) == "number" then asked = math.floor(data.generation) end
                 local reply = {attempt_id = attempt_id, generation = asked, write_id = write_id, accepted = false, reason = nil}
@@ -461,8 +440,7 @@ local function supervise(run: runs.Run, events: channel.Channel<process.Event>, 
                 elseif spec.launch.stdin_eof == true or stdin_closed then
                     reply.reason = "stdin is closed after its input"
                 elseif (store.row(db, attempt_id) or {}).execution_state ~= "running" then
-                    -- A requested stop is committed before its control message
-                    -- arrives; from then on nothing more is written.
+                    -- A requested stop is committed before its message, so writes end.
                     reply.reason = "the attempt is stopping"
                 else
                     local written, write_error = proc:write_stdin(data.data)
@@ -494,10 +472,8 @@ local function supervise(run: runs.Run, events: channel.Channel<process.Event>, 
                 if not exited then request_stop("forced", 0, "runner cancelled") end
                 runs.end_binding(run, "revoke", "runner cancelled")
             elseif event.kind == process.event.EXIT and recipient ~= nil and tostring(event.from) == recipient then
-                -- A carrier that returns has closed the attempt; one that ends
-                -- in an error, a crash or a termination, is lost, whether or
-                -- not the child has exited, so the order in which the runner
-                -- observes the two exits decides nothing.
+                -- A returning carrier closed the attempt; one ending in error or termination is
+                -- lost, whatever the child's state.
                 local result: unknown = event.result
                 local closed = type(result) == "table" and (result).error == nil
                 if run.binding and not takeover_armed and not closed then
@@ -513,7 +489,7 @@ local function supervise(run: runs.Run, events: channel.Channel<process.Event>, 
             takeover_armed = false
             runs.end_binding(run, "revoke", "carrier lost under generation " .. tostring(lost_generation) .. "; no takeover within " .. tostring(protocol.TAKEOVER_GRACE_MS) .. " ms")
         end
-        -- A cancelled runner has sent what its child wrote and waits for nobody.
+        -- A cancelled runner has sent its output and waits for nobody.
         if exited and eof_seen >= 2 and (cancelled or unacknowledged() == 0) then break end
         if exited and (eof_seen >= 2 or spooled >= protocol.MAX_SPOOL_BYTES) and not retain_armed then
             retain_timer = seam.after("bee.placement.native.service.runner.retention", tostring(spec.timeouts.retain_ms) .. "ms", {attempt_id = attempt_id, environment = spec.environment})
@@ -538,8 +514,7 @@ local function supervise(run: runs.Run, events: channel.Channel<process.Event>, 
             end
         end
     end
-    -- Supervision removes what an ended attempt leaves only once no runner is
-    -- named, and its last wake comes with the end of the run.
+    -- Supervision cleans up once no runner is named, on the last wake.
     store.transition(db, attempt_id, {change = "release", evidence = {kind = "runner.finished", detail = "pending chunks " .. tostring(unacknowledged()) .. ", consumed through " .. tostring(consumed_through)}})
     runs.finish(run, false)
 end

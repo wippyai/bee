@@ -25,8 +25,7 @@ local function failure(code: string, message: string, value: unknown?): Result
 end
 
 local function clean(result: Result): Result
-    -- The generic sync envelope contains owner/feed authority. Never pass it
-    -- through this public, profile-shaped boundary on an error path.
+    -- Keeps the sync envelope's owner authority out of the public profile reply.
     if result.ok then return result end
     return failure(result.code or "INTERNAL", result.message or "profile operation failed")
 end
@@ -49,9 +48,7 @@ local function open(node: string): (sync.Store?, string?)
     return sync.open({owner = node, event_capacity = 128, receipt_capacity = 1024})
 end
 
--- diagnose words why a stored value cannot be used. One in the current schema
--- is a draft the person repairs; one of another revision is only removed and
--- created again.
+-- A current-schema draft can be repaired; another revision is removed and recreated.
 local function diagnose(value: unknown, problem: string): {[string]: unknown}
     local stored = bounds.object(value)
     local reason = problem:sub(1, 512)
@@ -116,8 +113,6 @@ local function get(store: sync.Store, tx: sql.Transaction, input: Request, feed_
     return transaction.success(value, false)
 end
 
--- every visits each projection of the workspace feed in key order and
--- returns the feed cursor, or the failure that stopped the walk.
 local function every(store: sync.Store, tx: sql.Transaction, input: Request, feed_name: string, visit: (Stored) -> ()): (integer?, Result?)
     local cursor: integer? = nil
     local after: string? = nil
@@ -233,7 +228,7 @@ local function put(store: sync.Store, tx: sql.Transaction, input: Request, node:
         approving, authorization_error = authority.authorize(tx, input.workspace_id, profile)
         if authorization_error then return failure("DENIED", authorization_error) end
     end
-    -- A stored value of another revision is never overwritten.
+    -- A stored value of another revision is preserved.
     local existing = store:projection_in(tx, feed_name, input.profile_id)
     if not existing.ok then return clean(existing) end
     if existing.value ~= nil then
@@ -272,10 +267,8 @@ local function put(store: sync.Store, tx: sql.Transaction, input: Request, node:
 end
 
 local function remove(store: sync.Store, tx: sql.Transaction, input: Request, node: string, actor: string, feed_name: string): Result
-    -- Keep this read and append in the same transaction. For an existing row,
-    -- append_in checks receipts before CAS, allowing an old remove to replay
-    -- after a later edit. A fresh remove of a tombstone is refused before it
-    -- could append another tombstone.
+    -- Read and append share a transaction, so append_in's receipts precede CAS and an
+    -- old remove replays; a fresh remove of a tombstone is refused.
     local current_result = store:projection_in(tx, feed_name, input.profile_id)
     if not current_result.ok then return clean(current_result) end
     if current_result.value == nil then return failure("NOT_FOUND", "profile does not exist") end

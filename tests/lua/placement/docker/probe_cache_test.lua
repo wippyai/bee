@@ -1,5 +1,4 @@
 -- SPDX-License-Identifier: MIT
--- A runtime help probe depends only on the immutable image and its arguments.
 local test = require("test")
 local sql = require("sql")
 local runtime_probe = require("runtime_probe")

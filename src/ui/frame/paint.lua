@@ -1,29 +1,21 @@
--- MIT. The frame painter behind bee.ui:frame: one header, tabs, one action
--- and key-hint footer, scrolling rows, layout regions, documents, cards and an
--- empty or error state, all drawn from semantic appearance roles. Pure: it
--- paints one canvas and records hit rectangles. The lists and the overlay in
--- this namespace draw on its painter.
+-- MIT. The frame painter of bee.ui:frame: header, tabs, footer, rows, regions,
+-- documents, cards and empty states from semantic roles. Pure; records hits.
 --
--- Anatomy: header, optional tabs, work and one footer with actions and hints.
+-- Anatomy: header, optional tabs, work and one footer.
 local tty = require("tty")
 local appearance = require("appearance")
 local M = {}
 local RESET = "\27[0m"
 local ELLIPSIS = "…"
 local MARKER = "›"
--- MARKER is the glyph in column 1 that marks a selected row.
 M.MARKER = MARKER
 
 type Hit = {kind: string, index: integer, key: string, x: integer, y: integer, width: integer, height: integer}
--- A button with a key is drawn as "Key Label"; primary marks the one filled
--- action, active a selected toggle. Disabled buttons stay visible and have no hit.
--- tab marks a tab of the screen's tab row.
+-- Buttons with a key draw "Key Label"; primary is filled, disabled ones have no hit.
 type Button = {kind: string, label: string, enabled: boolean, primary: boolean?, active: boolean?, key: string?, more: boolean?, tab: boolean?}
 type Tab = {kind: string, label: string, short: string?}
 type Hint = {key: string, verb: string}
--- The actions one row offers; selected marks the row Shift+F10 opens.
--- select is the target kind a right click presses to select the row
--- (default kind), for rows whose own press also activates them.
+-- select is the kind a right click presses to select the row.
 type RowActions = {kind: string, index: integer, key: string, actions: {Button}, selected: boolean?, select: string?}
 type Controls = {buttons: {Button}, overflow: {Button}, hints: {Hint}, status: string?, rows: {RowActions}}
 type Bar = {x: integer, buttons: {Button}}
@@ -32,24 +24,22 @@ type View = {rows: {string}, hits: {Hit}, controls: Controls?}
 
 type Window = {offset: integer, capacity: integer}
 type ListCard = {glyph: string, title: string, requester: string, summary: string, meta: string}
--- A cell rectangle: x and y are one-based, width and height may be zero.
+-- One-based; width and height may be zero.
 type Rect = {x: integer, y: integer, width: integer, height: integer}
--- The rows of the canonical anatomy; tabs and actions are 0 when absent.
+-- tabs and actions are 0 when absent.
 type Layout = {size: string, tabs: integer, work: Rect, actions: integer, footer: integer}
--- One toast notification, drawn in role's color (default accent).
 type Toast = {text: string, role: string?}
 
 local function maximum(a: integer, b: integer): integer if a > b then return a end; return b end
 local function minimum(a: integer, b: integer): integer if a < b then return a end; return b end
 
--- Replaces control characters and truncates to a display width with an ellipsis.
+-- Strips control characters and truncates with an ellipsis.
 function M.fit(value: string, room: integer): string
     if room <= 0 then return "" end
     local clean = value:gsub("[%z\1-\31\127]", " ")
     return tty.text.truncate(clean, room, ELLIPSIS)
 end
 
--- Pads a fitted value to exactly room cells, aligned left or right.
 function M.pad(value: string, room: integer, align: string?): string
     local fitted = M.fit(value, room)
     local gap = string.rep(" ", maximum(0, room - tty.text.width(fitted)))
@@ -57,8 +47,7 @@ function M.pad(value: string, room: integer, align: string?): string
     return fitted .. gap
 end
 
--- tagged is a row's text with a tag aligned to the right edge of width cells;
--- the text gives way when both do not fit.
+-- Right-aligns a tag; the text gives way.
 function M.tagged(width: integer, value: string, tag: string): string
     local room = maximum(0, width - 3)
     if tag == "" then return M.fit(value, room) end
@@ -67,7 +56,6 @@ function M.tagged(width: integer, value: string, tag: string): string
     return M.pad(value, text_room) .. "  " .. tag_text
 end
 
--- A painter over a canvas cleared to the theme's surface, with no hits yet.
 function M.new(width: integer, height: integer, preferences: appearance.Preferences): Painter
     local theme = preferences.theme
     local canvas = tty.canvas(maximum(1, width), maximum(1, height))
@@ -77,7 +65,6 @@ function M.new(width: integer, height: integer, preferences: appearance.Preferen
     return {width = width, height = height, theme = theme, canvas = canvas, hits = {}, controls = controls, bars = bars}
 end
 
--- The painted rows, ready for output:present.
 function M.rows(painter: Painter, background: string?): {string}
     for y, bar in pairs(painter.bars) do M.actions(painter, y, bar.buttons, bar.x) end
     painter.bars = {}
@@ -91,7 +78,7 @@ function M.rows(painter: Painter, background: string?): {string}
     return rows
 end
 
--- Draws value at (x, y) within room cells and returns the drawn width.
+-- Returns the drawn width.
 function M.put(painter: Painter, x: integer, y: integer, value: string, room: integer, fg: string?, bg: string?): integer
     if y < 1 or y > painter.height or x < 1 or x > painter.width then return 0 end
     local size = minimum(room, painter.width - x + 1)
@@ -104,8 +91,7 @@ function M.put(painter: Painter, x: integer, y: integer, value: string, room: in
     return drawn
 end
 
--- Draws a decorative value (a pattern, a swatch or a border run) clipped to
--- room cells with no ellipsis; text a reader needs uses put.
+-- Clips decorative values without ellipsis.
 function M.clip(painter: Painter, x: integer, y: integer, value: string, room: integer, fg: string?, bg: string?): integer
     if y < 1 or y > painter.height or x < 1 or x > painter.width then return 0 end
     local size = minimum(room, painter.width - x + 1)
@@ -118,33 +104,30 @@ function M.clip(painter: Painter, x: integer, y: integer, value: string, room: i
     return drawn
 end
 
--- Clears row y to the surface, or to bg.
 function M.fill(painter: Painter, y: integer, bg: string?)
     if y < 1 or y > painter.height or painter.width < 1 then return end
     local theme = painter.theme
     painter.canvas:put(1, y, appearance.style(theme.text, bg or theme.surface) .. string.rep(" ", painter.width) .. RESET, painter.width)
 end
 
--- One content row: one blank cell at each edge, text from column 2.
+-- One blank cell at each edge.
 function M.line(painter: Painter, y: integer, value: string, fg: string?, bg: string?)
     M.fill(painter, y, bg)
     M.put(painter, 2, y, value, painter.width - 2, fg, bg)
 end
 
--- A full-width separator in the border role.
 function M.rule(painter: Painter, y: integer)
     if y < 1 or y > painter.height then return end
     M.put(painter, 1, y, string.rep("─", painter.width), painter.width, painter.theme.border)
 end
 
--- Records a target clipped to the canvas; targets outside it are dropped.
+-- Clipped to the canvas; outside targets drop.
 function M.add_hit(painter: Painter, kind: string, index: integer, key: string, x: integer, y: integer, width: integer, height: integer)
     if width <= 0 or height <= 0 or x < 1 or y < 1 or x > painter.width or y > painter.height then return end
     painter.hits[#painter.hits + 1] = {kind = kind, index = index, key = key, x = x, y = y,
         width = minimum(width, painter.width - x + 1), height = minimum(height, painter.height - y + 1)}
 end
 
--- The first recorded target containing the cell (x, y), if any.
 function M.hit(hits: {Hit}, x: integer, y: integer): Hit?
     for _, item in ipairs(hits) do
         if x >= item.x and x < item.x + item.width and y >= item.y and y < item.y + item.height then return item end
@@ -152,9 +135,7 @@ function M.hit(hits: {Hit}, x: integer, y: integer): Hit?
     return nil
 end
 
--- Row 1: the uppercase identity at the left and an optional muted live summary
--- aligned right. The summary never overlaps the title; it is truncated first
--- and omitted when fewer than four cells remain.
+-- Uppercase title with a right summary that truncates or drops first.
 function M.header(painter: Painter, title: string, summary: string?)
     M.line(painter, 1, title, painter.theme.text)
     if not summary or summary == "" then return end
@@ -166,14 +147,12 @@ function M.header(painter: Painter, title: string, summary: string?)
     M.put(painter, painter.width - size, 1, shown, size, painter.theme.muted)
 end
 
--- A tab row. Inactive labels switch to their short form when the full set
--- does not fit. Returns the column after the last drawn tab.
+-- Short labels when needed; returns the next column.
 function M.tabs(painter: Painter, y: integer, tabs: {Tab}, selected: string): integer
     for _, tab in ipairs(tabs) do
         painter.controls.buttons[#painter.controls.buttons + 1] = {kind = tab.kind, label = tab.label, enabled = true, tab = true}
     end
-    -- The active tab keeps its full label and inactive tabs that do not
-    -- fit are left out, so the pane shown stays named at any width.
+    -- Inactive tabs that overflow are dropped.
     local full = 1
     for _, tab in ipairs(tabs) do full = full + tty.text.width(" " .. tab.label .. " ") + 1 end
     local compact = full > painter.width
@@ -217,7 +196,7 @@ local function draw_button(painter: Painter, x: integer, y: integer, button: But
     return x + size + 1
 end
 
--- Declares one button in a row; rows() paints the row with shared overflow.
+-- rows() paints with shared overflow.
 function M.button(painter: Painter, x: integer, y: integer, button: Button): integer
     local bar = painter.bars[y]
     if not bar then bar = {x = x, buttons = {}}; painter.bars[y] = bar end
@@ -225,12 +204,10 @@ function M.button(painter: Painter, x: integer, y: integer, button: Button): int
     return x + tty.text.width(" " .. (button.key and (button.key .. " ") or "") .. button.label .. " ") + 1
 end
 
--- The screen's declared buttons, overflow and complete key hints.
 function M.controls(painter: Painter): Controls
     return painter.controls
 end
 
--- The painted screen with its targets and controls.
 function M.view(painter: Painter): View
     return {rows = M.rows(painter), hits = painter.hits, controls = painter.controls}
 end
@@ -239,7 +216,7 @@ local function button_width(button: Button): integer
     return tty.text.width(" " .. (button.key and (button.key .. " ") or "") .. button.label .. " ") + 1
 end
 
--- Primary actions keep their place in a crowded bar; the rest remain in More.
+-- Primary actions stay; others move to More.
 function M.actions(painter: Painter, y: integer, buttons: {Button}, x: integer?): integer
     local column = x or 2
     local total = 0
@@ -281,7 +258,7 @@ function M.actions(painter: Painter, y: integer, buttons: {Button}, x: integer?)
     return column
 end
 
--- Canonical key-hint text: "↑↓ select · Enter open · Esc close".
+-- Canonical "↑↓ select · Enter open".
 function M.hints(hints: {Hint}): string
     local parts: {string} = {}
     for _, hint in ipairs(hints) do parts[#parts + 1] = hint.key .. " " .. hint.verb end
@@ -333,8 +310,7 @@ function M.footer(painter: Painter, status: string, hints: string, more: string?
     if status ~= "" then M.line(painter, y - 1, status, painter.theme.muted) end
 end
 
--- The visible window of a scrolling list of count rows in capacity slots,
--- keeping the selected index (0 for none) visible.
+-- Keeps selected (0 for none) visible.
 function M.window(count: integer, capacity: integer, selected: integer, offset: integer): Window
     local slots = maximum(0, capacity)
     local last = maximum(0, count - slots)
@@ -346,11 +322,8 @@ function M.window(count: integer, capacity: integer, selected: integer, offset: 
     return {offset = maximum(0, minimum(last, value)), capacity = slots}
 end
 
--- A whole-row target. Selection keeps its text, uses the accent pair and marks
--- column 1 with "›" so focus is visible without color. Unfocused selection
--- (another pane owns focus) keeps the marker in accent on the surface. span
--- extends the target over the item's following rows.
--- One row confined to area's columns, with the marker column before it.
+-- A whole-row target with a › marker; unfocused selection keeps it in accent.
+-- One row within area's columns.
 function M.band(painter: Painter, area: Rect, y: integer, value: string, fg: string?, bg: string?)
     if y < 1 or y > painter.height or area.width <= 0 then return end
     local theme = painter.theme
@@ -415,9 +388,8 @@ function M.list_card(painter: Painter, y: integer, height: integer, value: ListC
     M.add_hit(painter, kind, index, key, 1, y, painter.width, height)
 end
 
--- The size class of a canvas: "narrow" below 80x24, "compact" from 80x24,
--- "standard" from 120x36 and "wide" from 160x48. Both dimensions must reach a
--- class; layouts change only at these breakpoints.
+-- Sizes: narrow below 80x24, compact, standard from 120x36, wide from 160x48,
+-- both dimensions required.
 function M.size(width: integer, height: integer): string
     if width >= 160 and height >= 48 then return "wide" end
     if width >= 120 and height >= 36 then return "standard" end
@@ -425,11 +397,7 @@ function M.size(width: integer, height: integer): string
     return "narrow"
 end
 
--- The canonical anatomy for this canvas: header on row 1, tabs on row 2 when
--- requested and the canvas has at least 6 rows, one blank row, the work area
--- from column 2 to the column before the last, the action bar on the
--- final row when requested and the canvas has at least 6 rows, and the
--- footer on the final row when the canvas has at least 2 rows.
+-- Header row 1, tabs row 2 and actions when 6+ rows, a blank row, work, footer.
 function M.layout(painter: Painter, tabs: boolean, actions: boolean): Layout
     local height = painter.height
     local roomy = height >= 6
@@ -462,9 +430,7 @@ local function spans(total: integer, sizes: {integer}, gap: integer): {integer}
     return result
 end
 
--- Splits a rectangle into columns left to right. A size of 0 is flexible and
--- shares the remaining width; gap (default 2) separates the columns. Columns
--- that do not fit keep their position with a clipped width.
+-- Columns left to right; 0 is flexible; gap default 2.
 function M.split(rect: Rect, sizes: {integer}, gap: integer?): {Rect}
     local space = gap or 2
     local result: {Rect} = {}
@@ -477,7 +443,7 @@ function M.split(rect: Rect, sizes: {integer}, gap: integer?): {Rect}
     return result
 end
 
--- Splits a rectangle into rows top to bottom, like split; gap defaults to 1.
+-- Like split in rows; gap default 1.
 function M.stack(rect: Rect, sizes: {integer}, gap: integer?): {Rect}
     local space = gap or 1
     local result: {Rect} = {}
@@ -490,9 +456,7 @@ function M.stack(rect: Rect, sizes: {integer}, gap: integer?): {Rect}
     return result
 end
 
--- A dashboard grid of columns by rows equal cells in reading order, two cells
--- between columns and one row between rows. Leftover cells go to the first
--- columns and rows.
+-- Equal cells, two columns apart and one row apart.
 function M.grid(rect: Rect, columns: integer, rows: integer): {Rect}
     local widths: {integer} = {}
     for index = 1, maximum(1, columns) do widths[index] = 0 end
@@ -505,10 +469,7 @@ function M.grid(rect: Rect, columns: integer, rows: integer): {Rect}
     return result
 end
 
--- A section heading on row y: the uppercase title in accent and an optional
--- muted summary aligned right, within area's columns (default the content
--- columns). The summary is truncated first and omitted when fewer than four
--- cells remain.
+-- Uppercase accent title with a right summary that truncates first.
 function M.section(painter: Painter, y: integer, title: string, summary: string?, area: Rect?)
     local x = area and area.x or 2
     local room = area and area.width or painter.width - 2
@@ -524,20 +485,16 @@ function M.section(painter: Painter, y: integer, title: string, summary: string?
     M.put(painter, x + room - size, y, shown, size, painter.theme.muted)
 end
 
--- A titled panel without a border: a section heading at the top of rect and
--- the returned rectangle below it for the panel's content.
+-- Borderless panel; returns the content rect.
 function M.panel(painter: Painter, rect: Rect, title: string, summary: string?): Rect
     if rect.width <= 0 or rect.height <= 0 then return {x = rect.x, y = rect.y, width = 0, height = 0} end
     M.section(painter, rect.y, title, summary, rect)
     return {x = rect.x, y = rect.y + 1, width = rect.width, height = rect.height - 1}
 end
 
--- One document line: a section heading with an optional summary, a field
--- (label, then value), a text line (value only) or a gap (neither). role and
--- label_role name appearance roles.
+-- A heading, a label-value field, a text line or a gap.
 type Line = {heading: string?, summary: string?, label: string?, value: string?, role: string?, label_role: string?}
 
--- Splits value into pieces of at most room display cells.
 local function pieces(value: string, room: integer): {string}
     local parts: {string} = {}
     local remaining = value:gsub("[%z\1-\31\127]", " ")
@@ -551,12 +508,9 @@ local function pieces(value: string, room: integer): {string}
     return parts
 end
 
--- Lines under a document's headings are indented by this many cells.
 local INDENT = 2
 
--- The lines of a document laid out for width: a field's value wraps under
--- its value column, or under its label indented by two cells when the value
--- column would be narrower than eight cells; a text line wraps within width.
+-- Wraps values under their column, or under the label when narrow.
 function M.flow(lines: {Line}, width: integer, label_width: integer): {Line}
     local laid: {Line} = {}
     local room = maximum(1, width - INDENT)
@@ -582,10 +536,7 @@ function M.flow(lines: {Line}, width: integer, label_width: integer): {Line}
     return laid
 end
 
--- A sectioned document between rows first and last, from offset: headings as
--- sections and, indented under them, fields as a muted label padded to
--- label_width then the value in role (default text), text lines in role and
--- gaps. area confines it to a region's columns. Returns the visible window.
+-- Sections with indented fields, text and gaps from offset.
 function M.document(painter: Painter, first: integer, last: integer, lines: {Line}, offset: integer, label_width: integer, area: Rect?): Window
     if last < first then return {offset = 0, capacity = 0} end
     local window = M.window(#lines, last - first + 1, 0, offset)
@@ -607,9 +558,7 @@ function M.document(painter: Painter, first: integer, last: integer, lines: {Lin
     return window
 end
 
--- A selectable dashboard card: a panel titled title whose whole rectangle is a
--- hit of kind at index, with the selection marker in column rect.x - 1 when
--- selected. Returns the panel's content rectangle.
+-- A panel that is one hit of kind at index; returns the content rect.
 function M.card(painter: Painter, rect: Rect, kind: string, index: integer, title: string, selected: boolean): Rect
     if rect.width <= 0 or rect.height <= 0 then return {x = rect.x, y = rect.y, width = 0, height = 0} end
     local inner = M.panel(painter, rect, title, selected and "selected" or nil)
@@ -618,9 +567,7 @@ function M.card(painter: Painter, rect: Rect, kind: string, index: integer, titl
     return inner
 end
 
--- Lays count cards in rect and calls draw(cell, index) for each: a grid of two
--- columns on compact canvases, of two (four or more cards) or count columns on
--- larger ones, and only the selected card, filling rect, on narrow canvases.
+-- Two columns on compact, more on larger canvases; narrow shows the selected card.
 function M.cards(painter: Painter, rect: Rect, count: integer, selected: integer, draw: (Rect, integer) -> ())
     if rect.width <= 0 or rect.height <= 0 or count < 1 then return end
     local size = M.size(painter.width, painter.height)
@@ -633,9 +580,7 @@ function M.cards(painter: Painter, rect: Rect, count: integer, selected: integer
     for index = 1, minimum(count, #cells) do draw(cells[index], index) end
 end
 
--- Splits rect into a list pane and a detail pane on canvases of at least 100
--- columns by 24 rows (list 60 columns, detail the rest); otherwise the list
--- fills rect and the detail is nil.
+-- List of 60 columns and detail from 100x24; else the list fills rect.
 function M.master_detail(painter: Painter, rect: Rect): (Rect, Rect?)
     if painter.width >= 100 and painter.height >= 24 then
         local panes = M.split(rect, {60, 0}, 2)
@@ -644,9 +589,7 @@ function M.master_detail(painter: Painter, rect: Rect): (Rect, Rect?)
     return rect, nil
 end
 
--- One form field on row y: the muted label padded to label_width, then the
--- value. The selected field takes the row selection and its target; an error
--- replaces the value's trailing room in the error role after " · ".
+-- Label and value; an error trails in error role.
 function M.field(painter: Painter, y: integer, label: string, value: string, label_width: integer, selected: boolean, index: integer, error_text: string?)
     local text = M.pad(label, label_width) .. "  " .. value
     M.row(painter, y, text, selected, "field", index, "")
@@ -658,9 +601,7 @@ function M.field(painter: Painter, y: integer, label: string, value: string, lab
     end
 end
 
--- A wizard step strip on row y: "1 Source › 2 Review › 3 Deliver". The current
--- step uses the accent pair, finished steps carry "✓" and later steps are muted.
--- On a narrow row only the current step shows, as "Step 2/3 Review".
+-- Numbered steps with ✓; narrow rows show "Step 2/3 Review".
 function M.steps(painter: Painter, y: integer, labels: {string}, current: integer)
     M.fill(painter, y)
     local parts: {string} = {}
@@ -685,9 +626,7 @@ function M.steps(painter: Painter, y: integer, labels: {string}, current: intege
     end
 end
 
--- An empty, loading or failure state: what is absent or wrong on row y and the
--- next useful action on the row below it. Inside a panel, area bounds both
--- rows to the panel's columns and leaves the rest of the rows untouched.
+-- What is wrong and the next action, within area.
 function M.empty(painter: Painter, y: integer, title: string, action: string?, area: Rect?)
     local has_action = action ~= nil and action ~= ""
     if area then
@@ -702,9 +641,7 @@ function M.empty(painter: Painter, y: integer, title: string, action: string?, a
     if has_action then M.line(painter, y + 1, action or "", painter.theme.muted) end
 end
 
--- A status badge at (x, y): text padded with one cell on each side, filled
--- in role's color (default accent) with a contrasting foreground. Returns
--- the drawn width.
+-- Returns the drawn width.
 function M.badge(painter: Painter, x: integer, y: integer, text: string, role: string?): integer
     local label = " " .. text .. " "
     local size = tty.text.width(label)
@@ -712,10 +649,7 @@ function M.badge(painter: Painter, x: integer, y: integer, text: string, role: s
     return M.put(painter, x, y, label, size, appearance.selection_text(painter.theme), bg)
 end
 
--- A one-row toast notification: the message centered on row y, filled in
--- role's color (default accent) with a contrasting foreground, overwriting
--- whatever was on that row. The caller owns when a toast is shown and for
--- how long; this only draws the row.
+-- A centered row; the caller owns timing.
 function M.toast(painter: Painter, y: integer, toast: Toast)
     if y < 1 or y > painter.height then return end
     local bg = appearance.selection_background(painter.theme, appearance.role(painter.theme, toast.role or "accent"))
@@ -725,11 +659,7 @@ function M.toast(painter: Painter, y: integer, toast: Toast)
     M.put(painter, maximum(1, (painter.width - size) // 2 + 1), y, text, size, appearance.selection_text(painter.theme), bg)
 end
 
--- A centered modal panel: a box-drawing border in the border role clipped to
--- width by height (each capped to the painter's size), the title on its top
--- edge and the surface cleared underneath. Returns the inner rectangle for
--- the caller's own content; too little room returns a zero rectangle and
--- paints nothing.
+-- A bordered centered modal; returns the inner rect, zero when too small.
 function M.modal(painter: Painter, width: integer, height: integer, title: string): Rect
     local w = maximum(0, minimum(width, painter.width))
     local h = maximum(0, minimum(height, painter.height))
@@ -750,11 +680,8 @@ function M.modal(painter: Painter, width: integer, height: integer, title: strin
     return {x = x + 2, y = y + 1, width = maximum(0, w - 4), height = maximum(0, h - 2)}
 end
 
--- Declares the actions a row offers: a right click on the row's target
--- (kind, index, key) or Shift+F10 on the selected row opens them as a popup
--- menu; a right click also reaches the app as a press on the row's select
--- target, so the app selects the row without activating it. Each action is a Button; choosing one reaches the app as a press on
--- a target of the action's kind carrying the row's index and key.
+-- Right click or Shift+F10 opens them; a right click also selects the row. A
+-- chosen action reaches the app as a press on its kind.
 function M.row_actions(painter: Painter, row: RowActions)
     painter.controls.rows[#painter.controls.rows + 1] = row
 end

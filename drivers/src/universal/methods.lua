@@ -1,5 +1,4 @@
--- MIT. The shared driver methods a binding names when its descriptor says
--- everything about the CLI. Each request names that descriptor.
+-- MIT. Shared driver methods for bindings whose descriptor says everything.
 local universal = require("universal")
 return {
     prepare = universal.prepare,

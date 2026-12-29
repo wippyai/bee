@@ -1,7 +1,5 @@
--- MIT. The docs tool facade a bound MCP subject calls as itself. It decodes one
--- strict request, opens the one read-only corpus volume and answers list, search
--- or read; it holds no writer, no registry publication and no host path. The
--- host names the read-only policy this runs under, so registration grants nothing.
+-- MIT. The docs tool facade: list, search or read over the one read-only corpus
+-- volume under a host-named policy; registration grants nothing.
 local protocol = require("protocol")
 local corpus = require("corpus")
 local web = require("web")
@@ -12,8 +10,7 @@ local function descriptor(document: corpus.Document): {[string]: unknown}
     return {id = document.id, topic = document.topic, title = document.title,
         source = document.source, bytes = document.bytes}
 end
--- The corpus is measured once per call; it is a fixed snapshot, so a call
--- never observes a half-written document set.
+-- The corpus is one snapshot measured per call.
 local function handle(raw: unknown): Result
     local web_request, web_invalid = protocol.web(raw)
     if web_invalid then return transaction.failure("INVALID_ARGUMENT", web_invalid) end

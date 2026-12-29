@@ -1,6 +1,4 @@
 -- SPDX-License-Identifier: MIT
--- Application installation, hook execution, generation-fenced removal, and
--- Library history projection through the single destination facade.
 local test = require("test")
 local fixtures = require("fixtures")
 local funcs = require("funcs")

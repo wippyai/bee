@@ -21,7 +21,7 @@ entries:
 - name: environment_defaults
   kind: env.storage.static
   meta:
-    comment: No CLI overrides until a consumer selects an environment.
+    comment: CLI overrides apply once a consumer selects an environment.
   values: {}
   lifecycle:
     auto_start: true

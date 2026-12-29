@@ -1,8 +1,7 @@
--- MIT. Claims over recipient obligations: a batch claims pending messages
--- for the calling recipient, dispatch intent is recorded before bytes leave,
--- acknowledgment or release settles the claim, expiry makes it uncertain,
--- and reconciliation decides the rest. Every transition is a delivery.mark
--- record committed with the index change.
+-- MIT. Claims over recipient obligations: a batch claims pending messages,
+-- dispatch intent is recorded before bytes leave, acknowledgment or release
+-- settles the claim, expiry makes it uncertain and reconciliation decides it.
+-- Every transition is a delivery.mark record committed with the index change.
 local sql = require("sql")
 local time = require("time")
 local bounds = require("bounds")
@@ -28,8 +27,6 @@ local function seconds_later(now: string, seconds: integer): string
     if err or not instant then error("claim timestamp is invalid: " .. tostring(err)) end
     return instant:add(seconds * time.SECOND):utc():format("2006-01-02T15:04:05.000Z07:00")
 end
--- Loads the thread, the caller's membership and the owner incarnation that
--- every claim transition needs.
 local function open_thread(tx: sql.Transaction, actor: string, operation: string, mutation: authority.Mutation): (reader.Head?, reader.Member?, integer?, Result?)
     local head, caller, denied = authority.membership(tx, mutation.thread_id, actor)
     if not head or not caller then return nil, nil, nil, denied or failure("DENIED", "caller is not a member of the thread") end
@@ -64,8 +61,7 @@ local function require_claimant(delivery: reader.Delivery, actor: string, incarn
     return nil
 end
 type Batch = {batch_id: string?, deliveries: {Claimed}, owner_incarnation: integer, expires_at: string?}
--- Claims every pending obligation of the actor, up to limit, as one batch.
--- An empty result creates nothing.
+-- Claims up to limit pending obligations of the actor as one batch.
 function M.claim_pending(tx: sql.Transaction, head: reader.Head, actor: string, incarnation: integer, consumer_id: string, channel: string, limit: integer,
     key: string, digest: string, turn_id: string?, attempt_id: string?): (Batch?, Result?)
     local pending, pending_err = reader.pending_obligations(tx, head.thread_id, actor, limit)
@@ -87,7 +83,6 @@ function M.claim_pending(tx: sql.Transaction, head: reader.Head, actor: string, 
         if not delivery_id then return nil, failure("INTERNAL", id_err or "allocate delivery identifier") end
         local delivery: reader.Delivery = {delivery_id = delivery_id, message_id = obligation.message_id, recipient_id = actor, batch_id = batch_id,
             consumer_id = consumer_id, claimant_actor = actor, channel = channel, owner_incarnation = incarnation, state = "claimed", expires_at = expires_at}
-        -- The claimed mark is committed; the terminal mark is owed.
         local mark_id, refused = mark(tx, head, actor, delivery, "claimed", nil, 1)
         if not mark_id then return nil, refused or failure("INTERNAL", "commit failed") end
         local delivery_err = transaction.insert_delivery(tx, head.thread_id, delivery_id, obligation.message_id, actor, batch_id, consumer_id, channel, incarnation, now, expires_at, mark_id)
@@ -99,8 +94,8 @@ function M.claim_pending(tx: sql.Transaction, head: reader.Head, actor: string, 
     end
     return {batch_id = batch_id, deliveries = claimed, owner_incarnation = incarnation, expires_at = expires_at}, nil
 end
--- Loads the thread and the caller for a claim: an open thread, a submitting
--- member, an owner that has started, and no stored reply for this key.
+-- An open thread, a submitting member, a started owner and no stored reply
+-- for this key.
 function M.open_for_claim(tx: sql.Transaction, actor: string, operation: string, mutation: authority.Mutation): (reader.Head?, integer?, Result?)
     local head, caller, incarnation, stop = open_thread(tx, actor, operation, mutation)
     if not head or not caller or not incarnation then return nil, nil, stop or failure("INTERNAL", "thread unavailable") end
@@ -165,8 +160,8 @@ local function settle(operation: string, fields: {string}, db: sql.DB, actor: st
         return authority.remember(tx, actor, operation, mutation, result.value)
     end)
 end
--- Records that the claimant is about to hand the message to its transport,
--- and the acceptance the transport reported, if any.
+-- Records the dispatch intent before the message reaches the transport, and
+-- the transport's acceptance when reported.
 function M.dispatch(db: sql.DB, actor: string, request: unknown): Result
     return settle("dispatch", {"accepted", "evidence_ref"}, db, actor, request, function(tx: sql.Transaction, head: reader.Head, incarnation: integer, delivery: reader.Delivery, object: {[string]: unknown}): Result
         local refused = require_claimant(delivery, actor, incarnation)
@@ -205,8 +200,8 @@ function M.ack(db: sql.DB, actor: string, request: unknown): Result
         return transaction.success({delivery_id = delivery.delivery_id, state = "delivered", mark_record_id = mark_id}, false)
     end)
 end
--- Release is allowed only while no dispatch intent exists; afterwards the
--- claim can only become uncertain and be reconciled.
+-- Release is allowed before dispatch intent; afterwards the claim can only
+-- become uncertain.
 function M.release(db: sql.DB, actor: string, request: unknown): Result
     return settle("release", {"reason"}, db, actor, request, function(tx: sql.Transaction, head: reader.Head, incarnation: integer, delivery: reader.Delivery, object: {[string]: unknown}): Result
         local refused = require_claimant(delivery, actor, incarnation)
@@ -226,8 +221,8 @@ function M.release(db: sql.DB, actor: string, request: unknown): Result
         return transaction.success({delivery_id = delivery.delivery_id, state = "released", mark_record_id = mark_id}, false)
     end)
 end
--- Expiry is an authority operation: a claim past its lifetime without an
--- acknowledgment becomes uncertain; nothing is reclaimed automatically.
+-- An authority operation: a claim past its lifetime without an acknowledgment
+-- becomes uncertain and waits for reconciliation.
 function M.expire(db: sql.DB, actor: string, request: unknown): Result
     return settle("expire", {}, db, actor, request, function(tx: sql.Transaction, head: reader.Head, incarnation: integer, delivery: reader.Delivery, object: {[string]: unknown}): Result
         if not access.may_direct_lifecycle(head.thread_id) and head.owner_actor ~= actor then return failure("DENIED", "only the owner or the lifecycle authority expires claims") end
@@ -243,8 +238,8 @@ function M.expire(db: sql.DB, actor: string, request: unknown): Result
         return transaction.success({delivery_id = delivery.delivery_id, state = "uncertain", mark_record_id = mark_id}, false)
     end)
 end
--- Reconciliation decides an uncertain delivery: redeliver, delivered or
--- abandon. The decision is a mark with the deciding actor as producer.
+-- Decides an uncertain delivery: redeliver, delivered or abandon. The mark
+-- names the deciding actor as producer.
 function M.reconcile(db: sql.DB, actor: string, request: unknown): Result
     return settle("reconcile", {"decision", "evidence_ref"}, db, actor, request, function(tx: sql.Transaction, head: reader.Head, incarnation: integer, delivery: reader.Delivery, object: {[string]: unknown}): Result
         if not access.may_direct_lifecycle(head.thread_id) and head.owner_actor ~= actor then return failure("DENIED", "only the owner or the lifecycle authority reconciles") end

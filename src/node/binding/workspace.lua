@@ -1,9 +1,6 @@
--- MIT. The workspace tool: an agent sees and arranges a machine's folders,
--- desktops and windows through the node owner's operations, as the
--- authenticated agent. Desktops and windows it makes carry its key, so the
--- same setup run again finds what the first run made, and it closes only the
--- windows it opened. Remote machines are authorized on the target node through
--- Hive host exposure and Needs you.
+-- MIT. The workspace tool: an agent arranges folders, desktops and windows
+-- through node operations as itself. What it makes carries its key and it closes
+-- only its own windows; remote machines authorize through Hive and Needs you.
 local security = require("security")
 local system = require("system")
 local uuid = require("uuid")
@@ -45,7 +42,7 @@ local function is_absolute(path: string): boolean
     return path:sub(1, 1) == "/" or path:match("^%a:[/\\]") ~= nil or path:sub(1, 2) == "\\\\"
 end
 
--- owner runs one node operation on node; a refusal is the owner's words.
+-- A refusal carries the owner's words.
 local function owner(node: string, op: string, args: Object): (Object?, Reply?)
     local value, err = client.call(node, op, args)
     if not value then
@@ -128,8 +125,7 @@ local function validate_window_open(request: Object): (ValidatedWindowOpen?, Rep
     return {desktop = desktop, key = key, target = target, literal = literal, wire = wire}, nil
 end
 
--- validate checks one operation's arguments at the boundary and returns clean
--- wire arguments without node or caller identity fields.
+-- Returns clean wire arguments without node or caller identity.
 local function validate(operation: string, request: Object): (Object?, Reply?)
     if operation == "list" then return {}, nil end
     if operation == "window_open" then
@@ -186,10 +182,8 @@ local function validate(operation: string, request: Object): (Object?, Reply?)
     return nil, fail("INVALID", "unknown workspace operation")
 end
 
--- execute runs one validated workspace operation against the local node owner.
--- When scope_workspace is set (remote calls), reads and writes are restricted
--- atomically by the node owner to that workspace, and window_move requires
--- the caller to have opened the window.
+-- With scope_workspace the owner restricts atomically, and window_move needs the
+-- opener.
 local function execute(node: string, agent: string, operation: string, request: Object, scope_workspace: string?): Reply
     local fields = FIELDS[operation]
     if not fields then return fail("INVALID", "unknown workspace operation") end
@@ -241,8 +235,7 @@ local function execute(node: string, agent: string, operation: string, request: 
     return succeed({window = closed.id, closing = closed.closing == true})
 end
 
--- resolve_target resolves an explicit machine identifier or name before any
--- Hive dispatch, rejecting unknown, display-only and ambiguous targets.
+-- Unknown, display-only and ambiguous targets are refused before dispatch.
 local function resolve_target(raw_node: unknown, here: string): (string?, Reply?)
     if raw_node == nil then return here, nil end
     local named = bounds.id(raw_node)
@@ -264,8 +257,7 @@ local function resolve_target(raw_node: unknown, here: string): (string?, Reply?
     return nil, fail("NOT_FOUND", "unknown Bee machine: " .. named)
 end
 
--- remote_call dispatches one validated workspace operation to target through
--- the Hive host exposure so the target owner authorizes and executes it.
+-- Hive host exposure lets the target authorize and execute.
 local function remote_call(target: string, operation: string, wire: Object): Reply
     local payload: Object = {}
     for key, value in pairs(wire) do payload[key] = value end

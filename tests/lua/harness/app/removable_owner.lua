@@ -1,9 +1,4 @@
--- MIT. A sessions owner listing three sessions: Doomed until its test marks it
--- removed, Kept, and Shared, whose thread other sessions take part in. remove
--- and rename report to the waiting test and return once the test has
--- recorded them, so the list the Agents app reloads shows the outcome. While
--- a test holds the list, each list waits for the test to release it; once a
--- test marks the list reordered, Kept is the most recently active session.
+-- MIT.
 local process = require("process")
 local M = {}
 M.WAITER = "bee.tests.harness.app.remover"
@@ -22,7 +17,6 @@ local function snapshot(session: string, title: string, at: string, shared: bool
         execution = {state = "quiescent", evidence_at = at, stale = false}, queue_count = 0, thread_shared = shared == true,
         effective_limits = {}, continuity = {mode = "fresh"}, actions = {}}
 end
--- report hands request to the waiting test and returns once it is recorded.
 local function report(topic: string, request: {[string]: unknown})
     local recorded = assert(process.listen("bee.tests.harness.app.recorded", {message = true}))
     local waiter = assert(process.registry.lookup(M.WAITER), "the owner has no waiting test")
@@ -48,8 +42,6 @@ function M.list(_request: unknown): {[string]: unknown}
     items[#items + 1] = snapshot(M.SHARED, "Shared agent", "2026-09-29T08:00:00.000Z", true)
     return {ok = true, value = {items = items}}
 end
--- get answers the session read of an open conversation and reports the
--- session it read.
 function M.get(request: unknown): {[string]: unknown}
     local input = type(request) == "table" and request or {}
     local ref = type(input.session) == "string" and input.session or M.KEPT

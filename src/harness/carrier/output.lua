@@ -1,5 +1,5 @@
--- MIT. What a carrier commits: its runner's output framed and normalized,
--- the writes it sends back, and the records of both, through one commit.
+-- MIT. What a carrier commits: framed and normalized output, the writes back and
+-- their records.
 local bounds = require("bounds")
 local canonical = require("canonical")
 local checkpoint = require("checkpoint")
@@ -27,15 +27,14 @@ local digest_of = canonical.digest
 M.THREADS = "bee.threads.binding"
 M.PROVENANCE_REVISION = "bee.carrier.provenance@1"
 M.MAX_RECORDS_PER_COMMIT = 64
--- A frame may be as large as the chunks the runner holds unacknowledged; a
--- checkpoint carries only a partial frame up to checkpoint.MAX_CARRY_BYTES.
+-- A frame may span the unacknowledged chunks; a checkpoint carries a partial one
+-- up to MAX_CARRY_BYTES.
 M.MAX_FRAME_BYTES = placement_protocol.MAX_OUTSTANDING_CHUNKS * placement_protocol.MAX_CHUNK_BYTES
 M.APPROVALS = "bee.approvals.binding"
 local function step(io: IO, name: string): ()
     if io.after then io.after(name) end
 end
--- save sends one commit. Without an answer nobody knows whether it stands, so
--- the session keeps the request to send again exactly as it was.
+-- An unanswered commit is kept to resend unchanged.
 local function save(io: IO, session: Session, request: Object): (boolean, string?, string?)
     local value, err, code = must(io, M.THREADS .. ":commit", request)
     session.unanswered = err and not code and request or nil
@@ -47,8 +46,7 @@ local function save(io: IO, session: Session, request: Object): (boolean, string
     session.revision = session.revision + 1
     return true, nil, nil
 end
--- commit: records and the current checkpoint in one thread transaction. The
--- third value is the owner's code of a refusal, absent without an answer.
+-- One transaction; the third value is the owner's refusal code.
 function M.commit(io: IO, session: Session, list: {Object}): (boolean, string?, string?)
     local unanswered = session.unanswered
     if unanswered then
@@ -58,17 +56,15 @@ function M.commit(io: IO, session: Session, list: {Object}): (boolean, string?, 
     return save(io, session, {thread_id = session.spec.thread_id, idempotency_key = io.key(), attempt_id = session.spec.attempt_id,
         carrier_epoch = session.epoch, expected_revision = session.revision, checkpoint = session.checkpoint, records = list})
 end
--- The durable states travel in the checkpoint so a replacement keeps what
--- was observed; unobserved and incomplete are conclusions, never stored
--- over an observation.
+-- Durable stream states travel in the checkpoint; unobserved and incomplete are
+-- conclusions that yield to an observation.
 local function stream_ended(session: Session, message: placement_protocol.Output)
     session.eof[message.stream] = true
     if message.truncated then session.output, session.checkpoint.output = "truncated", "truncated"
     elseif session.eof.stdout and session.eof.stderr and session.output == "open" then session.output, session.checkpoint.output = "complete", "complete" end
 end
--- A provider may echo an entire tool input or result in one JSONL status
--- frame. Keep a bounded prefix, record one omission, then drain through the
--- newline. A checkpoint records the drain state for carrier replacement.
+-- An oversized status frame keeps a bounded prefix, records one omission and
+-- drains to the newline, tracked in the checkpoint.
 type FrameProblem = {index: integer, message: string, sample: string}
 type FrameEnvelope = {index: integer, value: Object}
 local OVERSIZED = "oversized frame omitted after the bounded runner window"
@@ -99,7 +95,7 @@ local function feed_stdout(session: Session, chunk: string, exhausted: boolean):
     return envelopes, rest, feed_error
 end
 type Normalized = {state: Object, observations: {record_types.Observation}, terminal: driver_types.Terminal?, writes: {string}}
--- A driver's answer is the one value here that Bee did not write.
+-- Driver output is untrusted.
 local function decode_normalized(value: unknown): (Normalized?, string?)
     local object = bounds.object(value)
     if not object then return nil, "reply must be an object" end
@@ -154,15 +150,14 @@ end
 local function from_runner(session: Session, sender: string, generation: integer): boolean
     return session.runner ~= nil and sender == session.runner and generation == session.epoch
 end
--- The runner may forget every chunk through this sequence: all of it is
--- committed, and no partial frame beyond the checkpoint's carry needs it.
+-- The runner may drop chunks through this sequence: committed, and no partial
+-- frame needs them.
 local function acknowledged_through(session: Session, sequence: integer): integer
     local held = session.held_from
     if held and held - 1 < sequence then return held - 1 end
     return sequence
 end
--- control_record is one phase of one write; what a write asked for is
--- recorded once, whichever carrier commits it.
+-- One write's request is recorded once, whoever commits it.
 local function control_record(session: Session, write_id: string, phase: string, extra: Object): Object
     local payload: Object = {write_id = write_id, attempt_id = session.spec.attempt_id, turn_id = session.turn_id, attachment_generation = session.epoch, phase = phase}
     for key, value in pairs(extra) do payload[key] = value end
@@ -172,17 +167,14 @@ local function dispatch(io: IO, session: Session, runner: string, pending: check
     io.send(runner, placement_protocol.TOPIC_INPUT, {write_id = pending.write_id, generation = session.epoch, data = pending.data})
     pending.dispatched = true
 end
--- Permission exchange. Every key is derived once from owner, attempt and
--- the request's event key and kept in the checkpoint; the thread carries
--- one control record per phase under a deterministic key.
+-- Permission keys derive once from owner, attempt and request event key; one
+-- control record per phase.
 local function revalidate_permission(io: IO, session: Session): string?
     local exchange = session.spec.exchange
     if not exchange then return "permission exchange no longer enabled" end
     if session.terminal or session.settled or not session.runner then return "attempt no longer waiting" end
-    -- The carrier answers under the exchange it was admitted with. The host
-    -- must still admit the same choice: a removed driver, policy or
-    -- permission transport refuses, while changed measurements of them apply
-    -- when the carrier next starts.
+    -- The admitted exchange applies; a removed driver, policy or transport refuses,
+    -- changed measurements apply at next start.
     local pinned, pin_error = catalog.pin()
     if not pinned then return pin_error or "pin the registry" end
     local fresh, fault = resolution.choose(pinned, session.spec.selection)
@@ -217,10 +209,8 @@ local function permission_context(io: IO, session: Session): permission_exchange
         waiting = function(): boolean return not session.terminal and not session.eof.stdout and session.runner ~= nil end,
         settled = function(): boolean return session.settled ~= nil or session.terminal ~= nil end}
 end
--- on_output commits one chunk of the runner's output: framed, normalized,
--- in bounded batches, and acknowledged after. A chunk the carrier cannot
--- checkpoint is never acknowledged; an error ends this carrier, and the next
--- one starts from the stored checkpoint.
+-- Commits framed, normalized batches, then acknowledges. A chunk the checkpoint
+-- cannot hold stays unacknowledged and an error ends this carrier.
 function M.on_output(io: IO, session: Session, sender: string, message: placement_protocol.Output, max_records_per_commit: integer): (boolean, string?)
     if not from_runner(session, sender, message.generation) then return true, nil end
     local spec, point, decoder, stream = session.spec, session.checkpoint, session.decoder, message.stream
@@ -249,7 +239,6 @@ function M.on_output(io: IO, session: Session, sender: string, message: placemen
     local function notice(level: string, code: string, text: string): Object
         return {type = "notice", event_key = "ignored", data = {type = "notice", level = level, code = code, content = {text = text}}}
     end
-    -- take normalizes one envelope, or the end of the stream without one.
     local function take(index: integer, envelope: Object?): string?
         local result, err = normalize(io, session, index, envelope)
         if not result then return err end
@@ -272,10 +261,8 @@ function M.on_output(io: IO, session: Session, sender: string, message: placemen
         end
         return nil
     end
-    -- The runner stops sending once its unacknowledged window is full. Count
-    -- from the last durable acknowledgment, not from the chunk where the
-    -- partial frame first exceeded the checkpoint carry: the runner cannot
-    -- send another chunk until all unacknowledged ones move.
+    -- The runner stops at its unacknowledged window, so count from the last durable
+    -- acknowledgment.
     local consumed = acknowledged_through(session, math.max(point.consumed.stdout, point.consumed.stderr))
     local exhausted = message.sequence - consumed >= placement_protocol.MAX_OUTSTANDING_CHUNKS
     if stream ~= "stdout" and exhausted and #decoder.framer.carry > checkpoint.MAX_CARRY_BYTES then
@@ -312,9 +299,8 @@ function M.on_output(io: IO, session: Session, sender: string, message: placemen
     if session.turn_open then
         for _, record in ipairs(list) do record.turn_id = session.turn_id end
     end
-    -- Only a boundary whose partial frame fits the checkpoint moves the
-    -- stdout position; records committed beyond it replay idempotently from
-    -- the chunks the runner still holds.
+    -- Only a boundary whose partial frame fits the checkpoint moves the stdout
+    -- position; later records replay from the chunks the runner holds.
     if #decoder.framer.carry <= checkpoint.MAX_CARRY_BYTES then session.held_from = nil
     elseif stream == "stdout" then session.held_from = session.held_from or message.sequence end
     local at_boundary = session.held_from == nil
@@ -366,17 +352,14 @@ local function forget_write(session: Session, write_id: string)
     end
     session.checkpoint.pending_writes = kept
 end
--- write: intent is committed with the write held in the checkpoint before
--- any dispatch; acceptance or uncertainty is committed after. A write is
--- refused once the runner is not bound or the intent cannot be committed,
--- so a fenced carrier never dispatches.
+-- Intent is checkpointed before dispatch and the outcome after. An unbound runner
+-- or uncommitted intent refuses the write, so dispatch stays with the unfenced carrier.
 function M.write(io: IO, session: Session, write_id: string, data: string): (boolean, string?)
     local runner, point = session.runner, session.checkpoint
     if not runner then return false, "no runner is bound" end
     local digest, digest_error = digest_of(data)
     if not digest then return false, digest_error end
-    -- A write after stdin closed is refused on record rather than
-    -- dispatched or dropped silently.
+    -- A write after stdin closed is refused on record.
     local closed = session.spec.launch.stdin_eof == true and "stdin closed after the initial input" or point.input_closed and "stdin closed after settlement" or nil
     if closed then return M.commit(io, session, {control_record(session, write_id, "refused", {input_digest = digest, reason = closed})}) end
     if #data > checkpoint.MAX_PENDING_WRITE_BYTES then return false, "write exceeds " .. tostring(checkpoint.MAX_PENDING_WRITE_BYTES) .. " bytes" end

@@ -1,11 +1,7 @@
--- MIT. A hook reader's read of one file a native attempt's CLI wrote under
--- its HOME. The caller is the hook endpoint's reader for that same attempt.
--- The attempt's CLI descriptor declares, in hook_files, the directories under
--- HOME whose files a hook reader may read; a path outside them, or outside
--- the attempt's own HOME, is refused, and so is a link inside an isolated
--- HOME that leads out of it. An isolated HOME is read through the placement
--- root, a machine HOME through a read-only volume rooted at it; neither
--- volume follows a link out of its root.
+-- MIT. A hook reader's read of a file the CLI wrote under its HOME, within the
+-- descriptor's hook_files directories; outside paths and outward links are
+-- refused. Isolated homes read through the placement root, a machine HOME through
+-- a read-only volume.
 local ctx = require("ctx")
 local fs = require("fs")
 local security = require("security")
@@ -25,14 +21,14 @@ type Home = {volume: fs.FS, base: string, directory: string}
 M.MACHINE_HOME = "bee.env:machine_home"
 M.MACHINE_FILES = "bee.placement.native.env:machine_home_files"
 M.MAX_CHUNK_BYTES = 1048576
--- The hook endpoint lends this action to the reader it calls, and names the
--- attempt the hook came from in the call's gateway binding.
+-- The hook endpoint lends this action to the reader, naming the attempt in the
+-- call's binding.
 M.READ_ACTION = "bee.placement.hook_file.read"
 M.BINDING_KEY = "bee.gateway.binding"
 
 local function fail(code: string, message: string): Reply return {ok = false, error = {code = code, message = message}} end
 
--- canonical: an absolute path with no empty, dot or dot-dot component.
+-- An absolute path without empty, dot or dot-dot components.
 local function canonical(path: string): boolean
     if path:sub(1, 1) ~= "/" or path == "/" or path:sub(-1) == "/" or path:find("//", 1, true) then return false end
     for part in path:gmatch("[^/]+") do
@@ -70,7 +66,7 @@ local function home_of(request: Object): (Home?, string?)
     return {volume = volume, base = base, directory = directory}, nil
 end
 
--- declared: the hook_files directory a path relative to HOME lies under.
+-- The hook_files directory covering a HOME-relative path.
 local function declared(relative: string, directories: {string}): string?
     for _, directory in ipairs(directories) do
         if relative:sub(1, #directory + 1) == directory .. "/" then return directory end
@@ -82,9 +78,8 @@ local function below(path: string, directory: string): string?
     return path:sub(1, #directory + 1) == directory .. "/" and path:sub(#directory + 2) or nil
 end
 
--- shared_place finds the path in what the attempt's named account shares: the
--- paths its descriptor declares, under the names the session, the account and
--- the disk itself give them.
+-- Finds the path among what the named account shares, under session, account and
+-- real names.
 local function shared_place(path: string, home: Home, account_ref: string, shared: {accounts.Shared}, executor: string): (string?, Home?, string?)
     local account, account_error = accounts.resolve("agy", account_ref)
     if not account then return nil, nil, tostring(account_error) end
@@ -103,8 +98,7 @@ local function shared_place(path: string, home: Home, account_ref: string, share
     return nil, nil, nil
 end
 
--- read: {attempt_id, path, offset, length} -> {size, data}; length 0 reads
--- only the file's size.
+-- A length of 0 reads only the size.
 function M.read(raw: unknown): Reply
     local item = bounds.object(raw)
     if not item or bounds.fields(item, {"attempt_id", "path", "offset", "length"}) then return fail("INVALID", "request names attempt_id, path, offset and length") end

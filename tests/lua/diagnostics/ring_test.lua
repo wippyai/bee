@@ -26,7 +26,6 @@ end
 
 local entry = person.entry
 
--- count is how many listed entries carry an identity with the prefix.
 local function count(prefix: string): integer
     local held = 0
     for _, item in ipairs(person.recent()) do
@@ -42,8 +41,6 @@ local function ask(request: {[string]: unknown}): {[string]: unknown}
     return assert(bounds.object(reply))
 end
 
--- damaged runs a case over a broken store and restores it whatever the case
--- does.
 local function damaged(restore: () -> (), case: () -> ())
     local ok, failure = pcall(case)
     restore()

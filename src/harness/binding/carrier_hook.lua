@@ -1,6 +1,5 @@
 -- SPDX-License-Identifier: MIT
--- A hook its agent waits on, put to the carrier of the attempt. The carrier
--- answers once: with what the hook is to say, or why it cannot say it.
+-- A hook its agent waits on, put to the attempt's carrier, which answers once.
 local bounds = require("bounds")
 local funcs = require("funcs")
 local security = require("security")
@@ -12,8 +11,7 @@ local transport = require("transport")
 local supervisor = require("supervisor")
 type Object = {[string]: unknown}
 type Reply = {ok: boolean, value?: Object, error?: {code: string, message: string}}
--- Hook is what tells one kind of hook from the other: the right its caller
--- holds, the carrier's topics, how a refusal is named and how long it waits.
+-- The caller's right, carrier topics, refusal name and wait of a hook kind.
 type Hook = {kind: string, right: string, topic: string, reply: string, refused: string, wait: string}
 local PERMISSION: Hook = {kind = "permission", right = "bee.harness.permission_hook", topic = "bee.carrier.permission.hook", reply = "bee.carrier.permission.reply/",
     refused = "PERMISSION_REFUSED", wait = "600s"}

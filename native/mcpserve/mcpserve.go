@@ -1,11 +1,8 @@
 // SPDX-License-Identifier: MIT
 
-// Package mcpserve bridges an MCP client speaking JSON-RPC lines on stdio to
-// the gateway's MCP endpoint of the Bee node running in one folder. The node
-// publishes its current gateway endpoint in its state directory; the bridge
-// resolves it for every request, so a node that restarted on another port is
-// reached by the next request. The bridge holds no authority: the gateway
-// authenticates the paired token and decides every call.
+// Package mcpserve bridges stdio MCP JSON-RPC to the folder node's gateway,
+// resolving its published endpoint per request so restarts are followed; the
+// gateway authorizes every call.
 package mcpserve
 
 import (

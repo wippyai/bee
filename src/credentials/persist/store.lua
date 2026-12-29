@@ -1,6 +1,5 @@
--- MIT. The workspace's named credential sources, the values a person entered
--- for them and the configuration files a person admitted. A source row says
--- where a secret comes from; it never holds one.
+-- MIT. Named credential sources, entered values and admitted config files.
+-- Source rows hold origins.
 local sql = require("sql")
 local env = require("env")
 local crypto = require("crypto")
@@ -12,7 +11,7 @@ local configuration_admission = require("configuration_admission")
 local M = {}
 type Row = {[string]: unknown}
 type Reader = sql.DB | sql.Transaction
--- digest measures all the host said of the source when it was named.
+-- Digest of the host's statement at naming.
 type Source = {workspace_id: string, name: string, revision: integer, provider: string, form: credential_protocol.Form, source_ref: string,
     destination: string, optional: boolean, digest: string}
 
@@ -47,7 +46,7 @@ function M.sources(db: Reader, workspace_id: string, limit: integer): ({Source}?
     end
     return found, nil
 end
--- save names a source, or replaces the one its name had with the next revision.
+-- Replacing takes the next revision.
 function M.save(tx: sql.Transaction, source: Source): string?
     local _, err = tx:execute([[INSERT INTO bee_secret_sources (workspace_id, name, revision, provider, form, source_ref, destination, optional, digest)
         VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?) ON CONFLICT(workspace_id, name) DO UPDATE SET revision = revision + 1, provider = excluded.provider, form = excluded.form,
@@ -60,7 +59,6 @@ function M.configuration_admitted(db: sql.DB, workspace: string, provider: strin
     if err or not rows then return nil, "Configuration setup could not read its saved approval." end
     return #rows == 1 and rows[1].source_path == path and rows[1].digest == digest, nil
 end
--- The consent rows a configuration decision writes, inside its transaction.
 function M.consent_rows(tx: sql.Transaction): configuration_admission.ConsentRows
     return {admit = function(workspace: string, provider: string, base_path: string, path: string, digest: string, approval: string): string?
         local _, err = tx:execute([[INSERT INTO bee_configuration_admissions (workspace_id, provider, base_path, source_path, digest, approval_id)
@@ -69,9 +67,7 @@ function M.consent_rows(tx: sql.Transaction): configuration_admission.ConsentRow
         return err and "STORAGE: Configuration setup could not save its approval: " .. tostring(err) or nil
     end}
 end
--- A value a person entered belongs to the workspace it was entered in. It is
--- sealed with AES-GCM under the node's ENCRYPTION_KEY, bound to that workspace
--- and its source reference.
+-- Values are AES-GCM sealed under ENCRYPTION_KEY, bound to workspace and source.
 local function sealed_for(workspace: string, ref: string): string return workspace .. "\n" .. ref end
 local function node_key(): (string?, string?)
     local hex, err = env.get("ENCRYPTION_KEY")

@@ -34,7 +34,6 @@ local PROBE_POLICIES = {
     "bee.tests.threads.sessions:catalog_consumers_probe_policy",
 }
 
--- admitted sets up and admits one launch, starting nothing, and answers its mode.
 local function admitted(workspace: string, definition_ref: string, brief: string): (string?, resolution.Reply?)
     local request: part_request.Request = {request_id = assert(uuid.v7()), workspace_id = workspace, definition_ref = definition_ref, brief = brief}
     local plan, plan_refused = admission.resolve(request)

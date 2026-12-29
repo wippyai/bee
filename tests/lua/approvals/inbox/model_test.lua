@@ -1,8 +1,4 @@
--- MIT. The inbox model, pure: hostile text is bounded and stripped, pages
--- fold in by revision, a decision is asked only of an opened pending
--- request at the viewed revision, a conflict shows what the owner
--- committed, an unknown answer is recovered by reading, and the
--- checkpoint carries selection only.
+-- MIT.
 local test = require("test")
 local registry = require("registry")
 local bounds = require("bounds")

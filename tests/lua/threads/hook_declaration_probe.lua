@@ -1,4 +1,4 @@
--- MIT. Reads one driver's tool.before reason as a hook endpoint scope does.
+-- MIT.
 local capabilities = require("capabilities")
 local function handle(driver: string): string
     return assert(capabilities.at(driver, "tool.before")).reason

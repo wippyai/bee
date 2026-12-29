@@ -1,6 +1,4 @@
--- MIT. The functions an app calls run in the app's scope, so the boundary
--- every app runs in leaves the node's stores to the functions that own them:
--- Agents lists its sessions from inside its own scope.
+-- MIT.
 local test = require("test")
 local funcs = require("funcs")
 local security = require("security")

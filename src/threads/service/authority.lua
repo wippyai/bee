@@ -1,6 +1,6 @@
--- MIT. Thread authority operations: membership, submissions and ordered
--- reads. Each mutation validates its request, checks the caller inside the
--- transaction, and commits its rows with its idempotent reply.
+-- MIT. Thread authority: membership, submissions and ordered reads. Each mutation
+-- checks the caller inside its transaction and commits rows with an idempotent
+-- reply.
 local sql = require("sql")
 local json = require("json")
 local bounds = require("bounds")
@@ -35,8 +35,8 @@ function M.committed(value: unknown): types.Committed?
     if not record_id or not sequence then return nil end
     return {record_id = record_id, sequence = sequence}
 end
--- Every mutation names its thread and an idempotency key; the canonical
--- request is what a retry must repeat exactly.
+-- Every mutation names its thread and idempotency key; a retry repeats the
+-- canonical request.
 function M.mutation(request: unknown): (Mutation?, Result?)
     local object = bounds.object(request)
     if not object then return nil, failure("INVALID_ARGUMENT", "request must be an object") end
@@ -47,8 +47,8 @@ function M.mutation(request: unknown): (Mutation?, Result?)
     if not encoded then return nil, failure("INVALID_ARGUMENT", "request is not encodable: " .. tostring(encode_error)) end
     return {thread_id = thread_id, idempotency_key = key, request_json = encoded}, nil
 end
--- A stored command with the same key replays its reply when the request is
--- identical and conflicts otherwise. Returns nil when there is none.
+-- Replays the stored reply of an identical request and conflicts otherwise; nil
+-- when there is none.
 function M.replay(tx: sql.Transaction, actor: string, operation: string, mutation: Mutation): (Result?, string?)
     local command, err = reader.command(tx, mutation.thread_id, actor, mutation.idempotency_key)
     if err then return nil, err end
@@ -67,11 +67,9 @@ function M.remember(tx: sql.Transaction, actor: string, operation: string, mutat
     if err then return storage(err) end
     return transaction.success(value, false)
 end
--- Loads the head and the caller's active membership, or explains why not.
--- An instance without its own row inherits through its live broker
--- authorization and historical app identity, but only on family-owned
--- threads. An inactive member row is an explicit refusal. Guest memberships
--- stay per instance, so delegation and family fencing keep viewport scope.
+-- Head and the caller's active membership. An instance without its own row
+-- inherits through its live broker authorization on family-owned threads; an
+-- inactive row refuses. Guest memberships are per instance.
 function M.membership(tx: sql.Transaction, thread_id: string, actor: string): (reader.Head?, reader.Member?, Result?)
     local head, head_err = reader.head(tx, thread_id)
     if head_err then return nil, nil, storage(head_err) end
@@ -169,8 +167,7 @@ function M.list(db: sql.DB, actor: string, request: unknown): Result
         return transaction.success(value, false)
     end)
 end
--- The threads a workspace owns, for a caller the host lets read that
--- workspace's threads; membership is not required.
+-- Threads a workspace owns, for a caller the host lets read them.
 function M.list_workspace(db: sql.DB, actor: string, request: unknown): Result
     local object = bounds.object(request)
     if not object then return failure("INVALID_ARGUMENT", "request must be an object") end
@@ -305,8 +302,7 @@ function M.close(db: sql.DB, actor: string, request: unknown): Result
         return M.remember(tx, actor, "close", mutation, M.summary(closed))
     end)
 end
--- Optional references a submission may carry; each must name something
--- committed in this thread.
+-- Each optional reference names something committed in this thread.
 function M.context(tx: sql.Transaction, thread_id: string, value: unknown): (Context?, Result?)
     local context: Context = {}
     if value == nil then return context, nil end
@@ -350,8 +346,7 @@ function M.context(tx: sql.Transaction, thread_id: string, value: unknown): (Con
     end
     return context, nil
 end
--- Commits one record after the head, reserving capacity for the terminal
--- records still owed plus any new obligation this record creates.
+-- Commits one record after the head, reserving capacity for owed terminal records.
 function M.commit_record(tx: sql.Transaction, head: reader.Head, producer_id: string, source: record_types.Source,
     payload: record_types.RecordPayload, context: Context, event_scope: string?, event_key: string?, new_obligations: integer): (types.Committed?, Result?)
     local obligations, obligations_err = reader.obligations(tx, head.thread_id)
@@ -376,9 +371,8 @@ function M.commit_record(tx: sql.Transaction, head: reader.Head, producer_id: st
     head.head_sequence = sequence
     return {record_id = record_id, sequence = sequence}, nil
 end
--- Whether an action with this identifier, on any thread of the store, was
--- admitted for the actor. Lifecycle authority records the principal, so a
--- sender can name only its own work as the session a message comes from.
+-- Whether an action with this identifier was admitted for the actor, so a sender
+-- names only its own work as the originating session.
 function M.admitted_for(tx: sql.Transaction, action_id: string, actor: string): (boolean, Result?)
     local admissions, admissions_err = reader.admissions(tx, action_id)
     if not admissions then return false, storage(admissions_err or "read action admissions") end
@@ -389,8 +383,7 @@ function M.admitted_for(tx: sql.Transaction, action_id: string, actor: string): 
     end
     return false, nil
 end
--- A reply settles the sender's own obligation for the request it names.
--- Returns the request obligation, or the failure that stops the commit.
+-- A reply settles the sender's obligation for the request it names.
 local function correlated_request(tx: sql.Transaction, head: reader.Head, caller: reader.Member, decoded: record_types.Message): (reader.Obligation?, Result?)
     local ref = decoded.in_reply_to
     if not ref then return nil, failure("INVALID_ARGUMENT", "reply needs in_reply_to") end
@@ -410,22 +403,16 @@ local function correlated_request(tx: sql.Transaction, head: reader.Head, caller
     if obligation.state == "abandoned" then return nil, failure("INVALID_STATE", "the obligation was abandoned; reconcile it first") end
     return obligation, nil
 end
--- One obligation per recipient is reserved against the thread limit before the
--- record commits and written after it lands. The commitment is the caller's
--- own family and key, so a member's message and an authority's projection share
--- the rule: a replay commits nothing and owes nothing again. Only recipients
--- handed in are obliged, so a notice to a recipient who cannot be held
--- to a delivery records without owing one.
+-- Reserves one obligation per recipient against the thread limit before the
+-- record commits and writes them after. Only recipients handed in are obliged.
 local function commit_message(tx: sql.Transaction, head: reader.Head, decoded: record_types.Message, recipients: {string}, commit: (integer) -> Result): Result
-    -- A recipient action addresses one session of this thread; an action the
-    -- thread does not hold could never read the message here.
+    -- A recipient action must be a session of this thread.
     for _, action_id in ipairs(decoded.recipient_action_ids or {}) do
         local action, action_err = reader.action(tx, head.thread_id, action_id)
         if action_err then return storage(action_err) end
         if not action then return failure("INVALID_ARGUMENT", "recipient action " .. action_id .. " is not an action of the thread") end
     end
-    -- A request owes one answer or abandonment per recipient; other kinds owe
-    -- the delivery alone and reserve no record capacity.
+    -- A request owes an answer or abandonment per recipient; other kinds owe delivery.
     local owed = 0
     if decoded.message_kind == "request" then owed = #recipients end
     if #recipients > 0 then
@@ -482,8 +469,7 @@ function M.submit_message(tx: sql.Transaction, head: reader.Head, caller: reader
         if not mark then return mark_refused or failure("INTERNAL", "commit failed") end
         local answer_err = transaction.answer_obligation(tx, head.thread_id, settled.message_id, caller.actor, committed.record_id, mark.record_id)
         if answer_err then return storage(answer_err) end
-        -- A reply proves the request arrived; only an exact live claim by the
-        -- same actor is acknowledged with it.
+        -- Only an exact live claim by the same actor is acknowledged with the reply.
         if settled.delivery_id then
             local delivery, delivery_err = reader.delivery(tx, head.thread_id, settled.delivery_id)
             if delivery_err then return storage(delivery_err) end
@@ -499,9 +485,8 @@ function M.submit_message(tx: sql.Transaction, head: reader.Head, caller: reader
     end
     return transaction.success(committed, false)
 end
--- Commits one decoded observation for a producer, or replays the record
--- already committed under the same scope and event_key. A different body
--- under a used key is a conflict.
+-- Commits one observation or replays the record under the same scope and
+-- event_key; a different body conflicts.
 function M.commit_observation(tx: sql.Transaction, head: reader.Head, producer_id: string, source: record_types.Source, decoded: record_types.Observation, context: Context): Result
     local scope = source .. "/" .. (context.attempt_id or "")
     local existing, existing_err = reader.producer_event(tx, head.thread_id, producer_id, scope, decoded.event_key)
@@ -518,9 +503,8 @@ function M.commit_observation(tx: sql.Transaction, head: reader.Head, producer_i
     if not committed then return refused or failure("INTERNAL", "commit failed") end
     return transaction.success(committed, false)
 end
--- Commits one record of any family under a producer scope and key, or
--- replays the record already committed under them; different content under
--- a used key is a conflict.
+-- Commits one record under a producer scope and key, or replays it; different
+-- content conflicts.
 function M.commit_keyed(tx: sql.Transaction, head: reader.Head, producer_id: string, source: record_types.Source, payload: record_types.RecordPayload, context: Context, scope: string, key: string): Result
     local existing, existing_err = reader.producer_event(tx, head.thread_id, producer_id, scope, key)
     if existing_err then return storage(existing_err) end
@@ -536,15 +520,9 @@ function M.commit_keyed(tx: sql.Transaction, head: reader.Head, producer_id: str
     if not committed then return refused or failure("INTERNAL", "commit failed") end
     return transaction.success(committed, false)
 end
--- Commits one addressed message for an authority that projects into the
--- thread without being a member of it, under its own producer scope and
--- key. Delivery follows the obligation and nothing else, so the obligation
--- rows are written here: an authority notice that owes no answer still has
--- to reach its recipient. A replay commits nothing and owes nothing again.
--- Only an active member can ever claim an obligation, so a recipient who has
--- since left is named by the recorded notice but owed nothing: the projection
--- still reaches the thread, and no obligation outlives the membership that
--- could have settled it.
+-- Commits one addressed message for an authority that is not a member, under its
+-- own scope and key. Obligations are written for active members; departed
+-- recipients are named and owed nothing.
 function M.project_message(tx: sql.Transaction, head: reader.Head, producer_id: string, decoded: record_types.Message, context: Context, scope: string, key: string): Result
     local recipients: {string} = {}
     for _, recipient in ipairs(decoded.recipient_ids) do
@@ -552,8 +530,7 @@ function M.project_message(tx: sql.Transaction, head: reader.Head, producer_id: 
         if member_err then return storage(member_err) end
         if member and member.active then recipients[#recipients + 1] = recipient end
     end
-    -- A projected notice is a notification, which owes no answer and reserves
-    -- no record capacity; commit_keyed commits it under the authority's key.
+    -- A projected notification reserves no record capacity.
     return commit_message(tx, head, decoded, recipients, function(_owed: integer): Result
         return M.commit_keyed(tx, head, producer_id, "bee", {kind = "message", body = decoded}, context, scope, key)
     end)

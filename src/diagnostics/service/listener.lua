@@ -1,6 +1,5 @@
 -- SPDX-License-Identifier: MIT
--- Follows the supervisor's updates: keeps a failed service's error for the
--- person and announces that a service failed. It waits on events alone.
+-- Keeps failed services' errors and announces failures, on supervisor events.
 local events = require("events")
 local system = require("system")
 local registry = require("registry")
@@ -11,7 +10,6 @@ local transitions = require("transitions")
 local bounds = require("bounds")
 local keep = require("keep")
 
--- label names a service by its declared title, or by its registry id.
 local function label(id: string): string
     local entry = registry.get(id)
     local meta = entry and bounds.object(entry.meta)
@@ -25,8 +23,7 @@ local function hold(state: transitions.State)
     end
 end
 
--- reported is the state an update or the supervisor's list carries. started is
--- in seconds since the Unix epoch.
+-- started: seconds since the epoch.
 local function reported(id: string, value: {[string]: unknown}, started: integer?): transitions.State
     local details = value.details
     return {id = id, status = tostring(value.status), details = details ~= nil and tostring(details) or nil,
@@ -61,8 +58,7 @@ local function main()
             transitions.forget(seen, tostring(selected.value.path))
         else
             if not selected.ok then error("supervisor updates ended") end
-            -- The update carries the state it announces; the service may have
-            -- moved on since.
+            -- The service may have moved past the announced state.
             local update = bounds.object(selected.value.data)
             if update then observe(reported(tostring(selected.value.path), update, bounds.count(update.started_at))) end
         end

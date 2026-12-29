@@ -1,6 +1,5 @@
--- MIT. bee_attempts: one row is one execution, from the spec it runs to the
--- proof of its end. Every change is one transaction that checks the state
--- machine and who asks, and appends to the attempt's log.
+-- MIT. bee_attempts: one row per execution from spec to proof of end. Each change
+-- is one transaction checking the state machine and the caller, appending the log.
 local sql = require("sql")
 local json = require("json")
 local uuid = require("uuid")
@@ -17,46 +16,42 @@ local bounds = require("bounds")
 local utf8_text = require("utf8_text")
 local M = {}
 M.MAX_EVIDENCE_PAGE = 64
--- An attempt keeps the last lines of its log; thread records tell the rest.
+-- Retained log lines; thread records hold the rest.
 M.MAX_LOG = 64
 M.MAX_DETAIL_BYTES = 2048
 M.MAX_FAILURE_BYTES = 4096
 M.MAX_PREPARER_STATE_BYTES = 65536
--- The right to run an attempt: to attach to it, start it, open its window and
--- end its input. Only the processes that carry an agent hold it; the owner
--- alone may read, stop and clean what it started.
+-- Right to attach, start, open the window and end input, held by carrying
+-- processes only. The owner alone reads, stops and cleans.
 M.RUN = "bee.placement.attempt.run"
--- The right to record what placement observed; placement's own code holds it.
+-- Right to record observations, held by placement.
 M.SUPERVISE = "bee.placement.attempt.supervise"
--- The right of the owners of grants and credentials to end the attempts that
--- rest on one they take back.
+-- Right of grant and credential owners to end attempts resting on a taken one.
 M.REVOKE = "bee.placement.attempt.revoke"
--- The person's word that an agent is gone.
+-- The person's statement that an agent is gone.
 M.CLEAR = "bee.placement.attempt.clear"
 type Row = {[string]: unknown}
--- One planned preparer of an attempt and what became of it.
+-- A planned preparer and its outcome.
 type Preparer = {binding_id: string, plan: string, setup: string, cleanup: string, state: unknown,
     outcome: "planned" | "cleaned" | "retained", failure: string?, failed_at: integer?}
--- The facts a change may carry; the state machine names which of them.
+-- The facts a change may carry, as the state machine names.
 type Facts = {home_key: string?, attachment_generation: integer?, recipient: unknown?, pid: integer?, pgid: integer?,
     identity_json: string?, exit_code: integer?, exit_signal: integer?, exit_source: string?, stop_mode: types.StopMode?, cleanup_error: string?, trust_json: string?}
--- Update names one change of the state machine, its facts and its log line.
+-- One state-machine change with facts and log line.
 type Update = {
     change: string,
     facts: Facts?,
     preparers: (({Preparer}, integer) -> string?)?,
     evidence: {kind: string, detail: string},
 }
--- wrote: this call recorded the settlement it answers.
+-- wrote: this call recorded the settlement.
 type Result = {ok: boolean, code: string?, message: string?, attempt: types.Attempt?, wrote: boolean?}
--- What a placement adds to the spec it records: what it can promise and the
--- container a Docker attempt runs in.
+-- Placement's additions to the recorded spec.
 type Placed = {kind: "native" | "docker", capability: types.Capability, exit_observation: types.ExitObservation, host_json: string?}
 function M.now(): string
     return time.now():utc():format("2006-01-02T15:04:05.000Z07:00")
 end
--- The machine's current boot, as the host names it; absent where the
--- platform names none.
+-- The machine's boot id; absent where the platform names none.
 M.HOST_BOOT = "bee.placement.native.env:host_boot_id"
 function M.host_boot(): string?
     local value = env.get(M.HOST_BOOT)
@@ -130,12 +125,10 @@ local function read(db: sql.DB | sql.Transaction, statement: string, args: {unkn
     if err or not rows then return nil, "read attempt: " .. tostring(err or "query returned no rows") end
     return rows[1], nil
 end
--- The row with what it runs, for the runner and the service; never returned
--- to callers.
+-- Row with spec, for runner and service; internal only.
 function M.row(db: sql.DB | sql.Transaction, attempt_id: string): (Row?, string?)
     return read(db, FULL .. "a.attempt_id = ?", {attempt_id})
 end
--- load is an attempt and its row, from one read.
 function M.load(db: sql.DB | sql.Transaction, attempt_id: string): (types.Attempt?, Row?, string?)
     local row, err = M.row(db, attempt_id)
     if not row then return nil, nil, err end
@@ -153,9 +146,8 @@ function M.attempt(db: sql.DB | sql.Transaction, attempt_id: string): (types.Att
     if not row then return nil, err end
     return project(row)
 end
--- Immutable composition-base identity is stored outside the provider-writable
--- retained HOME. A later attempt reuses this digest instead of adopting current
--- host configuration or whatever bytes happen to occupy the retained path.
+-- The composition-base digest is stored outside the provider-writable home, so
+-- later attempts reuse it.
 function M.session_file_digest(db: sql.DB, owner_id: string, session_ref: string, path: string): (string?, string?)
     local rows, err = db:query([[SELECT digest FROM bee_placement_session_files
         WHERE owner_id = ? AND session_ref = ? AND path = ?]], {owner_id, session_ref, path})
@@ -185,7 +177,6 @@ function M.bind_session_file(db: sql.DB, owner_id: string, session_ref: string, 
     end
     return nil
 end
--- session_files lists the paths recorded as materialized into one session's home.
 function M.session_files(db: sql.DB, owner_id: string, session_ref: string): ({string}?, string?)
     local rows, err = db:query("SELECT path FROM bee_placement_session_files WHERE owner_id = ? AND session_ref = ? ORDER BY path",
         {owner_id, session_ref})
@@ -204,20 +195,18 @@ function M.forget_session_file(db: sql.DB, owner_id: string, session_ref: string
     if err then return "forget retained configuration binding" end
     return nil
 end
--- session_held reports whether an attempt of the owner still runs, or has
--- not yet started, in the session's home.
+-- Whether an owner's attempt still runs or is unstarted in the session home.
 function M.session_held(db: sql.DB, owner_id: string, session_ref: string): (boolean?, string?)
     local rows, err = db:query([[SELECT COUNT(*) AS count FROM bee_attempts
         WHERE owner_id = ? AND session_ref = ? AND execution_state NOT IN ]] .. transitions.ENDED, {owner_id, session_ref})
     if err or not rows or #rows ~= 1 then return nil, "read session holders" end
     return (tonumber(rows[1].count) or 0) > 0, nil
 end
--- spec reads what the attempt runs, frozen when it was recorded.
+-- What the attempt runs, frozen at record time.
 function M.spec(row: Row): (types.Spec?, string?)
     return spec_codec.decode(row.spec_json, row)
 end
--- log is an attempt's log with one more line, of which the last are kept, and
--- that line's number.
+-- The log with one more line, the last kept, and its number.
 local function log(row: Row, kind: string, detail: string, at: string): (string?, integer?)
     local count = integer(row.evidence_count)
     local lines = bounds.array((json.decode(tostring(row.log_json))))
@@ -231,10 +220,8 @@ local function preparers(row: Row): ({Preparer}?, string?)
     if not list then return nil, "attempt preparers are corrupt" end
     return list :: {Preparer}, nil
 end
--- intend is the only insert: the attempt exists, with everything it runs and
--- the record its thread keeps of it, before anything external does. The session home is writable state with one
--- unfinished holder, released only by a completed cleanup, so the same
--- statement refuses a second holder.
+-- The only insert: the attempt and its thread record exist before anything
+-- external. One unfinished holder per session home, released by completed cleanup.
 function M.intend(tx: sql.Transaction, spec: types.Spec, digest: string, placed: Placed, prepared_record_id: string): Result
     local encoded, encode_error = spec_codec.encode(spec)
     if not encoded then return {ok = false, code = "INVALID", message = encode_error} end
@@ -265,7 +252,6 @@ function M.intend(tx: sql.Transaction, spec: types.Spec, digest: string, placed:
     if insert_error then return {ok = false, code = "STORAGE", message = "record attempt: " .. tostring(insert_error)} end
     return {ok = false, code = "CONFLICT", message = "retained session is still held until predecessor cleanup is complete"}
 end
--- holds is whether the caller has one of the roles that may make a change.
 local function holds(row: Row, roles: {transitions.Role}?): boolean
     if not roles then return true end
     local id, pid = tostring(row.attempt_id), process.pid()
@@ -276,9 +262,8 @@ local function holds(row: Row, roles: {transitions.Role}?): boolean
     for _, role in ipairs(roles) do if held[role] then return true end end
     return false
 end
--- change makes one named change in the caller's transaction: the state
--- machine decides whether this caller may make it and what it writes,
--- and the row is written only as it was read.
+-- The state machine decides who may make a change and what it writes; the row is
+-- written only as read.
 function M.change(tx: sql.Transaction | sql.DB, attempt_id: string, update: Update): Result
     local function refuse(code: string, message: string): Result return {ok = false, code = code, message = message} end
     local row, read_err = state(tx, attempt_id)
@@ -299,15 +284,14 @@ function M.change(tx: sql.Transaction | sql.DB, attempt_id: string, update: Upda
     local plan, plan_error = transitions.plan(update.change, execution, cleanup, spawn, fields)
     if not plan then return refuse("CONFLICT", plan_error or "the attempt does not allow this change") end
     if not holds(row, plan.by) then return refuse("CONFLICT", "this caller may not " .. update.change .. " the attempt; it belongs to another " .. table.concat(plan.by or {}, " or ")) end
-    -- A forced stop stays forced, whoever asks again.
+    -- A forced stop stays forced.
     if fields.stop_mode and row.stop_mode == "forced" then fields.stop_mode = "forced" end
     for name, value in pairs(plan.sets or {}) do fields[name] = value end
     for _, name in ipairs(plan.clears or {}) do fields[name] = sql.NULL end
     if plan.own then fields[plan.own] = process.pid() end
     if plan.reason and row.stop_reason == nil then fields.stop_reason = utf8_text.cut(update.evidence.kind .. ": " .. update.evidence.detail, M.MAX_DETAIL_BYTES) end
     local after, cleaned = plan.to or execution, plan.cleanup or cleanup
-    -- The claim of a native attempt names the boot it starts in, before any
-    -- child exists: a later boot then proves that whatever ran has ended.
+    -- A native claim names the boot, so a later boot proves the child ended.
     if after == "starting" and execution == "intended" and row.placement_kind ~= "docker" then fields.boot_id = M.host_boot() or sql.NULL end
     if after == "start_failed" and execution ~= after then fields.start_failure = utf8_text.cut(update.evidence.detail, M.MAX_FAILURE_BYTES) end
     local at = M.now()
@@ -332,7 +316,7 @@ function M.change(tx: sql.Transaction | sql.DB, attempt_id: string, update: Upda
     if not attempt then return refuse("STORAGE", attempt_error or "read changed attempt") end
     return {ok = true, attempt = attempt}
 end
--- commit keeps what changes made in one transaction only when they succeeded.
+-- Keeps a transaction's changes only when they succeed.
 local function commit(db: sql.DB, changes: (sql.Transaction) -> Result): Result
     local tx = db:begin()
     if not tx then return {ok = false, code = "STORAGE", message = "begin transition"} end
@@ -342,12 +326,10 @@ local function commit(db: sql.DB, changes: (sql.Transaction) -> Result): Result
     if commit_err or committed ~= true then tx:rollback(); return {ok = false, code = "STORAGE", message = "commit transition"} end
     return changed
 end
--- transition commits one named change by itself.
 function M.transition(db: sql.DB, attempt_id: string, update: Update): Result
     return commit(db, function(tx: sql.Transaction): Result return M.change(tx, attempt_id, update) end)
 end
--- claim commits one claiming change and answers the claimed row, read in the
--- same transaction.
+-- Returns the claimed row from the same transaction.
 function M.claim(db: sql.DB, attempt_id: string, update: Update): (Result, Row?)
     local claimed: Row? = nil
     local result = commit(db, function(tx: sql.Transaction): Result
@@ -360,8 +342,7 @@ function M.claim(db: sql.DB, attempt_id: string, update: Update): (Result, Row?)
     end)
     return result, claimed
 end
--- lose_unended records that the end of a child is unproven. An attempt whose
--- end another recorded meanwhile is answered as it stands.
+-- Records an unproven child end; an attempt ended meanwhile is returned as is.
 function M.lose_unended(db: sql.DB, attempt_id: string, evidence: {kind: string, detail: string}): Result
     return commit(db, function(tx: sql.Transaction): Result
         local row, row_error = state(tx, attempt_id)
@@ -387,9 +368,8 @@ local function failed_start(tx: sql.Transaction, attempt_id: string, row: Row, r
     end
     return M.change(tx, attempt_id, {change = "fail_start", evidence = {kind = "child.start_failed", detail = reason}})
 end
--- record_start records a failed start and, with released, releases its runner
--- in the same transaction. An attempt that already ended is answered as it
--- stands.
+-- Records a failed start, releasing the runner when asked; an ended attempt is
+-- returned as is.
 local function record_start(db: sql.DB, attempt_id: string, reason: string, released: {kind: string, detail: string}?): Result
     local wrote = false
     local settled = commit(db, function(tx: sql.Transaction): Result
@@ -411,18 +391,15 @@ local function record_start(db: sql.DB, attempt_id: string, reason: string, rele
     settled.wrote = settled.ok and wrote
     return settled
 end
--- fail_start ends a start that made no child. One that asked for a child
--- without a definite refusal may have one, so only a later proof ends it. The
--- inventory of a container runtime is such a proof.
+-- Ends a start that made no child; an indefinite one needs later proof, such as
+-- a container inventory.
 function M.fail_start(db: sql.DB, attempt_id: string, reason: string): Result
     return record_start(db, attempt_id, reason, nil)
 end
--- end_start records the failed start of a runner that ended and releases it,
--- so no caller sees the one without the other.
+-- Records an ended runner's failed start and releases it atomically.
 function M.end_start(db: sql.DB, attempt_id: string, reason: string, released: {kind: string, detail: string}): Result
     return record_start(db, attempt_id, reason, released)
 end
--- The preparers one attempt planned, in order.
 function M.preparers(db: sql.DB, attempt_id: string): ({Preparer}?, string?)
     local row, err = state(db, attempt_id)
     if not row then return nil, err or "attempt is not recorded" end

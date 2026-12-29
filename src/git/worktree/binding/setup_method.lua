@@ -1,4 +1,4 @@
--- MIT. Entry point for bee.placement:workdir_preparer setup method.
+-- MIT. workdir_preparer setup entry.
 local worktree = require("worktree")
 local bounds = require("bounds")
 local security = require("security")

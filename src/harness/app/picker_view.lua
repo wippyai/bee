@@ -1,5 +1,4 @@
--- MIT. Agent choices from the sessions catalog use the display's appearance
--- and bounded text. Unavailable candidates are shown only on request.
+-- MIT. Agent choices from the sessions catalog; unavailable ones on request.
 local appearance = require("appearance")
 local frame = require("frame")
 local text = require("text")
@@ -7,13 +6,10 @@ local agents = require("agents")
 local directory_view = require("directory_view")
 local M = {}
 type Frame = {rows: {string}, hits: {frame.Hit}, controls: frame.Controls?, capacity: integer}
--- The footer names only keys the buttons above it do not show; help lists
--- them all.
+-- The footer names keys the buttons above omit; help lists all.
 local HINTS = frame.hints({{key = "/", verb = "search"}})
 local MORE = frame.hints({{key = "Enter", verb = "start agent"}, {key = "Esc", verb = "sessions"}, {key = "↑↓", verb = "select"}, {key = "E", verb = "customize copy or edit"}, {key = "N", verb = "new profile"},
     {key = "S", verb = "setup"}, {key = "U", verb = "unavailable"}, {key = "R", verb = "refresh"}, {key = "Ctrl+S", verb = "sort"}})
--- The right column names what kind of choice a row is: a saved profile, or
--- why an agent cannot open.
 local function tag(item: agents.Entry): string
     if item.needs_setup then return "needs setup" end
     if not item.ready then return text.bound(item.status, 40) end

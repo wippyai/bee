@@ -1,4 +1,4 @@
--- MIT. Window decoration owns no state. Layout supplies the exact control hit cells.
+-- MIT. Stateless window decoration; layout supplies control hit cells.
 local tty = require("tty")
 local model = require("model")
 local layout = require("layout")

@@ -1,5 +1,4 @@
 -- SPDX-License-Identifier: MIT
--- Inject two boot/retry failures, then prove the supervisor retries to recovery.
 local sql = require("sql")
 local function pending(): boolean
     local db = assert(sql.get("bee:db"))

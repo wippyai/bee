@@ -1,11 +1,10 @@
--- MIT. Strict public request decoder for the destination-owned replica cache.
--- Transport identity is supplied by Hive; source_owner selects the exact local
--- policy resource and is never inferred from registry metadata.
+-- MIT. Strict replica request decoder; Hive supplies identity and source_owner
+-- selects the local policy.
 local bounds = require("bounds")
 local version = require("version")
 local M = {}
 
--- RECEIVER is the name of the receiver serving a node's own replica store.
+-- Name of the node's own replica receiver.
 M.RECEIVER = "bee.sync"
 M.MAX_CONTENT_BYTES = 16777216
 M.MAX_ENCODED_CHUNK_BYTES = 43692

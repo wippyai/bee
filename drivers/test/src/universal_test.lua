@@ -1,4 +1,4 @@
--- MIT. The universal contract owns shared configure decoding and bounds.
+-- MIT.
 local test = require("test")
 local bounds = require("bounds")
 local universal = require("universal")
@@ -8,7 +8,6 @@ local registry = require("registry")
 local security = require("security")
 local funcs = require("funcs")
 
--- A normalizer as a host calls the shared method for one descriptor.
 local function normalizer(ref: string): (unknown) -> unknown
     return function(request: unknown): unknown
         local named: {[string]: unknown} = {descriptor_ref = ref}

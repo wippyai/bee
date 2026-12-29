@@ -1,4 +1,4 @@
--- On-demand runtime samples. Missing source values remain unavailable.
+-- On-demand runtime samples; missing values stay unavailable.
 local system = require("system")
 local bounds = require("bounds")
 local registry = require("registry")
@@ -65,7 +65,7 @@ local function service_record(raw: unknown): (Service?, string?)
     if not id or not state or not desired then return nil, "malformed service identity" end
     local problem: string? = nil
     if value.retry_count == nil or not restarts then problem = "service restart counter unavailable for " .. id end
-    -- Any reported detail means the service stopped with an error.
+    -- Reported detail means the service stopped with an error.
     return {id = id, state = state, desired = desired, restarts = restarts, errored = value.details ~= nil}, problem
 end
 

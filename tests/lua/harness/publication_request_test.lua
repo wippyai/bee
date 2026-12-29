@@ -1,8 +1,4 @@
--- MIT. Agent publication requests end to end through the approval owner:
--- an attempt files one approval for sealed pack bytes, the person decides
--- it, and only an approved request is uploaded by the owner worker without
--- any status poll. The Hub facade is a recorded fixture; the approvals
--- owner, thread binding and gateway authority are the real ones.
+-- MIT.
 local shared_authority = require("shared_authority")
 local test = require("test")
 local bounds = require("bounds")
@@ -82,7 +78,6 @@ local function select_policy(name: string): string
     apply(entry)
     return previous
 end
--- One admitted attempt with its gateway binding, as the carrier admits it.
 local function attempt(workspace: string): Binding
     local thread = call(AGENT, workspace, "bee.threads.binding:create",
         {thread_id = fresh("thread"), idempotency_key = fresh("key"), title = "Publication"}).thread_id
@@ -113,7 +108,6 @@ local function measured(): Object
     staged.plan_digest = plan_digest
     return staged
 end
--- The Hub facade fixture: one sealed pack and a recorded upload.
 type Hub = {calls: {Object}, applies: {Object}, apply_reply: Object}
 local function hub(apply_reply: Object?): Hub
     return {calls = {}, applies = {}, apply_reply = apply_reply or {ok = true, replayed = false,

@@ -1,9 +1,4 @@
--- MIT. Interactive acceptance of a permission exchange over the live
--- fixture runner: the request is observed before any response is sent, the
--- input-write boundary is recorded, and the correlated continuation is
--- verified after it. Allow, deny, a wrong correlation and no response are
--- each exercised. This is the proof an acceptance record stands on; the
--- transcript checker alone is not.
+-- MIT.
 local adapter_types = require("adapter_types")
 local test = require("test")
 local bounds = require("bounds")
@@ -37,8 +32,6 @@ local function fixture_adapter(): adapter_types.Adapter
     if not decoded then error(tostring(err)) end
     return decoded
 end
--- drive runs the fixture once; respond decides what to write when the
--- request is observed and returns the line, or nil to stay silent.
 local function drive(pinned: adapter_types.Adapter, respond: (adapter_types.Request) -> string?): Run
     local executable, stream = fixture()
     local executor = assert(exec.get("bee.placement.native.env:placement_executor"))

@@ -1,7 +1,4 @@
--- MIT. The approval ingress: records key on the owner's event id, a replay returns the same record, a
--- different body under a used key conflicts, and no decision is committed
--- by the thread. Its notices owe their recipient a delivery and never an
--- answer.
+-- MIT.
 local test = require("test")
 local bounds = require("bounds")
 local harness = require("harness")
@@ -14,8 +11,6 @@ local function request_body(approval_id: string): {[string]: unknown}
         prompt = {text = "Allow stats?"}, response_schema = {type = "object", additionalProperties = false, properties = {option = {type = "string"}}},
         expires_at = "2026-09-10T00:00:00.000Z", state = "pending"}
 end
--- project commits one approval record as the approval owner does, inside a
--- transaction of its own.
 local function project(event: ingress.Event): harness.Reply
     local db = harness.open()
     local result = transaction.write(db, function(tx: sql.Transaction): transaction.Result
@@ -69,13 +64,9 @@ local function define_tests()
             local page = harness.value(member:call("read_after", {thread_id = thread_id, cursor = 0, filter = {kinds = {"message"}}}))
             test.eq(#page.records, 1)
             test.eq(page.records[1].body.sender_id, "approvals-owner")
-            -- A replayed projection commits nothing, so the recipient still
-            -- owes exactly one delivery for it.
             local claimed = harness.value(member:call("claim", {thread_id = thread_id, idempotency_key = harness.key(), consumer_id = "inbox", limit = 4}))
             test.eq(#claimed.deliveries, 1)
             test.eq(claimed.deliveries[1].message_id, "ap-9:2:notice")
-            -- Nothing appended here may owe an answer: this ingress holds no
-            -- membership, so nobody could ever be held to one.
             test.eq(harness.code(project({thread_id = thread_id, event_id = "n2", kind = "message", body = {message_id = "ap-9:3", message_kind = "request", recipient_ids = {"member"}, content = {text = "Answer me."}}})), "INVALID_ARGUMENT")
             test.eq(harness.code(project({thread_id = thread_id, event_id = "n3", kind = "message", body = {message_id = "ap-9:4:notice", message_kind = "notification", recipient_ids = {}, content = {text = "To nobody."}}})), "INVALID_ARGUMENT")
             test.eq(harness.code(project({thread_id = thread_id, event_id = "n4", kind = "message", body = {message_id = "ap-9:5:notice", message_kind = "notification", sender_id = "member", recipient_ids = {"member"}, content = {text = "Not mine."}}})), "INVALID_ARGUMENT")
@@ -83,19 +74,14 @@ local function define_tests()
         test.it("records a notice to a departed recipient without owing an undeliverable obligation", function()
             local thread_id = harness.thread(authority, "Approvals")
             harness.value(authority:call("join", {thread_id = thread_id, idempotency_key = harness.key(), member_id = "member", role = "participant", expected_revision = 1}))
-            -- The requester leaves before the decision is projected. Only an
-            -- active member can ever claim an obligation, so no obligation may
-            -- outlive the membership that could have settled it.
             harness.value(authority:call("leave", {thread_id = thread_id, idempotency_key = harness.key(), member_id = "member", expected_revision = 2}))
             local notice: {[string]: unknown} = {message_id = "ap-7:2:notice", message_kind = "notification", recipient_ids = {"member"},
                 content = {text = "Approval ap-7 is denied."}}
             harness.value(project({thread_id = thread_id, event_id = "n6", kind = "message", body = notice}))
-            -- The notice is still recorded: the outcome is not withheld from the thread.
             local page = harness.value(authority:call("read_after", {thread_id = thread_id, cursor = 0, filter = {kinds = {"message"}}}))
             test.eq(#page.records, 1)
             local recipients = (assert(bounds.object(page.records[1].body))).recipient_ids
             test.eq(assert(bounds.ids(recipients))[1], "member")
-            -- An inactive recipient has no delivery obligation.
             local db = harness.open()
             local rows = harness.query(db, "SELECT recipient_id FROM bee_thread_obligations WHERE thread_id = ?", {thread_id})
             db:release()

@@ -1,8 +1,5 @@
--- MIT. An agent opens an application on the person's desktop: the node owner
--- presents it on the desktops a display shows for the agent's workspace, the
--- same way it presents Needs you. The workspace is the authenticated caller's
--- and the gateway binding that asked carries the approved application runtime
--- grant; the owner starts only applications admitted in that workspace.
+-- MIT. An agent opens an app on the person's desktop through the node owner, under
+-- the caller's workspace and runtime grant; only admitted apps start.
 local security = require("security")
 local system = require("system")
 local ctx = require("ctx")
@@ -17,8 +14,7 @@ local function fail(code: string, message: string): Reply
     return {ok = false, value = nil, error = {code = code, message = message}}
 end
 
--- request is the owner's name for this agent's open: the binding and the
--- idempotency key, so a retry finds what the first attempt opened.
+-- Binding and idempotency key, so retries find the first open.
 local function request(key: string): ({opener: string, key: string}?, string?)
     local attribution = bounds.object(ctx.get(GATEWAY_BINDING))
     local binding = attribution and bounds.id(attribution.binding_id) or nil

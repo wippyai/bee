@@ -1,5 +1,3 @@
--- Launches one driver under the caller's scope and reports the outcome, so a
--- test can run the library with exactly a host's grant.
 local drivers = require("drivers")
 local placements = require("placements")
 

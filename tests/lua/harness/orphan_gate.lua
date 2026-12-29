@@ -1,4 +1,4 @@
--- MIT. Pipe-holding descendants wait for the test's explicit release.
+-- MIT.
 local exec = require("exec")
 local quote = require("quote")
 local M = {}

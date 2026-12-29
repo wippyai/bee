@@ -1,4 +1,4 @@
--- MIT. Settings selects and stores Native through the node appearance path.
+-- MIT.
 local test = require("test")
 local process = require("process")
 local system = require("system")

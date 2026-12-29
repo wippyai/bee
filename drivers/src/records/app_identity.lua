@@ -1,11 +1,6 @@
--- MIT. The stable application identity behind thread membership.
---
--- An application's thread-facing membership belongs to the admitted app:
--- its definition id within its workspace, refined by the overlay owner for
--- governed workspace applications. It never names one execution instance,
--- so any current instance of the same admitted app is the same member and
--- a reopened app keeps the threads and runs it launched. A different app,
--- another workspace, or another overlay owner resolves to another member.
+-- MIT. The application identity behind thread membership: definition within a
+-- workspace, plus the overlay owner for governed apps. Every instance of the app
+-- is that member, so a reopened app keeps its threads.
 local hash = require("hash")
 local bounds = require("bounds")
 local M = {}

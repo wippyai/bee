@@ -1,5 +1,4 @@
--- MIT. A person's removal is the destination's activate action: an application that
--- holds the Library's delivery operations may ask for it, one that only reads may not.
+-- MIT.
 local test = require("test")
 local funcs = require("funcs")
 local security = require("security")

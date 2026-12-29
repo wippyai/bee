@@ -1,6 +1,5 @@
 -- SPDX-License-Identifier: MIT
--- Typed client projection, request builders, and CDC change stream for the
--- Library app and Gateway installation flow.
+-- Typed client, request builders and change stream for Library and Gateway installs.
 local bounds = require("bounds")
 local cdc = require("cdc")
 
@@ -71,7 +70,6 @@ function M.reply(raw: unknown): Reply?
     return bad
 end
 
--- Request builders (no phases, no receipts, no plan slots, no leases).
 function M.list_request(state: State): Object return {operation = "list", workspace_id = state.workspace_id} end
 function M.available_request(state: State): Object return {operation = "available", workspace_id = state.workspace_id} end
 function M.get_request(state: State, slot: string): Object return {operation = "get", workspace_id = state.workspace_id, slot = slot} end
@@ -103,7 +101,7 @@ local function unwrap_reply(state: State, rep: Reply?, malformed: string): Objec
     return val
 end
 
--- Fold server replies into typed local state.
+-- Folds replies into local state.
 function M.apply_available(state: State, rep: Reply?): boolean
     local val = unwrap_reply(state, rep, "Malformed available versions reply")
     if not val then return false end
@@ -290,7 +288,7 @@ function M.phase_notice(item: InstallItem): string
     else return item.title .. " was removed" end
 end
 
--- Subscribe to durable governance table changes via CDC (subscribe before reading initial state).
+-- Subscribe before reading initial state.
 function M.watch(buffer: integer?): (any?, string?)
     local stream, err = cdc.stream("bee:changes", {tables = {"gov_install"}, ops = {"insert", "update", "delete"}, buffer = buffer or 64})
     if not stream then return nil, tostring(err) end

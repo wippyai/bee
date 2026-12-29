@@ -46,7 +46,6 @@ local function grant(approval: Object): Object
         proposal_digest = approval.proposal_digest, reviewed_digest = approval.reviewed_digest, decision = "approved"}))
     return {grant_id = tostring(approval.approval_id) .. ":grant"}
 end
--- One use of a lease on an exact tool input, and the check a launch makes.
 local function use(subject: string, approval: Object, workspace: string, tool: string, digest: string, effect: string): Object
     return call(subject, "consume", {approval_id = approval.approval_id, workspace_id = workspace, effect_key = effect,
         scope = {type = "exact", parameters = {tool = tool, input_digest = digest}}})

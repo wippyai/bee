@@ -1,6 +1,4 @@
 -- SPDX-License-Identifier: MIT
--- An install whose approval expires or is denied does not install; asking
--- again raises a fresh approval, approving installs, and sharing publishes.
 local test = require("test")
 local test_fixtures = require("test_fixtures")
 local funcs = require("funcs")
@@ -100,7 +98,6 @@ local function define_tests()
                     test.eq(reported.phase, "left out")
                     test.is_nil((registry.get(NAMESPACE .. ":app")))
 
-                    -- Request again and deny: still not installed.
                     local second = harness.value(harness.request(writer, OVERLAY, workspace, "1.0.0", digest))
                     test.eq(second.phase, "waiting for you")
                     test.neq(second.approval_id, first.approval_id)
@@ -112,7 +109,6 @@ local function define_tests()
                     test.eq(denied_status.phase, "left out")
                     test.is_nil((registry.get(NAMESPACE .. ":app")))
 
-                    -- Request again and approve: installs cleanly and shares with the hive.
                     local again = harness.value(harness.request(writer, OVERLAY, workspace, "1.0.0", digest))
                     test.eq(again.phase, "waiting for you")
                     test.neq(again.approval_id, first.approval_id)

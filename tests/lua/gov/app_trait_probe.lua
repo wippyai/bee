@@ -1,5 +1,4 @@
--- MIT. Loads one application trait with the caller's authority, as the
--- Agents app does when it resolves a launch plan that holds the trait.
+-- MIT.
 local bounds = require("bounds")
 local app_traits = require("app_traits")
 

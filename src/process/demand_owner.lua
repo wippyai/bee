@@ -21,9 +21,7 @@ local ALLOWED: {[string]: boolean} = {
     ["bee.gateway.service:external_service"] = true,
     ["bee.placement.native.service:sweeper_service"] = true,
 }
--- A dispatch carries the signal's data for the service, and hive, the
--- operation the supervisor routed to the service; only the supervisor's
--- routing sets hive, so a demand signal never carries one.
+-- Signal data, and hive for supervisor-routed operations only.
 type Dispatch = {caller: string, data: unknown, hive: unknown}
 type Owner = {id: string, name: string, probe: string?, state: state.Owner, queue: {Dispatch}, tables: {[string]: boolean}, feeds: {[string]: boolean},
     actor: string, policies: {string}, probe_error: string?, retry_at: integer?, retry_ms: integer}
@@ -63,8 +61,7 @@ local function declare(entry: Found, spec: {[string]: unknown}, name: string, pr
         state = existing and existing.state or state.new(), queue = existing and existing.queue or {},
         tables = names(spec.tables), feeds = names(spec.feeds)}, nil
 end
--- discover reads the demand-driven services; a failed registry read or a
--- malformed declaration returns its error and leaves the previous owners as they are.
+-- A failed read or malformed declaration returns its error and keeps previous owners.
 function M.discover(previous: Owners?, find: Find?): (Owners?, string?)
     local entries, problem = (find or registry.find)({["meta.type"] = "bee.process.demand"})
     if not entries then return nil, tostring(problem or "registry find returned no entries") end
@@ -189,8 +186,7 @@ local function probe(owner: Owner): boolean
     return pending
 end
 
--- A domain's failed probe is an unknown backlog, not an empty one or a Hive
--- failure. Retain its error and retry independently with the worker backoff.
+-- A failed probe is an unknown backlog, retried with backoff.
 local function recover(owners: Owners, name: string, owner: Owner)
     local called, pending = pcall(probe, owner)
     if not called then

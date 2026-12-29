@@ -1,4 +1,4 @@
--- MIT. The normative session tool bundle (draft 2020-12): shared $defs and the ten default tool declarations.
+-- MIT. The session tool bundle (draft 2020-12): shared $defs and ten declarations.
 return [==[
 {
  "$schema":"https://json-schema.org/draft/2020-12/schema","$id":"urn:bee:session",

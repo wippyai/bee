@@ -1,5 +1,4 @@
--- MIT. The credentials a launch definition declares, defined for a workspace
--- from what the host selected for them.
+-- MIT. Defines a launch definition's credentials for a workspace from the host's selection.
 local funcs = require("funcs")
 local registry = require("registry")
 local security = require("security")
@@ -34,10 +33,8 @@ local function ensure_credential(workspace: string, name: string, chosen: Creden
     local _, refused = broker("define", {workspace_id = workspace, name = name, provider = chosen.provider, source = chosen.source, optional = chosen.optional, keep = true})
     return refused
 end
--- admitted_login selects the person's machine login for a <provider>_login
--- credential the host map does not name, when the credential broker admits a
--- login file for that provider: a host provider, or a driver a person
--- approved through an overlay. The broker checks the source again at define.
+-- Selects the machine login for a <provider>_login credential outside the host
+-- map when the broker admits a login file for it; define checks the source again.
 local function admitted_login(name: string): Credential?
     local provider = name:match("^([a-z][a-z0-9]*)_login$")
     if not provider then return nil end
@@ -85,8 +82,7 @@ local function handle(raw: unknown): {[string]: unknown}
     end
     return {ok = true, credentials = launch.credentials}
 end
--- A request without a value reports whether the key is set and changes
--- nothing; an empty value clears it.
+-- Without a value it reports presence; an empty value clears.
 local function set_credential(raw: unknown): {[string]: unknown}
     local request = bounds.object(raw)
     if not request or bounds.fields(request, {"workspace_id", "definition_ref", "expected_definition_digest", "name", "value"}) then return fail("credential request is malformed") end

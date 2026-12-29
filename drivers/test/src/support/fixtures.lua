@@ -1,5 +1,4 @@
--- MIT. Typed views of fixture lists a suite asserts over: each helper fails
--- the case when the value is not the list it expects.
+-- MIT.
 local bounds = require("bounds")
 local M = {}
 function M.items(raw: unknown): {unknown}

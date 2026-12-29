@@ -1,6 +1,4 @@
 -- SPDX-License-Identifier: MIT
--- The private state check answers Bee's own components, and its executor
--- serves it alone.
 local test = require("test")
 local funcs = require("funcs")
 local security = require("security")

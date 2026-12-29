@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: MIT
--- Cross-machine artifact sharing over Sync feed governance.application_versions.
+-- Cross-machine artifact sharing over the governance.application_versions feed.
 local base64 = require("base64")
 local hash = require("hash")
 local bounds = require("bounds")
@@ -24,7 +24,7 @@ local function refuse(code: string, message: string, target: string?): Refusal
     return {code = code, target = target, message = message, remedy = "verify sync replication and artifact bytes"}
 end
 
--- Publish an artifact to this node's Sync feed so peers in the hive receive it.
+-- Publishes an artifact to this node's feed for hive peers.
 function M.send(node: string, art: artifact.Artifact): (string?, Refusal?)
     local ok, err = artifact.verify(art)
     if not ok then return nil, err end
@@ -40,7 +40,7 @@ function M.send(node: string, art: artifact.Artifact): (string?, Refusal?)
     local descriptor, desc_err = sync_version.create(node, M.FEED, slot, art.origin.component,
         art.origin.version, art.digest, M.CONTENT_KIND, #art.bytes, manifest)
     if not descriptor then return nil, refuse("INVALID", desc_err or "create version descriptor", art.digest) end
-    -- Store bytes durably in replicas before announcing on the Sync feed.
+    -- Bytes are durable in replicas before the announcement.
     local replica_store, rerr = replicas.open()
     if not replica_store then return nil, refuse("UNAVAILABLE", tostring(rerr or "open replica store"), node) end
     local function fail_close(code: string, message: string): (string?, Refusal?)
@@ -93,7 +93,6 @@ function M.send(node: string, art: artifact.Artifact): (string?, Refusal?)
     return art.digest, nil
 end
 
--- List artifacts shared on governance.application_versions across Sync replicas.
 function M.available(_workspace: string): {Available}
     local handle = replicas.open()
     if not handle then return {} end
@@ -134,7 +133,7 @@ function M.available(_workspace: string): {Available}
     return out
 end
 
--- Read and verify one replicated artifact from Sync replicas.
+-- Reads and verifies one replicated artifact.
 function M.read(source_node: string, version_key: string, descriptor_digest: string): (artifact.Artifact?, Refusal?)
     local handle, oerr = replicas.open()
     if not handle then return nil, refuse("UNAVAILABLE", tostring(oerr or "open replicas")) end

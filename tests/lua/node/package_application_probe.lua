@@ -1,4 +1,4 @@
--- MIT. Application test association across namespaces.
+-- MIT.
 local test = require("test")
 local security = require("security")
 local function define_tests()

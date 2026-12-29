@@ -1,8 +1,5 @@
--- MIT. The Hub publication tool surface: one binding per tool, like every
--- other tool. Filing and polling share the thread-bound approval the person
--- decides on; the owner worker performs the approved upload after the
--- approval wakes it, never the polling agent. Caller authority comes from
--- the gateway module's shared bound-subject boundary.
+-- MIT. The Hub publication tools: filing and polling share the thread-bound
+-- approval; the owner worker uploads after approval.
 local bounds = require("bounds")
 local gateway = require("gateway")
 local hubpublish = require("hubpublish")

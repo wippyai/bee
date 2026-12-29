@@ -1,4 +1,4 @@
--- MIT. Normalize host-probed driver availability without touching credentials.
+-- MIT. Normalizes host-probed driver availability without reading credentials.
 local login_evidence_types = require("login_evidence_types")
 local bounds = require("bounds")
 local login_evidence = require("login_evidence")

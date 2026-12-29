@@ -1,5 +1,5 @@
--- MIT. Fixed private execution entry. The facade supplies the caller identity
--- through native scope replacement; callers cannot name an execution target.
+-- MIT. Private execution entry; the facade supplies the caller identity through
+-- scope replacement and callers cannot name a target.
 local security = require("security")
 local process = require("process")
 local bounds = require("bounds")
@@ -18,9 +18,8 @@ type Result = hub_result.Result
 local WORKER = "bee.hub.service:worker"
 local HOST = "bee:workers"
 
--- publish runs apply in the publication worker and returns the result its
--- exit carries. A caller cancelled first leaves the worker to finish; its
--- receipt records the outcome.
+-- Runs apply in the publication worker; a cancelled caller leaves it to finish and
+-- its receipt records the outcome.
 local function publish(request: unknown, expected: string, approved: boolean): Result
     local events = process.events()
     local pid, spawn_error = process.spawn_monitored(WORKER, HOST, request, expected, approved)
@@ -68,8 +67,7 @@ local function handle(raw: unknown): Result
     elseif value.operation == "installed" then
         local result, problem = inventory_reader.read()
         if not result then return hub_result.failure("UNAVAILABLE", problem or "inventory unavailable") end
-        -- A workspace caller also reads the apps its workspace admits, by the
-        -- id application_open takes.
+        -- A workspace caller also reads the workspace's admitted apps.
         local actor = security.actor()
         local metadata = actor and bounds.object(actor:meta()) or nil
         local workspace = metadata and bounds.id(metadata.workspace_id) or nil

@@ -1,7 +1,5 @@
--- MIT. The state a Hive supervisor hands its upgraded code. ADMISSION marks
--- state saved by a supervisor that admitted every operation it queued; code
--- before it admitted none, so restoring state without it keeps no queued
--- operation and names each caller to refuse.
+-- MIT. Upgrade state of a Hive supervisor; ADMISSION marks state whose
+-- operations were all admitted, others are refused by name.
 local protocol = require("protocol")
 local demand_owner = require("demand_owner")
 

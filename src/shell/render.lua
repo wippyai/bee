@@ -1,4 +1,4 @@
--- Draw a value snapshot. This library cannot launch, message or resize apps.
+-- Draws a value snapshot.
 local tty = require("tty")
 local frame = require("frame")
 local title_editor = require("title_editor")
@@ -24,11 +24,10 @@ type Frame = {rows: {string}, tabs: {TabHit}, cursor: Cursor}
 local M = {}
 local function styled(style: string, text: string): string return style .. text .. "\27[0m" end
 
--- Overlays drawn above the desktop, at most one of each.
+-- At most one of each.
 type Overlays = {reviews: {[string]: {title: string, approval_id: string}}?, alert: Alert?, alert_popup: boolean?, start: menu.State?, catalog: {menu.Descriptor}?, destinations: {menu.Destination}?, editor: title_editor.State?,
     modal: dialog.State?, copy: copy.Overlay?, workspaces: workspace_menu.Menu?,
-    -- Set by the node's own shell only: whether it offers Recent failures, the
-    -- notice of an unseen service failure and the open panel.
+    -- Set by the node's own shell.
     own: boolean?, failed: boolean?, failures: failures.Panel?}
 
 function M.draw(scene: model.Scene, order: {string}, contents: {[string]: Content},
@@ -44,7 +43,7 @@ function M.draw(scene: model.Scene, order: {string}, contents: {[string]: Conten
     local canvas = painter.canvas
     local cursor: Cursor = {x = 1, y = 1, visible = false}
     local selected_style = appearance.style(appearance.selection_text(theme), appearance.selection_background(theme))
-    -- A mark's cells show plain text, so a styled slice cannot reset its highlight.
+    -- Plain cells keep a highlight from being reset.
     local MARKS = {selection = selected_style, label = selected_style .. "\27[1m", cursor = "\27[7m", token = "\27[4m"}
     chrome.background(canvas, width, height, prefs)
     local visible = model.visible(scene)

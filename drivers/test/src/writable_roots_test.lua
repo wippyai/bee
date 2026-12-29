@@ -1,5 +1,4 @@
--- MIT. A CLI descriptor declares how its launch argv admits extra writable
--- roots and how they render.
+-- MIT.
 local test = require("test")
 local descriptor = require("descriptor")
 local writable_roots = require("writable_roots")

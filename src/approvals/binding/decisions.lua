@@ -1,4 +1,4 @@
--- MIT. Decisions for the approvals authority.
+-- MIT. Approval decisions.
 local sql = require("sql")
 local security = require("security")
 local json = require("json")
@@ -33,13 +33,11 @@ local authenticated_definition = part_authority.authenticated_definition
 local eligible = part_authority.eligible
 local settle = part_projections.settle
 local expire_if_due = part_projections.expire_if_due
--- broad_of reads the broad authority a stored request lists for the person.
+-- The broad authority a request lists.
 local function broad_of(row: part_model.Row): ({broad_authority.Item}?, string?)
     return broad_authority.items((bounds.object(row.proposal.payload) or {}).broad)
 end
--- prepare_decision: each owner reads what it needs of the world for the
--- operations about to be decided; a proposal never changes, so what it reads
--- holds for the transaction that follows.
+-- Owners read what they need for the decided operations; a proposal is immutable.
 function M.prepare_decision(_executor: funcs.Executor, _actor: string, object: Object, db: sql.DB): (Object?, Result?)
     local prepared: Object = {}
     for _, raw in ipairs(bounds.array(object.decisions, part_model.MAX_BATCH) or {object}) do
@@ -53,8 +51,8 @@ function M.prepare_decision(_executor: funcs.Executor, _actor: string, object: O
     end
     return prepared, nil
 end
--- decide: an eligible approver settles the pending revision for the exact
--- proposal digest; an identical retry replays, anything else conflicts.
+-- An eligible approver settles the pending revision for the exact proposal
+-- digest; an identical retry replays, anything else conflicts.
 local function op_decide(tx: sql.Transaction, actor: string, object: Object, now: integer, prepared: Object?): Result
     local unknown_field = bounds.fields(object, {"approval_id", "expected_revision", "decision", "proposal_digest", "response", "window_ttl_ms", "window_permanent", "reviewed_digest", "assurance"})
     if unknown_field then return failure("INVALID_ARGUMENT", unknown_field) end
@@ -207,11 +205,8 @@ local function op_decide(tx: sql.Transaction, actor: string, object: Object, now
     if not settled then return grant_failure(settle_error, "settle decision") end
     return success(part_records.view(settled), false)
 end
--- decide_batch: several pending requests of one requester in one workspace are
--- decided together in a single transaction. Every item carries exactly the
--- fields decide requires; the grouping is read from the stored rows, so a
--- mixed batch is refused before any decision commits and one failing item
--- rolls the whole batch back.
+-- Decides several pending requests of one requester and workspace in one
+-- transaction, grouped by stored rows; one failure rolls back all.
 local function op_decide_batch(tx: sql.Transaction, actor: string, object: Object, now: integer, prepared: Object?): Result
     local unknown_field = bounds.fields(object, {"decisions", "window_ttl_ms"})
     if unknown_field then return failure("INVALID_ARGUMENT", unknown_field) end
@@ -258,8 +253,8 @@ local function op_decide_batch(tx: sql.Transaction, actor: string, object: Objec
     end
     return success({decisions = views}, false)
 end
--- withdraw_pending ends the pending requests of a connection or session, page
--- by page, in the caller's transaction.
+-- Ends a connection or session's pending requests by page in the caller's
+-- transaction.
 local function withdraw_pending(tx: sql.Transaction, actor: string, requester: string, instance: string?, reason: string, now: integer): ({Object}?, string?)
     local ended: {Object} = {}
     while true do
@@ -276,14 +271,12 @@ local function withdraw_pending(tx: sql.Transaction, actor: string, requester: s
         if #rows < part_model.EXPIRE_BOUND then return ended, nil end
     end
 end
--- withdraw_origin ends what a closed agent connection still asked, in the
--- transaction that closes it.
+-- Ends what a closed connection still asked, in the closing transaction.
 function M.withdraw_origin(tx: sql.Transaction, requester: string, instance: string, now: integer): string?
     local _, err = withdraw_pending(tx, requester, requester, instance, "requester transport closed", now)
     return err
 end
--- withdraw: the requester ends its own pending request; a request already
--- settled reports the outcome that actually committed.
+-- The requester ends its own pending request; a settled one reports its outcome.
 local function op_withdraw(tx: sql.Transaction, actor: string, object: Object, now: integer, prepared: Object?): Result
     local unknown_field = bounds.fields(object, {"approval_id", "expected_revision", "proposal_digest", "reviewed_digest", "reason"})
     if unknown_field then return failure("INVALID_ARGUMENT", unknown_field) end
@@ -306,8 +299,7 @@ local function op_withdraw(tx: sql.Transaction, actor: string, object: Object, n
     if not settled then return storage(settle_error or "withdraw request") end
     return success({withdrawn = true, request = part_records.view(settled)}, false)
 end
--- end_request: the requester or a manager supersedes or invalidates a pending
--- request.
+-- The requester or a manager supersedes or invalidates a pending request.
 local function op_end(tx: sql.Transaction, actor: string, object: Object, now: integer, prepared: Object?): Result
     local extra = bounds.fields(object, {"approval_id", "expected_revision", "proposal_digest", "reviewed_digest", "outcome", "reason"})
     if extra then return failure("INVALID_ARGUMENT", extra) end
@@ -330,10 +322,8 @@ local function op_end(tx: sql.Transaction, actor: string, object: Object, now: i
     if not settled then return storage(settle_error or "end request") end
     return success(part_records.view(settled), false)
 end
--- forget_session: a removed session's Needs-you requests end. Its pending
--- requests are withdrawn; when its thread is removed with it, no request
--- names that thread or carries its thread binding. A pending request another requester raised for the
--- session, naming it as the subject of its proposal, ends with it.
+-- A removed session's pending requests are withdrawn, with its thread's bindings
+-- when the thread goes; requests naming it as proposal subject end too.
 local function op_forget_session(tx: sql.Transaction, actor: string, object: Object, now: integer, prepared: Object?): Result
     local unknown_field = bounds.fields(object, {"session", "thread_id", "owner_id", "history"})
     if unknown_field then return failure("INVALID_ARGUMENT", unknown_field) end

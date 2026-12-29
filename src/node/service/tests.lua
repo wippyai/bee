@@ -1,15 +1,9 @@
--- MIT. The node's application test runner: runs the tests an application's
--- pack carries and writes each run's results to the node database. A test runs
--- as its application, with the actor and scope the node gives the app's own
--- instances, so it holds the authority the person approved for the app and
--- nothing more.
+-- MIT. The application test runner: runs tests as the application with its actor
+-- and scope.
 --
--- A run is a row the authorized backend wrote: workspace, actor, application
--- and the tests planned. A message to this process is only a hint that a row
--- waits; the runner reads the request from the row and trusts no message field.
--- Each test is one function entry of meta.type test, run the way the
--- framework's own runner runs it: one at a time, its case events received on a
--- topic of the run, its completion awaited for the test's own meta.timeout.
+-- Runs are rows the authorized backend wrote; messages are hints and the runner
+-- trusts only the row. Each test function runs one at a time, events on a run
+-- topic, within its meta.test timeout.
 local process = require("process")
 local channel = require("channel")
 local funcs = require("funcs")
@@ -29,10 +23,9 @@ type Entry = {id: string, suite: string, timeout: string, cases: {Case}, error: 
 type Run = {id: string, workspace_id: string, definition: application.Definition,
     entries: {Entry}, done: integer, finished: boolean, cases: integer, dropped: integer}
 
--- The framework's runner drains a finished test's completion event for this long.
+-- The framework runner's drain wait for a completion event.
 local COMPLETION_GRACE = "1s"
 
--- record keeps one case of an entry within the run's case bound.
 local function record(run: Run, entry: Entry, case: Case)
     if run.cases >= tests.MAX_CASES then
         run.dropped = run.dropped + 1
@@ -54,8 +47,7 @@ end
 
 local CASE_STATUS: {[string]: string} = {["test:case:pass"] = "pass", ["test:case:fail"] = "fail", ["test:case:skip"] = "skip"}
 
--- observe folds one framework event into the entry and reports whether it
--- completed the test.
+-- Returns whether the test completed.
 local function observe(run: Run, entry: Entry, message: unknown): boolean
     local payload = bounds.object(message)
     if not payload then return false end
@@ -71,9 +63,7 @@ local function observe(run: Run, entry: Entry, message: unknown): boolean
     return false
 end
 
--- execute runs one test entry and waits for it as the framework's runner does:
--- until the function answers or its timeout passes, then a moment for the
--- completion event the function sent before it returned.
+-- Waits for answer or timeout, then briefly for its completion event.
 local function execute(run: Run, entry: Entry, executor: funcs.Executor, inbox: channel.Channel<unknown>)
     local topic = tests.UPDATE .. run.id
     local future, start_error = executor:async(entry.id, {pid = tostring(process.pid()), topic = topic, ref_id = entry.id})
@@ -95,7 +85,7 @@ local function execute(run: Run, entry: Entry, executor: funcs.Executor, inbox: 
             fail_entry(entry, result_error and tostring(result_error) or "test timed out after " .. entry.timeout)
             local canceled, cancel_error = future:cancel()
             if not canceled then error("test cancellation failed: " .. tostring(cancel_error)) end
-            -- Completion of this same future includes execution-frame teardown.
+            -- The future's completion includes frame teardown.
             response:receive()
             return
         end
@@ -118,8 +108,7 @@ local function execute(run: Run, entry: Entry, executor: funcs.Executor, inbox: 
     end
 end
 
--- authority is the executor that runs a test as the application: its actor
--- and exact scope, in the run's workspace.
+-- The application's actor and scope in the run's workspace.
 local function authority(run: Run, workspace_id: string): (funcs.Executor?, string?)
     local actor, actor_error = application.actor(workspace_id, "test-" .. run.id, run.definition, 1)
     if not actor then return nil, actor_error end
@@ -156,14 +145,12 @@ local function summary(run: Run): Object
     return value
 end
 
--- publish writes the run's progress or final results where status reads them.
 local function publish(run: Run): boolean
     local saved, save_error = test_runs.save(run.id, run.finished and "complete" or "running", summary(run))
     if not saved then logger:error("Test run results not saved", {run = run.id, error = tostring(save_error)}) end
     return saved
 end
 
--- proceed runs the entries of a run one after another.
 local function proceed(run: Run)
     local inbox = assert(process.listen(tests.UPDATE .. run.id, {message = true}))
     local executor, authority_error = authority(run, run.workspace_id)
@@ -184,8 +171,7 @@ local function proceed(run: Run)
     process.unlisten(inbox)
 end
 
--- start runs a run in a coroutine of this process; a failure ends that run,
--- never the service.
+-- A failure ends that run only.
 local function start(run: Run, completed: channel.Channel<boolean>)
     coroutine.spawn(function()
         local proceeded, failure = pcall(proceed, run)
@@ -200,7 +186,6 @@ local function start(run: Run, completed: channel.Channel<boolean>)
     end)
 end
 
--- take runs the waiting run run_id names, as the row stored it.
 local function take(run_id: string, completed: channel.Channel<boolean>): boolean
     local row, take_error = test_runs.take(run_id)
     if take_error then error("Test run not read: " .. take_error) end
@@ -269,7 +254,7 @@ local function main()
                     or type(value.generation) ~= "number" then goto continue end
                 generation = math.floor(value.generation)
             end
-            -- A wake is a hint: it names no request, and what waits is read from the database.
+            -- Wakes are hints; the database holds the work.
             sweep()
         end
         ::continue::

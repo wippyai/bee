@@ -1,5 +1,4 @@
--- MIT. Settings About shows the project website and the live Bee packs with
--- their Hub releases, and refuses malformed Hub status at its boundary.
+-- MIT.
 local test = require("test")
 local tty = require("tty")
 local view = require("view")

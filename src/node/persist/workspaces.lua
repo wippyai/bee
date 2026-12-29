@@ -1,8 +1,5 @@
--- MIT. The node's workspaces, its desktops and the app instances each desktop
--- runs. A workspace is a folder on this machine; the folder the node runs in
--- is always one. Desktops are one set per node; each works in one workspace,
--- which the apps opened on it start in. Instances are kept so the node
--- reopens its desktops' apps when it starts.
+-- MIT. Node workspaces, desktops and app instances. A workspace is a folder;
+-- the node's folder is always one. Instances are kept for restart.
 local sql = require("sql")
 local uuid = require("uuid")
 local time = require("time")
@@ -11,10 +8,9 @@ local alias_retirements = require("alias_retirements")
 type Alias = alias_retirements.Alias
 
 type Desktop = {id: string, workspace_id: string, title: string}
--- An agent's request names the agent (opener) and its key.
+-- The agent and its key.
 type Request = {opener: string, key: string}
 type Workspace = {id: string, path: string, label: string}
--- workspace_id is the workspace an instance was opened in.
 type Instance = {id: string, desktop_id: string, workspace_id: string, app: string, args: {[string]: unknown}, request: Request?}
 
 local M = {}
@@ -30,20 +26,17 @@ local function now(): string
     return time.now():format_rfc3339()
 end
 
--- identity mints a workspace's canonical identity: a UUIDv7 as 32 lowercase
--- hex digits, the form app principals, sessions and governance carry.
+-- UUIDv7 as 32 lowercase hex, the form principals and sessions carry.
 local function identity(): string
     local value = tostring(uuid.v7()):gsub("%-", "")
     return value
 end
 
--- label_of is the last element of path.
 function M.label_of(path: string): string
     return path:match("([^/\\]+)[/\\]*$") or path
 end
 
--- normalize collapses repeated separators and "." and ".." segments and drops
--- a trailing separator, so one folder has one workspace path.
+-- Collapses separators and dot segments so one folder has one path.
 function M.normalize(path: string): string
     local separator = path:find("\\", 1, true) and not path:find("/", 1, true) and "\\" or "/"
     local prefix = ""
@@ -62,12 +55,11 @@ function M.normalize(path: string): string
     return prefix .. separator .. table.concat(parts, separator)
 end
 
--- absolute reports whether path is absolute on this or a Windows machine.
+-- Unix or Windows.
 function M.absolute(path: string): boolean
     return path:sub(1, 1) == "/" or path:match("^%a:[/\\]") ~= nil or path:sub(1, 2) == "\\\\"
 end
 
--- list returns the workspaces, oldest first.
 function M.list(): ({Workspace}?, string?)
     local db, err = open()
     if not db then return nil, err end
@@ -81,7 +73,6 @@ function M.list(): ({Workspace}?, string?)
     return workspaces, nil
 end
 
--- desktops returns the node's desktops, oldest first.
 function M.desktops(): ({Desktop}?, string?)
     local db, err = open()
     if not db then return nil, err end
@@ -95,8 +86,7 @@ function M.desktops(): ({Desktop}?, string?)
     return found, nil
 end
 
--- ensure returns the workspace at the normalized path, adding it labelled
--- label (or by its folder name) when the node has none there.
+-- Adds it, labelled by folder name, if missing.
 function M.ensure(given: string, label: string?): (Workspace?, string?)
     local path = M.normalize(given)
     local db, err = open()
@@ -111,7 +101,6 @@ function M.ensure(given: string, label: string?): (Workspace?, string?)
     return {id = tostring(rows[1].id), path = tostring(rows[1].path), label = tostring(rows[1].label)}, nil
 end
 
--- HOME names the setting that records which workspace is the folder's own.
 local HOME = "home_workspace"
 
 local function row_of(rows: {any}?): Workspace?
@@ -120,11 +109,8 @@ local function row_of(rows: {any}?): Workspace?
     return {id = tostring(row.id), path = tostring(row.path), label = tostring(row.label)}
 end
 
--- follow returns the folder's own workspace at the folder's normalized path.
--- The folder's workspace is recorded once: the workspace at its path, else
--- the first workspace its state holds, else a new one. A moved folder takes
--- that workspace along, with the sessions, profiles and applications kept in
--- it.
+-- The folder's workspace is recorded once: at its path, else the first in state,
+-- else new; a moved folder keeps it.
 function M.follow(given: string): (Workspace?, string?)
     local path = M.normalize(given)
     local db, err = open()
@@ -172,7 +158,6 @@ function M.follow(given: string): (Workspace?, string?)
     return home, nil
 end
 
--- workspace returns the workspace id.
 function M.workspace(id: string): (Workspace?, string?)
     local db, err = open()
     if not db then return nil, err end
@@ -183,7 +168,6 @@ function M.workspace(id: string): (Workspace?, string?)
     return {id = tostring(rows[1].id), path = tostring(rows[1].path), label = tostring(rows[1].label)}, nil
 end
 
--- remove_workspace deletes workspace id.
 function M.remove_workspace(id: string): (boolean, string?)
     local db, err = open()
     if not db then return false, err end
@@ -193,7 +177,6 @@ function M.remove_workspace(id: string): (boolean, string?)
     return true, nil
 end
 
--- desktop returns the desktop id.
 function M.desktop(id: string): (Desktop?, string?)
     local db, err = open()
     if not db then return nil, err end
@@ -204,9 +187,7 @@ function M.desktop(id: string): (Desktop?, string?)
     return {id = tostring(rows[1].id), workspace_id = tostring(rows[1].workspace_id), title = tostring(rows[1].title)}, nil
 end
 
--- create_desktop adds a desktop working in workspace_id, titled title or
--- with the first desktop number no desktop uses. A desktop an agent's request
--- already made is returned as it is, with existing set.
+-- Titled by the first free number; a repeated agent request returns existing.
 function M.create_desktop(workspace_id: string, title: string?, request: Request?): (Desktop?, string?, boolean?)
     local db, err = open()
     if not db then return nil, err end
@@ -237,7 +218,6 @@ function M.create_desktop(workspace_id: string, title: string?, request: Request
     return {id = id, workspace_id = workspace_id, title = name}, nil, false
 end
 
--- use_workspace makes desktop id work in workspace_id.
 function M.use_workspace(id: string, workspace_id: string): (boolean, string?)
     local db, err = open()
     if not db then return false, err end
@@ -256,7 +236,6 @@ function M.rename_desktop(id: string, title: string): (boolean, string?)
     return true, nil
 end
 
--- remove_desktop deletes desktop id and the instances it holds.
 function M.remove_desktop(id: string): (boolean, string?)
     local db, err = open()
     if not db then return false, err end
@@ -268,7 +247,6 @@ function M.remove_desktop(id: string): (boolean, string?)
     return true, nil
 end
 
--- keep records an app instance on its desktop.
 function M.keep(instance: Instance): (boolean, string?)
     local db, err = open()
     if not db then return false, err end
@@ -282,8 +260,7 @@ function M.keep(instance: Instance): (boolean, string?)
     return true, nil
 end
 
--- remember replaces the arguments kept with instance id, which carry the
--- checkpoint the node gives the app back when it reopens it.
+-- Replaces the args carrying the checkpoint the node returns at reopen.
 function M.remember(id: string, args: {[string]: unknown}): (boolean, string?)
     local db, err = open()
     if not db then return false, err end
@@ -296,7 +273,6 @@ function M.remember(id: string, args: {[string]: unknown}): (boolean, string?)
     return true, nil
 end
 
--- move_instance puts instance id on desktop_id.
 function M.move_instance(id: string, desktop_id: string): (boolean, string?)
     local db, err = open()
     if not db then return false, err end
@@ -330,7 +306,6 @@ function M.retire(alias: Alias): (boolean, string?)
     return end_instance(nil, alias)
 end
 
--- instances returns the kept app instances, oldest first.
 function M.instances(): ({Instance}?, string?)
     local db, err = open()
     if not db then return nil, err end

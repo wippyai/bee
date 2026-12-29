@@ -1,5 +1,4 @@
--- MIT. Gateway method hub_publish: file a Hub publication request or poll
--- one, as the caller's actor through the linked store.
+-- MIT. Gateway method hub_publish: file or poll a publication request as the caller.
 local publication = require("publication")
 local bounds = require("bounds")
 local function handle(request: unknown): publication.Reply

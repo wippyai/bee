@@ -1,4 +1,4 @@
--- MIT. Callable approval owner entrypoints delegating to the domain service.
+-- MIT. Callable approval entry points.
 local service = require("service")
 local M = {}
 function M.consume(request: unknown): service.Reply return service.consume(request) end

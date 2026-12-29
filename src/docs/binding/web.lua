@@ -1,7 +1,5 @@
--- MIT. The live platform documentation: the site the offline corpus is
--- selected from, at the manifest's base. It answers search, a page, the table
--- of contents and the curated llms.txt index, each as one bounded window of
--- the fetched text; the docs web policy limits requests to that site.
+-- MIT. Live platform documentation from the manifest's base site: search, page,
+-- contents and llms.txt as bounded windows, limited by policy.
 local http_client = require("http_client")
 local M = {}
 type Request = {operation: string, query: string?, path: string?, offset: integer, limit: integer}

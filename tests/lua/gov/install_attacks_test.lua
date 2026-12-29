@@ -1,6 +1,4 @@
 -- SPDX-License-Identifier: MIT
--- Hostile content meets the same refusal from every install source: an agent's
--- delivery, another machine's version, a Hub application and the next boot.
 local test = require("test")
 local fixtures = require("fixtures")
 local bounds = require("bounds")
@@ -33,8 +31,6 @@ local function suffix(): string
     return (assert(uuid.v7()):gsub("%-", "")):sub(-8)
 end
 
--- refused reads the refusal of a delivery or Library reply, nil when the
--- content was admitted.
 local function refused(reply: Object): Refused?
     local value = bounds.object(reply.value) or {}
     if reply.ok == true then
@@ -46,7 +42,6 @@ local function refused(reply: Object): Refused?
     return {code = tostring(fault.code), message = tostring(fault.message), remedy = tostring(fault.remedy or value.remedy or "")}
 end
 
--- stated reads broad authority as the statement of each entry.
 local function stated(raw: unknown): string
     local statements: {string} = {}
     for _, item in ipairs(assert(broad_authority.items(raw))) do statements[#statements + 1] = broad_authority.statement(item) end
@@ -60,8 +55,6 @@ local function mismatch(case: Case, got: Refused?): string?
     return nil
 end
 
--- firsts marks the first case of each refusal. Agent deliveries and library
--- plans meet every case; the other sources meet each refusal once.
 local function firsts(list: {Case}): {[integer]: boolean}
     local seen: {[string]: boolean}, chosen: {[integer]: boolean} = {}, {}
     for index, case in ipairs(list) do
@@ -89,7 +82,6 @@ local function installs(workspace: string): {Object}
     return assert(bounds.array(harness.value(harness.library(workspace, {operation = "list"})).installs, 256)) :: {Object}
 end
 
--- delivered freezes a case as the agent does and asks for it.
 local function delivered(list: {Case}, workspace: string, overlay: string)
     local author = harness.author(workspace, "attacker")
     all_refused(list, function(case: Case, index: integer): string?
@@ -155,8 +147,6 @@ local function define_tests()
             all_refused(cases.applications("app.attack"), function(case: Case, index: integer): string?
                 local got = refused(harness.library(workspace, {operation = "install_hub", component = "bee/attack", version = "1.0." .. tostring(index)}))
                 local kind = case.entries[#case.entries].kind
-                -- Package resolution follows dependencies and writes requirements
-                -- first, and refuses what it cannot follow or write.
                 if got and (kind == "ns.dependency" or (kind == "ns.requirement" and case.code:match("^REQUIREMENT_"))) then return nil end
                 return mismatch(case, got)
             end, true)
@@ -173,9 +163,7 @@ local function define_tests()
             end
             all_refused(cases.libraries(), function(case: Case, index: integer): string?
                 local version = "1.0." .. tostring(index)
-                -- The plan and its confirmation prepare the same way.
                 local got = refused(hub(index % 2 == 0 and "plan" or "apply", version))
-                -- Package resolution refuses a path it does not write.
                 if got and case.code == "REQUIREMENT_INVALID" then return nil end
                 return mismatch(case, got)
             end)
@@ -196,18 +184,14 @@ local function define_tests()
             local planned = harness.value(harness.reply(caller("bee.apps.library:hub_operations"):call("bee.hub.binding:call", {operation = "plan", request = request})))
             local _, statements = cases.broad()
             test.eq(stated(planned.broad), table.concat(statements, "\n"))
-            -- An application the person let manage packages cannot confirm it.
             local managed = refused(harness.reply(caller("bee.tests.gov:hub_manage_policy"):call("bee.hub.binding:call", {operation = "apply", request = request,
                 expected_digest = planned.digest})))
             test.eq(assert(managed).code, "DENIED")
             test.contains(assert(managed).message, "only the person approves this package")
-            -- The approval an agent asks for names each statement.
             assert(bounds.object(planned.request)).migration_policy = "up"
             local proposal, prompt = installation.proposal(planned, {binding_id = "b", thread_id = "t", action_id = "a", attempt_id = "x"})
             local payload = assert(bounds.object(assert(proposal).payload))
             test.eq(stated(payload.broad), table.concat(statements, "\n"))
-            -- The agent's request reads as the card does: what the library may do,
-            -- grouped, most powerful first, each with how many entries do it.
             local asked = tostring(prompt)
             test.contains(asked, "Install acme/attack 1.2.0 from the Hub? It asks for broad authority:\nCan grant itself any permission (1 part)\nCan do anything in this Bee (2 rules)\nCan read the raw text of failures kept on this node (4 parts)\n")
             test.contains(asked, "Starts 1 background service by itself")
@@ -217,8 +201,6 @@ local function define_tests()
 
         test.it("installs Wippy's own libraries with the review each one needs", function()
             local broad_of: {[string]: string} = {}
-            -- phrases drops the entry each statement names, leaving every kind of
-            -- authority the library asks for once.
             local function phrases(package: any, broad: {broad_authority.Item}): string
                 local seen: {[string]: boolean}, found: {string} = {}, {}
                 for _, item in ipairs(broad) do
@@ -235,7 +217,6 @@ local function define_tests()
                 ["wippy.views:api_router"] = "bee:router", ["wippy.views:env_storage"] = "bee:os", ["wippy.relay:application_host"] = "bee:workers",
                 ["wippy.relay:user_security_scope"] = "wippy.relay.security:users"}
             local packages: any = json.decode(libraries.encoded)
-            -- wippy/usage binds a contract of wippy/llm, which it depends on.
             local resident: {unknown} = {}
             for _, entry in ipairs(assert(assert(registry.snapshot()):state()).entries) do resident[#resident + 1] = entry end
             for _, package in ipairs(packages) do
@@ -248,7 +229,6 @@ local function define_tests()
                 local parameters: {requirements.Parameter} = {}
                 for _, entry in ipairs(package.entries) do
                     if values[entry.id] ~= nil then parameters[#parameters + 1] = {name = entry.id, value = values[entry.id]} end
-                    -- A published package carries its source, past an application's bound.
                     if entry.id == "wippy.llm:llm" then entry.data.source = string.rep("-", 600000) end
                 end
                 local selected = assert((requirements.read(package.entries, parameters)))
@@ -313,7 +293,6 @@ local function define_tests()
             local group = held("acme/two", "acme.two:rule", "security.policy")
             local code, text = judged({group}, {member}, install, "acme/one")
             test.eq(code .. " " .. text, "admitted acme.one:service has every permission of the group acme.two:staff of acme/two")
-            -- A dependency entry counts only for a package that is installed.
             test.eq((judged({}, {member}, install, "acme/one")), "SECURITY_DENIED")
             test.eq((judged({held("acme/other", "acme.two:rule", "security.policy")}, {member}, install, "acme/one")), "SECURITY_DENIED")
             test.eq((judged({group}, {member}, {["acme/one"] = "install", ["acme/two"] = "remove"}, "acme/one")), "SECURITY_DENIED")
@@ -325,7 +304,6 @@ local function define_tests()
             member.entries = {entry("acme.one:step", "function.lua", {source = "return {}"}, {type = "migration"})}
             test.eq((judged({}, {member}, install, "acme/one")), "MIGRATION_TARGET_DENIED")
 
-            -- The linker rewrites an installed package given new parameters.
             local rewritten = {component = "acme/two", version = "1.0.0", digest = string.rep("0", 64),
                 requirements = {requirements = {{id = "acme.two:staff"}}, missing = {}},
                 entries = {entry("acme.two:rule", "security.policy", {groups = {"bee.node.security:application"}, policy = {actions = "*", resources = "*", effect = "allow"}})}}
@@ -379,7 +357,6 @@ local function define_tests()
             local workspace, node = harness.isolated("attack-boot"), assert(system.node.id())
             local tag = suffix()
             local owners: {string} = {}
-            -- stored records content as an approved, applied installation.
             local function stored(slot_name: string, reviewed: {Object}, entries: {Object})
                 local profile = assert((admission.profile_for(workspace, slot_name, node, {local_node = node})))
                 local origin = {node = node, component = profile.component, version = "1.0.0", maker = "attacker"}
@@ -451,7 +428,6 @@ local function define_tests()
             test.is_nil(made)
             test.contains(assert(problem).message, "unknown field registry")
 
-            -- A removal asked against an older installation changes nothing.
             local stale = harness.library(workspace, {operation = "remove", slot = name, expected_generation = 0})
             test.eq(assert(refused(stale)).code, "CONFLICT")
             test.eq(installs(workspace)[1].phase, "installed")
@@ -495,8 +471,6 @@ local function define_tests()
             end
             local expected = "APPLIED_MIGRATION_CHANGED APPLIED_MIGRATION_CHANGED APPLIED_MIGRATION_REMOVED admitted admitted"
             test.eq(answers(), expected)
-            -- A crash after a body is recorded and before it runs leaves a
-            -- record the ledger does not name; it binds no later version.
             local slot = {workspace = workspace, name = name}
             local ran = assert((store.applied_migrations(slot)))
             local function crash()
@@ -527,7 +501,6 @@ local function define_tests()
             test.is_nil(assert(bounds.object(assert(bounds.object(assert(registry.get("app." .. name .. ":app")).meta)).application)).capabilities)
             harness.approve(workspace, asked.approval_id)
             test.eq(harness.installed(author, name, workspace, "1", nil).version, "1")
-            -- The way forward asks for nothing new.
             test.eq(harness.value(harness.library(workspace, {operation = "back", slot = name})).phase, "installed")
             harness.value(harness.library(workspace, {operation = "remove", slot = name}))
             harness.close_presented(before)

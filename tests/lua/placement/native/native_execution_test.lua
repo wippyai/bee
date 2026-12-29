@@ -1,4 +1,4 @@
--- MIT. Native placement execution regressions.
+-- MIT.
 local test = require("test")
 local operations = require("operations")
 local bounds = require("bounds")
@@ -48,7 +48,6 @@ local function execution_tests()
             test.eq(row.evidence_count, 2)
             local home_key = assert(homes.attempt_key(native_fixture.OWNER, prepared.attempt_id))
             test.is_false(homes.attempt_exists(home_key))
-            -- The fixture owns the winning claim and must record its startup refusal.
             local failed = store.fail_start(db, prepared.attempt_id, "fixture owner declines child creation")
             test.is_true(failed.ok, failed.message)
             test.eq(assert(failed.attempt).execution_state, "start_failed")
@@ -387,8 +386,7 @@ local function execution_tests()
             test.is_true(short_closed())
         end)
         test.it("closes a live child's stdin at the owner's request and records it, or answers why it cannot", function()
-            -- The shell reads stdin itself, so no descendant outlives a kill
-            -- holding the pipes on a runtime without process groups.
+            -- The shell reads stdin itself, so no descendant holds the pipes without process groups.
             local request = native_fixture.launch({"sh", "-c", "while IFS= read -r line; do :; done; echo closed"}, "direct_process")
             local prepared = native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "prepare", request))
             local outputs = assert(process.listen(protocol.TOPIC_OUTPUT, {message = true}))

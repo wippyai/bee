@@ -8,7 +8,6 @@ local http = require("http_client")
 local json = require("json")
 local bounds = require("bounds")
 local quote = require("quote")
--- The recorded OpenCode server captures, relative to the harness root.
 local fixtures = "fixtures/drivers/opencode/"
 local function define_tests()
     test.describe("OpenCode HTTP subscriber", function()

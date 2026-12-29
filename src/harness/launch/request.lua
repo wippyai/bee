@@ -1,4 +1,4 @@
--- MIT. What a caller asks to start, decoded once at the entry point.
+-- MIT. A caller's start request, decoded once at entry.
 local bounds = require("bounds")
 local record_bounds = require("record_bounds")
 local definition = require("definition")
@@ -6,7 +6,7 @@ local profiles = require("profiles")
 local M = {}
 M.MAX_BRIEF_BYTES = 16384
 type Overrides = profiles.Overrides
--- A folder under a root the host admits, or the name the workspace gives one.
+-- A folder under an admitted root, or its workspace name.
 type Folder = {root_ref: string, path: string}
 type Workdir = string | Folder
 type OriginView = {view_id: string, instance_id: string}
@@ -27,9 +27,8 @@ type Request = {overrides: profiles.Overrides?,
     parent_action_id: string?,
     origin_view: OriginView?,
     requester_session: string?,
-    -- The key a window's session is opened under.
     session_key: string?,
-    -- The process that shows how a container image is being prepared.
+    -- Receives image preparation progress.
     progress_recipient: string?,
 }
 function M.decode_request(value: unknown): (Request?, string?)
@@ -51,8 +50,7 @@ function M.decode_request(value: unknown): (Request?, string?)
     end
     local brief = bounds.text(object.brief, M.MAX_BRIEF_BYTES)
     if not brief then return nil, "brief must be bounded text" end
-    -- The causally parent action, when an agent started this launch. It is
-    -- recorded on the child's admitted action and narrows nothing by itself.
+    -- The parent action of an agent-started launch, recorded on admission.
     local parent_action_id: string? = nil
     if object.parent_action_id ~= nil then
         parent_action_id = bounds.id(object.parent_action_id)
@@ -73,7 +71,6 @@ function M.decode_request(value: unknown): (Request?, string?)
         thread_id = bounds.id(object.thread_id)
         if not thread_id then return nil, "thread_id is not an identifier" end
     end
-    -- A new thread under the caller's title, instead of an existing one.
     local thread_title: string? = nil
     if object.thread_title ~= nil then
         thread_title = bounds.line(object.thread_title, record_bounds.MAX_TITLE_BYTES)

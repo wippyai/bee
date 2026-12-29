@@ -1,7 +1,4 @@
--- MIT. OpenCode launch tests: window TUI argv, headless run argv, resume,
--- quoting through the shared quoter, and prepare/dispatch validation. Flag
--- shapes verified against opencode 1.18.32 (`opencode --help`,
--- `opencode run --help`).
+-- MIT. Flag shapes match opencode 1.18.32 help.
 local test = require("test")
 local launch = require("launch")
 local prepare = require("host_methods").prepare("opencode")
@@ -74,9 +71,7 @@ local function define_tests()
             test.not_nil(configured)
             test.is_nil(configured_error)
             test.is_nil(launch.decode({profile_id = "batch", brief = "hi", model = "--unsafe"}))
-            -- OpenCode offers no sandbox or permission flag Bee can select:
-            -- every such launch field is refused, which is why the host
-            -- records the batch route as unconfined.
+            -- OpenCode has no sandbox or permission flag, so the host records the batch route as unconfined.
             local _, sandbox_error = launch.decode({profile_id = "batch", brief = "hi", sandbox = true})
             test.eq(sandbox_error, "unknown field sandbox")
             local _, mode_error = launch.decode({profile_id = "batch", brief = "hi", permission_mode = "default"})

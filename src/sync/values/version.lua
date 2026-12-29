@@ -1,7 +1,5 @@
--- MIT. Immutable version descriptors carried by a source-owned sync feed.
--- Descriptors announce available content only.  Selecting or activating a
--- version is deliberately outside bee.sync and belongs to the destination's
--- component owner.
+-- MIT. Immutable version descriptors of source feeds: announcements of available
+-- content. Selection belongs to the destination component.
 local bounds = require("bounds")
 local canonical = require("canonical")
 local limits = require("limits")
@@ -58,9 +56,7 @@ local function build(owner: unknown, feed: unknown, key: unknown, object_id: unk
         manifest = valid_manifest, digest = measured}, nil
 end
 
--- Decode verifies the descriptor's self-measurement but does not trust it as
--- proof that bytes arrived. A receiver verifies content separately before its
--- local state can become available.
+-- Verifies the descriptor self-measurement; receivers verify content separately.
 function M.decode(raw: unknown): (Descriptor?, string?)
     local value = bounds.object(raw)
     if not value then return nil, "version descriptor must be an object" end
@@ -78,8 +74,7 @@ function M.create(owner: string, feed: string, key: string, object_id: string, v
     return build(owner, feed, key, object_id, version_id, content_digest, content_kind, total_bytes, manifest, nil, nil)
 end
 
--- Same identity must always mean the same immutable content.  This is used by
--- replica stores before accepting retries or a later full resnapshot.
+-- Same identity means same content, checked on retries and resnapshots.
 function M.same(left: Descriptor, right: Descriptor): boolean
     return left.owner_id == right.owner_id and left.feed == right.feed and left.key == right.key
         and left.digest == right.digest and left.content_digest == right.content_digest

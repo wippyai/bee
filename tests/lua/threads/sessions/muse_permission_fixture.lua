@@ -31,9 +31,6 @@ local function value(caller: funcs.Executor, target: string, input: Object): Obj
     if reply.ok ~= true then error(tostring(assert(bounds.object(reply.error)).message)) end
     return assert(bounds.object(reply.value))
 end
--- with_host admits the provider's window on the fixture executable. Bee
--- answers its permissions through the accepted exchange unless answers is
--- "provider", which leaves them to the provider's own prompt.
 function M.with_host(provider: string, body: (resolution.Plan?) -> (), answers: string?)
     local POLICY = "bee.driver." .. provider .. ".security:launch_policy_" .. provider .. "_window"
     local DEFINITION = "bee.driver." .. provider .. ".profiles:default_window"
@@ -79,15 +76,11 @@ function M.with_host(provider: string, body: (resolution.Plan?) -> (), answers: 
     assert(restore:update(original)); assert(restore:delete(ACCEPTANCE)); assert(restore:apply())
     assert(ok, tostring(failure))
 end
--- route is the hook-delivered session route the sessions owner records for
--- a window admitted under plan.
 function M.route(plan: resolution.Plan): Object
     local route: Object = {delivery = "hook"}
     for name, field in pairs(resolution.session_admission(plan)) do route[name] = field end
     return route
 end
--- permission sends one PermissionRequest hook of the session's native attempt
--- through the gateway boundary and returns the boundary's reply.
 function M.permission(session: string, thread: string, attempt: string, action: string, binding_id: string, payload: Object): Object
     local raw, err = funcs.new():with_scope(security.new_scope({})):with_actor(assert(security.new_actor("gateway"))):call(
         "bee.tests.threads.sessions:hook_boundary_probe", {binding = {binding_id = binding_id, subject = session,
@@ -116,7 +109,6 @@ function M.binding(provider: string, session: string, thread: string, attempt: s
     local caller = funcs.new():with_actor(assert(security.new_actor("sessions-owner", {workspace_id = WORKSPACE}))):with_scope(
         policies({"bee.harness.security:carrier_policy", "bee.tests.support:gateway_manage_policy"}))
     value(caller, "bee.gateway.binding:open", {address = assert(configuration.endpoint())})
-    -- The window's binding belongs to a placement attempt of its session.
     local owner = harness.principal("sessions-owner", harness.ALL, WORKSPACE)
     local enlisted = harness.admitted()
     enlisted.principal_id = session

@@ -1,12 +1,12 @@
--- MIT. The production IO of the carrier's steps: function calls and messages
--- in the authority of the process that runs them.
+-- MIT. The carrier's production IO: calls and messages under the running
+-- process's authority.
 local funcs = require("funcs")
 local process = require("process")
 local time = require("time")
 local uuid = require("uuid")
 local carrier_types = require("carrier_types")
 local M = {}
--- The name the carrier of an attempt is registered under.
+-- Registered name prefix of an attempt's carrier.
 M.CARRIER = "bee.harness.carrier/"
 function M.now_ms(): integer return math.floor(time.now():unix_nano() / 1000000) end
 function M.io(after: ((string) -> ())?): carrier_types.IO

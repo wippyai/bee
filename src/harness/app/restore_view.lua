@@ -1,13 +1,11 @@
--- MIT. The short-lived Agent surface shown while a launch or continuation is admitted.
--- It has no process or workspace authority; it only renders bounded status.
+-- MIT. The Agent surface while a launch or continuation is admitted; renders status.
 local appearance = require("appearance")
 local frame = require("frame")
 local wrap = require("wrap")
 local M = {}
 type Line = {y: integer, text: string, role: string?}
 
--- screen draws the lines, each wrapped to the window with the ones below it
--- moved down, and, where they leave a row free, the footer.
+-- Each line wraps and pushes those below; the footer shows when a row is free.
 local function screen(width: integer, height: integer, preferences: appearance.Preferences, lines: {Line}, footer: string): frame.View
     local painter = frame.new(width, height, preferences)
     frame.header(painter, "AGENT")
@@ -28,18 +26,14 @@ function M.draw(width: integer, height: integer, preferences: appearance.Prefere
     return screen(width, height, preferences, {{y = 3, text = heading or "Restoring Agent"}, {y = 5, text = status}}, footer or "Esc or Ctrl+Q cancels recovery")
 end
 
--- A failed start shows why no agent runs and where the person reads what Bee
--- kept of the cause.
 function M.failed(width: integer, height: integer, preferences: appearance.Preferences, status: string,
     footer: string): frame.View
     return screen(width, height, preferences, {{y = 3, text = "Agent launch failed"}, {y = 5, text = status},
         {y = 7, text = "Causes Bee kept are in BEE → Recent failures on this node.", role = "muted"}}, footer)
 end
 
--- A refused restore names its reason and the way to a new session. While an
--- earlier agent may still run, the person can look for it and say it is gone;
--- what an ended agent left running, the person can end from here, and where
--- that fails, knowingly leave alone.
+-- While an earlier agent may run, the person can declare it gone; what it left
+-- running can be ended, or knowingly left.
 type Held = "agent" | "leftovers" | "stuck"
 function M.refused(width: integer, height: integer, preferences: appearance.Preferences, reason: string, held: Held?): frame.View
     if held == "stuck" then

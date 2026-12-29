@@ -1,4 +1,4 @@
--- MIT. A session restored from a kept desktop window and from Agents has one owner.
+-- MIT.
 local test = require("test")
 local bounds = require("bounds")
 local security = require("security")
@@ -24,8 +24,6 @@ end
 local function define_tests()
     test.describe("Session restore ownership", function()
         test.it("a kept desktop window attaches to the session owner that Agents started instead of restoring again", function()
-            -- The test composition selects the fake Sessions owner as the
-            -- contract's binding; both list targets answer with the session.
             local originals = {replace("bee.threads.sessions.binding:list", "bee.tests.harness:single_owner_list"),
                 replace("bee.tests.threads.sessions:fake_list", "bee.tests.harness:single_owner_list"),
                 replace("bee.threads.sessions.binding:get", "bee.tests.harness:presentation_view_get"),
@@ -33,7 +31,6 @@ local function define_tests()
             local requests = assert(process.listen("bee.session.window.request", {message = true}))
             local restorers = assert(process.listen("bee.test.second_restorer", {message = true}))
             assert(process.registry.register(probe.OBSERVER))
-            -- Agents restored the session first: its owner holds the session name.
             assert(process.registry.register("bee.session.window/" .. probe.SESSION))
             local content = assert(tty.viewport({width = 80, height = 24}))
             local output = assert(tty.viewport({width = 120, height = 20}))

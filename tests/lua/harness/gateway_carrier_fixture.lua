@@ -1,9 +1,4 @@
--- MIT. The gateway through the carrier and placement with a fixture child
--- that is an actual MCP client: admission after durable preparation,
--- readiness immediately before start, the token minted at delivery into
--- the private home's host-approved configuration and the environment
--- destination, and revocation on child exit, failed startup, carrier
--- loss, listener change, drain and revocation during use.
+-- MIT.
 local carrier_fixtures = require("carrier_fixtures")
 local shared_authority = require("shared_authority")
 local shared_executables = require("shared_executables")
@@ -27,9 +22,6 @@ local POLICY = "bee.tests.harness:gateway_fixture_policy"
 local ROOT = "bee.tests.harness:project_fixture"
 local BINDING = "bee.drivers.claude.binding:binding"
 local CARRIER = "bee.tests.harness:carrier_faulted"
--- The scripted author's own workspace. The shipped host profiles admit the
--- overlay named by the guide's workspace-application rule; nothing here
--- configures a profile.
 local AUTHOR_WORKSPACE = "author-dest-ws"
 local SCRIPTED_AUTHOR_TIMEOUT_MS = 90000
 type Object = {[string]: unknown}
@@ -174,8 +166,6 @@ local function await_paused(paused: Channel<process.Message>, pid: string, wante
         error(pid .. " exited before holding at " .. wanted .. ": " .. tostring(exited[pid].error or "completed"))
     end
 end
--- After a monitored carrier EXIT its durable stream commits are complete;
--- inspect those records directly, without waiting for an absent producer.
 local function records_of(thread_id: string): {Object}
     local all: {Object} = {}
     local cursor = 0
@@ -238,8 +228,6 @@ local function detail_with(details: {string}, marker: string): string?
     end
     return nil
 end
--- Placement evidence the runner records on its own schedule; a marker
--- narrows the wait to evidence of that kind whose detail carries it.
 local function await_evidence(attempt_id: string, kind: string, marker: string?)
     local recorded = await_changes.until_changed({"bee_attempts"}, function(): boolean
         local names, details = evidence_kinds(attempt_id)
@@ -261,13 +249,7 @@ end
 local function binding_of(attempt_id: string, carrier_epoch: integer): Object
     return call("bee.gateway.binding:check", {attempt_id = attempt_id, carrier_epoch = carrier_epoch})
 end
--- Neither the token nor the one-time materialization key may reach any
--- diagnostic: both are 32 random bytes in base64, so any 44-character
--- base64 run is a leak of one of them.
--- Waits until the child has presented its credential at least the given
--- number of times (initialize, discovery and its first read), so a proof
--- acts on a child that is provably past its first calls whatever the
--- runtime's start latency.
+-- Token and materialization key are 32 random bytes in base64, so any 44-character run is a leak.
 local function await_presented(attempt_id: string, carrier_epoch: integer, wanted: integer)
     local presented = await_changes.until_changed({"bee_gateway_credentials"}, function(): boolean
         local reply = raw_call("bee.gateway.binding:check", {attempt_id = attempt_id, carrier_epoch = carrier_epoch})
@@ -276,8 +258,6 @@ local function await_presented(attempt_id: string, carrier_epoch: integer, wante
     if presented then return end
     error("the child never presented its credential " .. tostring(wanted) .. " times")
 end
--- Waits until the attempt's binding holds at least the given number of
--- queued hooks and returns the binding id.
 local function await_queued_hooks(attempt_id: string, carrier_epoch: integer, wanted: integer): string
     local binding_id = ""
     await_changes.until_changed({"bee_gateway_hooks", "bee_gateway_credentials"}, function(): boolean
@@ -292,8 +272,6 @@ local function await_queued_hooks(attempt_id: string, carrier_epoch: integer, wa
     end, 10000)
     return binding_id
 end
--- The fixture child's hook report and the hook records the carrier
--- committed for a thread.
 local function hook_report(thread_id: string): Object
     local found = notice(thread_id, "hooks:")
     if not found then error("no hook report in thread " .. thread_id) end

@@ -1,19 +1,16 @@
 -- SPDX-License-Identifier: MIT
--- What the supervisor's updates say about a service's failures. A service that
--- failed, or exited with an error, holds an error; one that exited without an
--- error finished its work.
+-- Service failures from supervisor updates: a failure or error exit holds an
+-- error, a clean exit finished.
 local hash = require("hash")
 local M = {}
--- run tells one start of a service from the next.
+-- Distinguishes one start from the next.
 type State = {id: string, status: string, details: string?, run: string?}
--- What is remembered of a service: no text of its error, only its digest.
+-- Keeps the error digest only.
 type Observed = {status: string, failed: boolean, digest: string?, run: string?}
 type Seen = {[string]: Observed}
 type Verdict = {record: boolean, announce: boolean}
 
--- observe takes the state one supervisor update reports. An error is recorded
--- once per run of a service, and again when its text changes. It is announced
--- when the service reaches it, unless the service was stopping.
+-- Records an error once per run and on change; announces unless stopping.
 function M.observe(seen: Seen, state: State): Verdict
     local failed = state.status == "failed" or (state.status == "exited" and state.details ~= nil)
     local previous = seen[state.id]
@@ -26,7 +23,6 @@ function M.observe(seen: Seen, state: State): Verdict
     return {record = true, announce = previous == nil or previous.status ~= "stopping"}
 end
 
--- forget drops a service the supervisor removes.
 function M.forget(seen: Seen, id: string)
     seen[id] = nil
 end

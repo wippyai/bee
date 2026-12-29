@@ -1,6 +1,4 @@
--- MIT. The supervisor routes an operation by its prefix to the service a
--- route entry names and refuses operations no route covers; a prefix two
--- route entries claim is served by neither.
+-- MIT.
 local test = require("test")
 local system = require("system")
 local channel = require("channel")

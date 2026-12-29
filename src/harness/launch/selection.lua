@@ -1,6 +1,4 @@
--- MIT. Resolve component-owned short commands to one admitted definition.
--- Session discovery lives at bee.threads.sessions:catalog; this lookup is only for
--- the existing bee <driver> shortcuts.
+-- MIT. Resolves the bee <driver> short commands to one admitted definition.
 local definitions = require("definitions")
 local bounds = require("bounds")
 local registry = require("registry")

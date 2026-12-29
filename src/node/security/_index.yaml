@@ -94,7 +94,7 @@ entries:
   kind: security.policy
   groups: [application]
   meta:
-    comment: No app selects security for other processes, reads policies, or changes the registry
+    comment: Denies apps selecting security for other processes, reading policies and changing the registry
   policy:
     actions: [process.security, security.scope.create, security.policy.get, process.context, registry.apply, registry.apply_version, registry.overlay.apply]
     resources: '*'
@@ -103,7 +103,7 @@ entries:
   kind: security.policy
   groups: [scope_managing_application]
   meta:
-    comment: An app admitted to manage call scopes builds them, but selects no security for other processes, reads no policy and changes no registry
+    comment: Denies apps that build call scopes selecting security for other processes, reading policies and changing the registry
   policy:
     actions: [process.security, security.policy.get, process.context, registry.apply, registry.apply_version, registry.overlay.apply]
     resources: '*'
@@ -112,7 +112,7 @@ entries:
   kind: security.policy
   groups: [application, scope_managing_application]
   meta:
-    comment: No app, and no function an app calls, starts or hosts another instance of the node's own services or displays
+    comment: Denies apps and the functions they call starting or hosting another instance of the node's services or displays
   policy:
     actions: [process.spawn, process.spawn.monitored, process.spawn.linked, process.exec, process.host]
     resources: [bee.node.service:owner, bee.hive.service:supervisor, bee.shell:main, bee.shell:client,
@@ -124,7 +124,7 @@ entries:
 - name: workspace_catalog_facade
   kind: security.policy.expr
   meta:
-    comment: The workspace catalog operations enter the private catalog scope and call its backend; they hold no store or folder grant of their own
+    comment: The workspace catalog operations enter the private catalog scope and call its backend
   policy:
     expression: (action == "funcs.security" && resource == "security") || (action == "security.policy_group.get" && resource == "bee.node.security:workspace_catalog") || (action == "funcs.call" && resource == "bee.node.binding:catalog")
     actions: [funcs.security, security.policy_group.get, funcs.call]
@@ -168,7 +168,7 @@ entries:
 - name: workspace_folder_browse_policy
   kind: security.policy.expr
   meta:
-    comment: List the admitted roots and page their folders, to pick a folder under them; reads no workspace
+    comment: List the admitted roots and page their folders, to pick a folder under them
   policy:
     expression: (action == "funcs.call" && resource in ["bee.node.binding:roots", "bee.node.binding:folders"]) || (action == "bee.node.workspace.read" && resource == "catalog") || action == "bee.node.workspace.browse"
     actions: [funcs.call, bee.node.workspace.read, bee.node.workspace.browse]
@@ -208,7 +208,7 @@ entries:
 - name: workspace_folder_read_policy
   kind: security.policy.expr
   meta:
-    comment: Read one workspace's catalog row to root file grants in its folder; nothing else
+    comment: Read one workspace's catalog row to root file grants in its folder
   policy:
     expression: (action == "funcs.call" && resource == "bee.node.binding:read") || action == "bee.node.workspace.read"
     actions: [funcs.call, bee.node.workspace.read]
@@ -239,7 +239,7 @@ entries:
   kind: security.policy
   groups: [bee.hub.security:execution_scope, bee.harness.security:presentation_execution_scope, bee.harness.security:presentation_consent_scope]
   meta:
-    comment: Reads which applications a workspace admits and the agent traits they offer, from the registry and the governed overlays that install them, wherever a launch plan is resolved; it changes nothing
+    comment: Reads which applications a workspace admits and the agent traits they offer, from the registry and the governed overlays that install them, wherever a launch plan is resolved, read-only
   policy:
     actions: [registry.get, registry.version, registry.find, registry.snapshot, registry.overlay.get]
     resources: '*'
@@ -280,7 +280,7 @@ entries:
 - name: tests_facade
   kind: security.policy.expr
   meta:
-    comment: The test facade enters the private test backend scope and calls the backend; it holds no database or runner grant of its own
+    comment: The test facade enters the private test backend scope and calls the backend
   policy:
     expression: (action == "funcs.security" && resource == "security") || (action == "security.policy_group.get" && resource == "bee.node.security:tests_backend") || (action == "funcs.call" && resource == "bee.node.binding:tests_backend")
     actions: [funcs.security, security.policy_group.get, funcs.call]
@@ -393,7 +393,7 @@ entries:
 - name: workspace_operations
   kind: security.policy
   meta:
-    comment: The node operations the workspace tool calls; never desktop_close, workspace_remove, answer, attach or watch
+    comment: The node operations the workspace tool calls, excluding desktop_close, workspace_remove, answer, attach and watch
   policy:
     actions: [bee.hive.call.node.list, bee.hive.call.node.instances, bee.hive.call.node.workspace_add, bee.hive.call.node.desktop_create,
       bee.hive.call.node.desktop_rename, bee.hive.call.node.desktop_workspace, bee.hive.call.node.open, bee.hive.call.node.move,

@@ -1,15 +1,11 @@
 type Object = {[string]: unknown}
--- acknowledgment names the request field the harness echoes back when
--- it acts, where that differs from the response correlation.
+-- The request field the harness echoes, when it differs from the correlation.
 type Fields = {correlation: string, tool: string, input: string, prompt: string?, acknowledgment: string?}
 type Response = {correlation_kind: string?, envelope: Object, correlation_field: string?, decision_field: string, allow_value: string, deny_value: string, reason_field: string?, response_field: string?}
--- correlation_echo names the observation type and the field that carries
--- the request's correlation back; continued_output claims only that the
--- harness produced something afterwards.
+-- The observation and field carrying the correlation back; continued_output claims
+-- only later output.
 type Acknowledgment = {mode: string, event_type: string?, field: string?}
--- A denial is acknowledged only by a terminal denial the adapter names; an
--- adapter that cannot name one reports denial dispatch as accepted by the
--- input transport with harness acknowledgment unproven.
+-- Without a named terminal denial, denial dispatch reports harness acknowledgment unproven.
 type DenyAcknowledgment = {mode: string, event_type: string?, field: string?, value: string?, correlation_field: string?}
 type Adapter = {
     adapter_id: string,

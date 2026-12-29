@@ -1,5 +1,5 @@
--- MIT. Session creation, attachment, observation, transitions and removal,
--- each inside the transaction of its owner operation.
+-- MIT. Session creation, attachment, observation, transitions and removal, each
+-- inside its owner operation's transaction.
 local sql = require("sql")
 local access = require("access")
 local bounds = require("bounds")
@@ -19,8 +19,7 @@ type ActiveTurn = {turn: string, claim: string, work: string, owner_epoch: integ
 type Consumption = {provider_steps: integer, tool_calls: integer, tokens: integer, wall_time_ms: integer}
 type LastResult = {work: string, outcome: string, summary: string, at: string}
 type Quiet = {kind: "quiet", turn: string, last_progress_at_ms: integer, quiet_period_ms: integer, quiet_for_ms: integer}
--- Wait is what a session waits for: the person's answer to a request it asked,
--- or a bounded await or join in flight.
+-- What a session waits for: a person's answer, or a bounded await or join.
 type Wait = "person" | "reply"
 type Review = {approval_id: string, title: string}
 type Description = {session: string, thread_ref: string, thread_shared: boolean, workspace: string, removal_requested: boolean,
@@ -35,7 +34,7 @@ local storage = transaction.statement_failure
 M.MAX_SCAN = 64
 local QUIET_PERIOD_MS = 60000
 
--- UNCARRIED names the route fields a session refuses, with what each refusal says.
+-- Route fields a session refuses, with each refusal.
 local UNCARRIED: {[string]: string} = {budgets = "sessions carry no budgets; remove route.budgets",
     supervision = "sessions carry no stall supervision; remove route.supervision"}
 
@@ -46,9 +45,8 @@ local function uncarried(route: Row): Result?
     return nil
 end
 
--- create binds a session to an open thread of its workspace in which the
--- principal takes part. A hook-delivered session answers its CLI's hooks in
--- the shape that CLI's driver declares, so it names that driver.
+-- Binds a session to an open thread of its workspace that the principal takes
+-- part in. A hook-delivered session names the driver whose hook shape it answers.
 function M.create(tx: sql.Transaction, who: Principal, input: Creation): Result
     local workspace = who.workspace
     local refused_route = uncarried(input.route)
@@ -95,9 +93,8 @@ end
 local ATTACH_RESERVED: {[string]: boolean} = {session_ref = true, thread_id = true, owner_id = true, workspace_id = true,
     action_id = true, delivery = true, native_attempt_id = true, origin_request_id = true, operation_key = true,
     prompt_attempt_id = true, prompt_epoch = true, prompt_state = true}
--- attach gives a session its next native attempt. The attempt's admission
--- replaces the route's admitted facts; the session's own identity and delivery
--- stay as created. An attempt keeps the admission of its first attachment.
+-- Gives a session its next native attempt: the admission replaces the route's
+-- facts, and identity and delivery stay. An attempt keeps its first admission.
 function M.attach(tx: sql.Transaction, who: Principal, session_ref: string, attempt: string, admitted: Row, key: string): Result
     local refused_route = uncarried(admitted)
     if refused_route then return refused_route end
@@ -125,13 +122,12 @@ function M.attach(tx: sql.Transaction, who: Principal, session_ref: string, atte
     return records.finish(tx, op, session_ref, {session = session_ref, operation = op.ref, attempt_id = attempt})
 end
 
--- The prompt fact of a session is what its current attempt's agent last showed
--- at its prompt: ready for a message, waiting for the person on a screen of its
--- own, busy, or typed: Bee typed a message and the agent has reported nothing
--- since.
+-- What the current attempt's agent last showed at its prompt: ready, waiting on
+-- a screen only the person answers, busy, or typed (Bee typed a message and the
+-- agent has reported nothing since).
 type PromptState = "ready" | "waiting" | "busy" | "typed"
 
--- prompt_of is the prompt fact the attempt reported to this Sessions owner.
+-- The prompt fact the attempt reported to this Sessions owner.
 function M.prompt_of(tx: sql.Transaction, route: journal.Route, attempt: string): (string?, Result?)
     if route.prompt_attempt_id ~= attempt then return nil, nil end
     local epoch, stopped = records.current_epoch(tx)
@@ -153,17 +149,14 @@ local function write_prompt(tx: sql.Transaction, session: Session, attempt: stri
     return transaction.success(nil, false)
 end
 
--- prompt_typed records that Bee types a message into the attempt's terminal.
 function M.prompt_typed(tx: sql.Transaction, session: Session, attempt: string): Result
     return write_prompt(tx, session, attempt, "typed")
 end
 
--- report_prompt records what the attempt's agent reports about its prompt and
--- answers whether a waiting message may be typed. A standing report is a
--- state that holds until the next one: it writes only what changes, and a
--- ready one counts after Bee typed only once the agent reported something else,
--- as the agent still reads ready for a moment after the message is entered. A
--- session start is a new proof by itself.
+-- Records an attempt's prompt report and answers whether a waiting message may
+-- be typed. A state report writes only changes. A ready one counts after Bee
+-- typed only after another report, since the agent reads ready for a moment after
+-- entering the message. A session start proves itself.
 function M.report_prompt(tx: sql.Transaction, session: Session, attempt: string, fact: "ready" | "waiting" | "busy", standing: boolean): (boolean?, Result?)
     local route, route_error = journal.route(session)
     if not route then return nil, failure("INTERNAL", route_error or "session route is corrupt") end
@@ -185,8 +178,8 @@ function M.consumption(tx: sql.Transaction, session: string): (Consumption?, Res
     return {provider_steps = steps, tool_calls = tools, tokens = tokens, wall_time_ms = started > 0 and math.max(0, records.now_ms() - started) or 0}, nil
 end
 
--- shown_title is the session's explicit name, or else its automatic title:
--- the title it opened with and the first nonblank line of the first prompt its owner or its own window sent.
+-- The explicit name, else the automatic title: the opening title and the first
+-- nonblank line of the first prompt from the owner or its window.
 function M.shown_title(tx: sql.Transaction, session: Session): (string?, Result?)
     if session.name then return session.name, nil end
     local opened = titles.clean(tostring(session.title))
@@ -205,8 +198,7 @@ function M.shown_title(tx: sql.Transaction, session: Session): (string?, Result?
     return titles.join({opened, line}), nil
 end
 
--- linked_approvals are the requests the turn's own permission exchange asked,
--- which the turn keeps in its checkpoint.
+-- Requests the turn's permission exchange asked, kept in its checkpoint.
 local function linked_approvals(checkpoint: Row?): {[string]: boolean}
     local linked: {[string]: boolean} = {}
     local kept = checkpoint and bounds.object(checkpoint.permission_checkpoint)
@@ -218,11 +210,10 @@ local function linked_approvals(checkpoint: Row?): {[string]: boolean}
     return linked
 end
 
--- describe reads one session of a workspace, or of any when none is named.
--- With reasons it says what the session waits for, and with banner the request
--- waiting on its thread, which the caller has checked it may see. A quiet turn is stalled
--- unless a live wait of the turn or a request its own exchange asked explains
--- it; quiet carries the silence either way.
+-- Reads one session of a workspace, or of any. With reasons it says what the
+-- session waits for; with banner, the request waiting on its thread, which the
+-- caller has checked it may see. A quiet turn is stalled unless a live wait or a
+-- request of its exchange explains it.
 function M.describe(tx: sql.Transaction, workspace: string?, session_ref: string, reasons: boolean?, banner: boolean?): (Description?, Result?)
     local session, query_error = journal.session(tx, session_ref, workspace)
     if not session then return nil, records.missing(query_error, "session") end
@@ -268,7 +259,7 @@ function M.describe(tx: sql.Transaction, workspace: string?, session_ref: string
         terminal_input = proven
     end
     local activity: "idle" | "working" | "blocked" | "stalled" = "idle"
-    -- A queued message is no work of the agent until a turn takes it.
+    -- A queued message counts as work once a turn takes it.
     if counts.reserved + counts.accepted > 0 then activity = "working" end
     if uncertain > 0 or recovery_blocked > 0 or (terminal_input == "held" and session.state == "active" and not turn) then activity = "blocked" end
     local checkpoint, checkpoint_error = journal.checkpoint(turn and turn.checkpoint_json)
@@ -287,7 +278,6 @@ function M.describe(tx: sql.Transaction, workspace: string?, session_ref: string
     local explained = false
     local judged = activity ~= "blocked" and session.state ~= "closed" and (reasons or silence ~= nil)
     if judged or banner then
-        -- One read of the approvals answers both the banner and the wait.
         local rows, pending_error = approvals.session_pending(tx, session_ref, session.owner_actor, banner and session.thread_id or nil, records.now_ms())
         if not rows then return nil, storage(pending_error or "read session approvals") end
         local linked = linked_approvals(checkpoint)
@@ -296,7 +286,7 @@ function M.describe(tx: sql.Transaction, workspace: string?, session_ref: string
             local id = item and bounds.id(item.approval_id)
             if item and id then
                 if not review and records.integer(item.on_thread) == 1 then review = {approval_id = id, title = approvals.review_title(item)} end
-                -- A request of an earlier attempt is not one the running agent waits on.
+                -- The running agent waits only on requests of its own attempt.
                 local attempt = bounds.id(item.attempt_id)
                 if judged and records.integer(item.asked) == 1
                     and (not attempt or not route.native_attempt_id or attempt == route.native_attempt_id) then
@@ -307,7 +297,6 @@ function M.describe(tx: sql.Transaction, workspace: string?, session_ref: string
         end
     end
     if judged then
-        -- The agent's own report of a screen only the person answers.
         if route.native_attempt_id and session.state == "active" then
             local prompt, unread = M.prompt_of(tx, route, route.native_attempt_id)
             if unread then return nil, unread end
@@ -340,8 +329,7 @@ function M.describe(tx: sql.Transaction, workspace: string?, session_ref: string
         activity = activity, activity_evidence = evidence, quiet = silence, wait = reasons and wait or nil, review = review, budget_consumption = used, head_sequence = head_sequence}, nil
 end
 
--- begin_wait records that the calling session is in a bounded await or join
--- until end_wait. A caller that is no session records nothing.
+-- Records that the calling session is in a bounded await or join until end_wait.
 function M.begin_wait(tx: sql.Transaction, who: Principal, timeout_ms: integer): Result
     local session, session_error = journal.session(tx, who.id, nil)
     if session_error then return storage(session_error) end
@@ -358,16 +346,15 @@ function M.begin_wait(tx: sql.Transaction, who: Principal, timeout_ms: integer):
     return transaction.success({wait = wait_id}, false)
 end
 
--- end_wait ends a recorded wait. A wait that ends is no progress of its turn,
--- and one already ended changes nothing.
+-- Ends a recorded wait; repeating it is safe. Turn progress stays as it is.
 function M.end_wait(tx: sql.Transaction, wait_id: string): Result
     local write_error = journal.delete_wait(tx, wait_id)
     if write_error then return storage(write_error) end
     return transaction.success({}, false)
 end
 
--- scan pages the sessions of the principal's workspace and of those a host
--- grant lets it list, or of one of them.
+-- Pages the sessions of the principal's workspace and those a grant lists, or
+-- one of them.
 function M.scan(tx: sql.Transaction, who: Principal, selected: string?, cursor: string?, limit: integer): (Page?, Result?)
     local function listed(home: string): boolean return home == who.workspace or access.may_list_workspace(home) end
     if selected and not listed(selected) then return nil, failure("DENIED", "workspace visibility requires a host grant") end
@@ -386,8 +373,8 @@ function M.scan(tx: sql.Transaction, who: Principal, selected: string?, cursor: 
     return {items = items, next = #rows > limit and items[#items] or nil}, nil
 end
 
--- settle_exited settles only the turn whose checkpoint names the attempt that
--- exited: that attempt can end while a different attachment is active.
+-- Settles the turn whose checkpoint names the exited attempt, which may differ
+-- from the attached one.
 local function settle_exited(tx: sql.Transaction, session: Session, op: records.Operation, attempt: string): Result?
     local turn, turn_error = journal.active_turn(tx, session.session_ref)
     if turn_error then return storage(turn_error) end
@@ -413,8 +400,8 @@ end
 local ALLOWED: {[string]: {[string]: boolean}} = {active = {suspended = true, closing = true, closed = true},
     suspended = {active = true, closing = true, closed = true}, closing = {closed = true}, closed = {}}
 type Transition = {expected_revision: integer?, exited_attempt: string?}
--- transition moves a session through its lifecycle. An exited attempt settles
--- the turn it left and suspends the session only while it is the attached one.
+-- Moves a session through its lifecycle. An exited attempt settles its turn and
+-- suspends the session only if attached.
 function M.transition(tx: sql.Transaction, who: Principal, session_ref: string, target: string, key: string, options: Transition?): Result
     local exited = options and options.exited_attempt
     local expected = options and options.expected_revision
@@ -464,7 +451,7 @@ function M.transition(tx: sql.Transaction, who: Principal, session_ref: string, 
     return records.finish(tx, op, session_ref, {session = session_ref, operation = op.ref, state = target, revision = revision, committed_at = op.now, sequence = sequence})
 end
 
--- leave_thread ends a removed session's membership in the thread it keeps.
+-- Ends a removed session's membership in the thread it keeps.
 local function leave_thread(tx: sql.Transaction, thread_id: string, session_ref: string): string?
     local member, member_error = reader.member(tx, thread_id, session_ref)
     if member_error then return member_error end
@@ -488,9 +475,8 @@ local function removable(tx: sql.Transaction, who: Principal, session_ref: strin
     return op, session, shared, nil
 end
 
--- request_removal records a request to remove a session; the request stays as
--- its receipt. With history it asks to remove the session's thread too, which
--- only a thread no one else takes part in allows.
+-- Records a removal request as its receipt. With history the thread goes too,
+-- which only a thread the session holds alone allows.
 function M.request_removal(tx: sql.Transaction, who: Principal, session_ref: string, history: boolean, key: string): Result
     local op, session, shared, stop = removable(tx, who, session_ref, key, {session = session_ref, delete = false, history = history or nil})
     if not op or not session then return assert(stop) end
@@ -500,10 +486,9 @@ function M.request_removal(tx: sql.Transaction, who: Principal, session_ref: str
     return records.finish(tx, op, session_ref, {session = session_ref, operation = op.ref, state = "removing", committed_at = op.now, history = history or nil})
 end
 
--- delete removes the rows the journal keeps only for a closed session whose
--- removal was requested. Its thread goes too when a request asked for the
--- history and the thread is still the session's alone; otherwise the thread
--- records that the session was removed and the session leaves it.
+-- Deletes the journal rows of a closed session whose removal was requested. The
+-- thread goes when history was asked for and the session holds it alone, else it
+-- records the removal and the session leaves.
 function M.delete(tx: sql.Transaction, who: Principal, session_ref: string, key: string): Result
     local op, session, shared, stop = removable(tx, who, session_ref, key, {session = session_ref, delete = true})
     if not op or not session then return assert(stop) end
@@ -525,8 +510,7 @@ function M.delete(tx: sql.Transaction, who: Principal, session_ref: string, key:
     return records.finish(tx, op, session_ref, receipt)
 end
 
--- rename gives the session an explicit name, which its title shows from then
--- on; no name returns it to its automatic title.
+-- Sets the explicit name; no name returns the automatic title.
 function M.rename(tx: sql.Transaction, who: Principal, session_ref: string, name: string?, key: string): Result
     if name and not records.text(name, 128) then return failure("INVALID_ARGUMENT", "a name is 1 to 128 bytes of text without control characters") end
     local workspace = access.reach(who, session_ref, "rename")

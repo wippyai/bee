@@ -1,5 +1,5 @@
--- MIT. What the person's answer about session access grants: to one bee's
--- agents over the sessions here, or to one agent here over another bee's.
+-- MIT. What the person's answer about session access grants: one bee's agents
+-- over sessions here, or one agent here over another bee's.
 local bounds = require("bounds")
 local clock = require("clock")
 local grants = require("grants")
@@ -9,15 +9,14 @@ M.INBOUND = "bee.threads.sessions:allowance"
 M.OUTBOUND = "bee.threads.sessions:peer_access"
 M.DOMAIN = "session_access"
 type Object = {[string]: unknown}
--- access is the exact authority one bee's agents hold: over sessions here, or
--- for one agent here over sessions of another bee.
+-- The exact authority granted.
 function M.access(ref: string, data: Object, scope: string, duration: integer?, now: integer): grants.Terms
     return {domain = M.DOMAIN, terms = {kind = duration and "window" or "until_revoked", time_basis = "absolute"},
         scope = {type = "exact", parameters = {kind = "operation", ref = ref, revision = "1", payload = {peer = data.peer, workspace_id = data.workspace_id,
             destination = data.destination, subject = data.subject, requester_name = data.agent, scope = scope}}},
         metadata = {ref = ref, granted_ms = now}, until_ms = duration and now + duration or nil, permanent = true}
 end
--- decided grants what the person answered to an allowance question.
+-- Grants what the person answered.
 function M.decided(issue: grants.Issue, request: ended.Ended): string?
     if request.outcome ~= "approved" then return nil end
     local data, answer = request.payload, bounds.object(request.response)

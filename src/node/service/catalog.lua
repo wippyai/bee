@@ -1,4 +1,4 @@
--- MIT. Installed node applications, menus and appearance settings.
+-- MIT. Installed applications, menus and appearance.
 local env = require("env")
 local registry = require("registry")
 local logger = require("logger")
@@ -15,15 +15,13 @@ local function find_registered(filter)
 end
 
 local M = {}
--- A menu an app names and an installed app, as the catalog lists them.
 type Menu = {id: string, title: string, location: string, order: integer}
 type CatalogApp = {id: string, title: string, menus: {Menu}, singleton: boolean, drags: boolean}
 type Theme = appearance.Theme
 
 local MENU_TYPE = "bee.menu"
--- role_app is the admitted app Bee declares for role. Only Bee assigns a
--- role: governance refuses it in delivered content, so an app declaring one
--- from a governed overlay is a defect, logged with both ids and never chosen.
+-- The admitted app Bee declares for role; a governed overlay declaring one is
+-- logged and skipped.
 local function role_app(role: string, workspace_id: string): (string?, string?)
     local host: {[string]: boolean} = {}
     for _, entry in ipairs(application.host_entries(descriptor.TYPE, "process.lua")) do host[tostring(entry.id)] = true end
@@ -52,9 +50,7 @@ local function role_app(role: string, workspace_id: string): (string?, string?)
     return binding and found or nil, nil
 end
 
--- menus returns the installed menus, registry entries of type MENU_TYPE whose
--- data names a title, the place the menu shows (the Start panel or the
--- desktop's context menu) and its order there, by id.
+-- Menu entries with title, location and order, by id.
 local function menus(): ({[string]: Menu}?, string?)
     local entries, find_error = find_registered({["meta.type"] = MENU_TYPE})
     if not entries then return nil, "installed menus cannot be read: " .. tostring(find_error) end
@@ -71,8 +67,7 @@ local function menus(): ({[string]: Menu}?, string?)
     return found, nil
 end
 
--- catalog lists the installed apps: process entries of type bee.application whose
--- meta.application declares them, each with the installed menus it names.
+-- bee.application process entries with the menus they name.
 local function catalog(workspace_id: string?): ({CatalogApp}?, string?)
     local installed, menus_error = menus()
     if not installed then return nil, menus_error end
@@ -114,9 +109,7 @@ local function admitted(apps: {CatalogApp}, workspace_id: string): ({CatalogApp}
     return visible, nil
 end
 
--- themes returns the installed themes, registry entries of type
--- appearance.TYPE whose data is a palette, ordered by title, and the id of
--- the one marked meta.default.
+-- Palette entries by title and the default id.
 local function themes(): ({Theme}?, string?, string?)
     local entries, find_error = find_registered({["meta.type"] = appearance.TYPE})
     if not entries then return nil, nil, "installed themes cannot be read: " .. tostring(find_error) end
@@ -156,9 +149,8 @@ local function resolve_theme_override(installed: {Theme}, raw: unknown): appeara
     return nil
 end
 
--- stored_appearance returns the node's appearance settings: any BEE_THEME
--- override, else the installed theme its setting names, else the default theme
--- entry, else the built-in palette, its background and its taskbar style.
+-- BEE_THEME, else the stored theme, default entry or built-in palette, with
+-- background and taskbar style.
 local function stored_appearance(installed: {Theme}, default_id: string?): appearance.Preferences
     local defaults = appearance.defaults()
     local override = env.get("bee.node.service:theme")
@@ -181,7 +173,7 @@ local function stored_appearance(installed: {Theme}, default_id: string?): appea
     return {theme = chosen or defaults.theme, background = background, taskbar = taskbar}
 end
 
--- signature identifies an app catalog, so the owner announces real changes only.
+-- Identifies a catalog so only real changes are announced.
 local function signature(apps: {CatalogApp}): string
     local parts: {string} = {}
     for _, app in ipairs(apps) do

@@ -1,4 +1,4 @@
--- MIT. Probe capture drains both pipes and honors an explicit caller wait bound.
+-- MIT.
 local test = require("test")
 local env = require("env")
 local json = require("json")

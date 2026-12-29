@@ -1,8 +1,6 @@
 -- SPDX-License-Identifier: MIT
--- The launch's admission of a person's provider configuration file, applied
--- to the file as the selected placement delivers it. Configuration setup runs
--- it before asking the person, so a file the launch refuses is never offered
--- for approval.
+-- Admits a person's provider configuration as the placement delivers it, run
+-- before asking the person.
 local registry = require("registry")
 local bounds = require("bounds")
 local formats = require("formats")
@@ -38,8 +36,7 @@ local function container_home(provider: string, raw: unknown): types.ProviderHom
     end
     return {provider = provider, private = true, variable = nil, directory = nil, files = files}
 end
--- check returns why the launch refuses content, the person's file at
--- source_path delivered into the session as base_path.
+-- Why the launch refuses the file at source_path delivered as base_path.
 function M.check(context: Context, base_path: string, source_path: string, content: string): string?
     local descriptor, _, descriptor_error = profile_values.schema(context.binding_ref)
     if descriptor_error then return descriptor_error end

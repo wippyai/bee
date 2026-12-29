@@ -1,7 +1,4 @@
--- MIT. Test support: a hosted runner process claims an intended attempt and
--- materializes its configuration, so placement supervision observes a present
--- runner exactly as it does for a production runner. The test process keeps
--- the store assertions; the runner only owns the claim and prepare.
+-- MIT.
 local process = require("process")
 local channel = require("channel")
 local security = require("security")
@@ -22,7 +19,6 @@ local TIMEOUT = "30s"
 type Job = {attempt_id: string, generation: integer, request: types.Spec, reply_to: string,
     claim_as: string?, inject_binding_failure: string?}
 type Runner = {pid: string, attempt_id: string}
--- The prepared configuration the runner reports, decoded at the boundary.
 type Prepared = {environment: {[string]: string}, working_directory: string, arguments: {string}, home_path: string}
 type Outcome = {prepared: Prepared?, error: string?, observed: {[string]: unknown}}
 
@@ -33,8 +29,6 @@ local function stay(events: Channel<process.Event>)
     end
 end
 
--- Process entry: claim, wait for the test's go, prepare, then stay present
--- until the test releases the runner.
 function M.main(job: Job)
     local events = assert(process.events())
     local go = assert(process.listen(GO, {message = true}))
@@ -72,8 +66,6 @@ local function await(replies: Channel<process.Message>, topic: string, attempt_i
     return assert(found)
 end
 
--- Spawns the runner entry under the caller's scope and returns once the
--- attempt is claimed. claim_as records another runner identity instead.
 function M.claim(entry: string, request: types.Spec, generation: integer, claim_as: string?, inject_binding_failure: string?): Runner
     local replies = assert(process.listen(CLAIMED, {message = true}))
     local pid, spawn_error = process.with_options({}):with_scope(assert(security.scope())):spawn(entry, "bee:workers",
@@ -105,7 +97,6 @@ local function decode_prepared(raw: unknown): Prepared?
     return {environment = environment, working_directory = working_directory, arguments = arguments, home_path = home_path}
 end
 
--- Runs the claimed runner's prepare and returns its outcome.
 function M.prepare(runner: Runner): Outcome
     local replies = assert(process.listen(PREPARED, {message = true}))
     assert(process.send(runner.pid, GO, {attempt_id = runner.attempt_id}))

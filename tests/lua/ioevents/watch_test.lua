@@ -1,4 +1,4 @@
--- MIT. A granted watch delivers native change notices through the scheduler.
+-- MIT.
 local test = require("test")
 local fs = require("fs")
 local ioevents = require("ioevents")

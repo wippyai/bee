@@ -1,4 +1,4 @@
--- MIT. Decoders for the shared value types every family embeds.
+-- MIT. Shared value decoders.
 local types = require("types")
 local bounds = require("bounds")
 local record_bounds = require("record_bounds")
@@ -137,7 +137,7 @@ function M.rate_limits(value: unknown): (types.RateLimits?, string?)
     end
     return result, nil
 end
--- Content names exactly one carrier: inline text or a stored artifact.
+-- Exactly one of inline text or stored artifact.
 function M.content(value: unknown): (types.Content?, string?)
     local object = bounds.object(value)
     if not object then return nil, "content must be an object" end

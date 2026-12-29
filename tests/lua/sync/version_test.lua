@@ -1,4 +1,4 @@
--- MIT. Generic sync versions remain immutable and have no selection semantics.
+-- MIT.
 local test = require("test")
 local version = require("version")
 local function define_tests()

@@ -36,8 +36,8 @@ local function permitted(scope: string, operation: string): boolean
     return false
 end
 local function failure(message: string): Object return {ok = false, error = message} end
--- approval runs one approval operation of the Sessions owner itself: the
--- questions about session access are its own, whoever's request raised them.
+-- Session access questions are the Sessions owner's own, so it runs their
+-- approval operations itself.
 local function approval(operation: string, request: Object): (Object?, string?)
     local db, open_error = database.open()
     if not db then return nil, open_error end
@@ -46,14 +46,13 @@ local function approval(operation: string, request: Object): (Object?, string?)
     if not result.ok then return nil, result.message or "approval owner refused" end
     return bounds.object(result.value), nil
 end
--- withdraw ends one pending question of the Sessions owner.
 local function withdraw(view: Object, reason: string?): string?
     local ended, err = approval("withdraw", {approval_id = view.approval_id, expected_revision = view.revision,
         proposal_digest = view.proposal_digest, reviewed_digest = view.reviewed_digest, reason = reason})
     return not ended and (err or "withdraw session access question") or nil
 end
--- session_of reads one session of a workspace; the second result is why it
--- could not be read, and neither when it does not exist.
+-- The second result is why the read failed; both are nil when the session does
+-- not exist.
 local function session_of(ref: string, workspace: string): (session_store.Description?, string?)
     local db, open_error = database.open()
     if not db then return nil, open_error end
@@ -115,8 +114,7 @@ local function active_access(workspace: string, ref: string): ({Object}?, string
     table.sort(rows, function(a: Object, b: Object): boolean return tostring(a.peer) < tostring(b.peer) end)
     return rows, nil
 end
--- replace_inbound ends every live allowance of a peer and, with a scope, grants
--- the person's new one, together.
+-- Ends every live allowance of a peer and grants the new one, together.
 local function replace_inbound(peer: string, workspace: string, person: string, scope: string?, duration: integer?): (string?, string?)
     local node, node_error = system.node.id()
     if not node then return nil, tostring(node_error) end
@@ -162,9 +160,8 @@ local function ask_outbound(data: Object, workspace: string, scope: string): (Ob
             scope = {type = "string", enum = {"list", "message", "open"}},
             duration_ms = {type = "integer", minimum = 1, maximum = 2592000000}}}})
 end
--- agent_label names an agent as the person knows it: its driver, saved
--- profile and session title, then the machine it runs on. A title that
--- begins with the profile name stands for both.
+-- The agent as the person knows it: driver, saved profile, title and machine. A
+-- title beginning with the profile name stands for both.
 function M.agent_label(session: Object?, machine: string?): string
     local title = session and bounds.line(session.title, 80)
     local provider = session and bounds.line(session.provider, 40)
@@ -180,8 +177,7 @@ local function agent_of(subject: string, workspace: string): string
     local session = subject:match("^bs:") and session_of(subject, workspace) or nil
     return M.agent_label(session and {title = session.title, provider = session.route.provider, effective_profile = session.route.effective_profile}, machines.read()[system.node.id()])
 end
--- agent_name: the label of the agent session that asks the person something,
--- worded where its session and machine are known.
+-- The label of the agent session asking the person.
 function M.agent_name(raw: unknown): Object
     local asked = bounds.object(raw)
     if not asked or bounds.fields(asked, {"session", "workspace_id"}) then return failure("invalid agent name request") end
@@ -189,19 +185,15 @@ function M.agent_name(raw: unknown): Object
     if not session or not workspace or not session:match("^bs:") then return failure("invalid agent name request") end
     return {ok = true, value = {name = agent_of(session, workspace)}}
 end
--- outcome words the state of the question an agent's request holds: pending in
--- Needs you, denied by the person, or ended without an answer.
+-- State of an agent's question: pending in Needs you, denied or ended unanswered.
 local function outcome(view: Object): string
     if view.state == "pending" then return "pending" end
     if view.state == "decided" and view.decision == "denied" then return "denied" end
     return "ended"
 end
--- peer_access: the gateway asks whether one agent may use sessions on another
--- bee. An answer grants the access; a missing one opens the
--- question in Needs you once per agent action, bee and level. The question
--- keeps its outcome for the rest of that action, so a denial answers every
--- retry; the agent's next action asks again, and the question of an earlier
--- action still pending is withdrawn.
+-- Asked by the gateway: may one agent use sessions on another bee. A missing
+-- answer opens a question in Needs you once per agent action, bee and level; its
+-- outcome holds for that action, and the next action withdraws it.
 function M.peer_access(raw: unknown): Object
     local asked = bounds.object(raw)
     if not asked or bounds.fields(asked, {"workspace_id", "subject", "peer", "destination", "operation", "action"}) then return failure("invalid peer access request") end
@@ -234,11 +226,9 @@ function M.peer_access(raw: unknown): Object
     if not view then return failure(tostring(ask_error)) end
     return {ok = true, value = {granted = false, state = view.state, outcome = outcome(view), approval_id = view.approval_id}}
 end
--- ended_reason says why the session behind a pending cross-bee question has
--- nothing to gain from its answer: a question of this bee's agent whose
--- session was removed, closed or stopped or, when unattributed is set, an inbound
--- question of a previous run that names its asking session nowhere. A
--- question whose session is unreadable stays.
+-- Why a pending cross-bee question is moot: its session was removed, closed or
+-- stopped, or (unattributed) an inbound question of a previous run names none. An
+-- unreadable session keeps it.
 local function ended_reason(data: Object, ref: string, workspace: string, unattributed: boolean): (string?, string?)
     if ref == M.INBOUND then
         if unattributed and data.session == nil then return "the question names no asking session", nil end
@@ -253,10 +243,8 @@ local function ended_reason(data: Object, ref: string, workspace: string, unattr
     if session.state == "suspended" then return "the asking session stopped", nil end
     return nil, nil
 end
--- withdraw_stale ends the pending cross-bee questions of every workspace
--- whose asking session has ended, each with its reason; a workspace_id limits
--- it to one workspace, and unattributed also ends the inbound questions that
--- name no asking session.
+-- Ends pending cross-bee questions whose asking session ended; workspace_id
+-- limits the scope and unattributed adds inbound questions naming no session.
 function M.withdraw_stale(raw: unknown): Object
     local asked = bounds.object(raw)
     if not asked or bounds.fields(asked, {"workspace_id", "unattributed"}) or (asked.unattributed ~= nil and type(asked.unattributed) ~= "boolean") then

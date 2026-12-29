@@ -1,6 +1,5 @@
--- MIT. The listing of the other bees' Sessions the node keeps: what each peer
--- exposes for sessions, read from its discovery reply, and the messages that
--- ask the node's holder for it.
+-- MIT. The node's listing of other bees' Sessions, read from each peer's
+-- discovery reply, and the messages that ask the holder for it.
 local process = require("process")
 local channel = require("channel")
 local uuid = require("uuid")
@@ -15,13 +14,12 @@ M.APP = "bee.harness.app:app"
 type Entry = {node: string, workspace_id: string, scope: string}
 type Reply = {ok: boolean, value: {[string]: unknown}?, error: string?}
 
--- remote_name is the name the holder of node answers to across the hive.
+-- The hive-wide name of a node's holder.
 function M.remote_name(node: string): string
     return M.NAME .. "/" .. node
 end
 
--- entry reduces the discovery reply of node to what its sessions expose, or
--- nil when the peer exposes no session listing.
+-- What a peer's sessions expose, or nil without a session listing.
 function M.entry(node: string, reply: Reply?): Entry?
     local value = reply and reply.ok and bounds.object(reply.value)
     local tools = value and bounds.dense_list(value.tools, 64, "peer tools")
@@ -40,8 +38,8 @@ function M.entry(node: string, reply: Reply?): Entry?
     return {node = node, workspace_id = workspace, scope = opening and "open" or messaging and "message" or "list"}
 end
 
--- read asks this node's holder for the peers' entries; the holder answers once
--- the reads in flight finish. A node without a holder has no peers listed.
+-- Asks this node's holder, which answers once reads in flight finish. No holder
+-- means no peers.
 function M.read(): ({Entry}?, string?)
     local holder = process.registry.lookup(M.NAME, process.registry.LOCAL)
     if not holder then return {}, nil end

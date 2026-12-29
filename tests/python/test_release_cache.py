@@ -61,6 +61,7 @@ def make_worktree(root, base_source, app_source='return base.value', fixture_sou
     files = {
         '.wippy.yaml': "version: '1.0'\nshutdown:\n  timeout: 3s\n",
         'wippy.build.json': json.dumps({'application': {'module': 'bee/bee', 'packs': []}}),
+        'wippy.build.packed.json': json.dumps({'application': {'module': 'bee/bee', 'packs': []}}),
         'dist/bee.wapp': 'wapp',
         'src/env/identity/_index.yaml': json.dumps({'version': '1.0', 'namespace': 'bee.env.identity', 'entries': []}),
         'src/app/base.lua': base_source,

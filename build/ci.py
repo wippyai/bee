@@ -111,7 +111,8 @@ def export():
     with tarfile.open(PREPARED, 'w') as archive:
         for name in ('.wippy/release-module', '.wippy/vendor', '.wippy/lua-cache',
                      '.wippy/cache', '.wippy/prepared.json', 'tests/.wippy/composition', 'tests/.wippy/vendor',
-                     'tests/lua', 'dist/bee.wapp', 'wippy.build.json', 'src/env/identity/_index.yaml'):
+                     'tests/lua', 'dist/bee.wapp', 'wippy.build.json',
+                     'wippy.build.packed.json', 'src/env/identity/_index.yaml'):
             path = Path(os.environ.get('LUA_CACHE', ROOT / name)) if name == '.wippy/lua-cache' else ROOT / name
             if path.exists():
                 archive.add(path, arcname=name, filter=lambda item: None if item.name == '.wippy/cache/application.tar' else item)

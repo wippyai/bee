@@ -26,6 +26,11 @@ def manifest():
     return os.environ.get('MANIFEST', 'wippy.build.json')
 
 
+def packed_manifest():
+    """The copy of it that the pack step records checksums in (PACKED_MANIFEST in the Makefile)."""
+    return str(Path(manifest()).with_suffix('.packed.json'))
+
+
 def resolve_caches():
     """Separate worktree-local mutable release staging from the shared Lua cache."""
     release = os.environ.get('RELEASE_LUA_CACHE')
@@ -116,7 +121,7 @@ def export_profile(profile, cache, fingerprint):
         archive.add(record, arcname='.wippy/profile.json')
         archive.add(cache, arcname='.wippy/lua-cache')
         if profile == 'strict':
-            for name in ('dist/bee.wapp', manifest(), 'src/env/identity/_index.yaml'):
+            for name in ('dist/bee.wapp', packed_manifest(), 'src/env/identity/_index.yaml'):
                 archive.add(ROOT / name, arcname=name)
 
 
@@ -129,7 +134,7 @@ def assemble(cache, fixtures):
     lua_seed.retain_current(cache, selected)
     subprocess.run(['python3', 'build/release_builder.py'], cwd=ROOT, check=True)
     environment = dict(os.environ, BEE_RELEASE_LUA_CACHE=str(seed), BEE_RELEASE_EXPORT=str(source))
-    subprocess.run([str(ROOT / '.wippy/bin/bee-release-builder'), 'build', manifest(),
+    subprocess.run([str(ROOT / '.wippy/bin/bee-release-builder'), 'build', packed_manifest(),
                     '-o', 'dist/bee'], cwd=ROOT, env=environment, check=True)
 
 

@@ -13,7 +13,7 @@
 #   make e2e BEE=<binary>  drive that binary through its screen: the journeys of
 #                  e2e/journeys, with frames under e2e/.runs
 #   make e2e-hub BEE=<binary>  the journeys that reach the Wippy Hub
-#   make build     pack the application, record its checksum, build dist/bee
+#   make build     pack the application, build dist/bee
 #   make install   install dist/bee as ~/.local/bin/bee (previous kept as bee.prev)
 #   make runtime-pin RUNTIME_VERSION=<commit>  pin the release build to one runtime commit
 #   make native-pin NATIVE_VERSION=<commit>    pin the release build's native module to one pushed Bee commit
@@ -226,8 +226,13 @@ test-shard: test-prepare
 
 
 
+# The builder records pack checksums in the manifest it packs, and resolves pack
+# paths and wippy.lock beside it, so it packs a copy of the pinned manifest.
+PACKED_MANIFEST = $(MANIFEST:.json=.packed.json)
+
 define PACK_APPLICATION
-$(BUILDER) pack $(MANIFEST) --toolchain $(WIPPY) --version $(VERSION)
+cp $(MANIFEST) $(PACKED_MANIFEST)
+$(BUILDER) pack $(PACKED_MANIFEST) --toolchain $(WIPPY) --version $(VERSION)
 endef
 
 build: lint
@@ -246,7 +251,7 @@ release-prepare: tools
 	LUA_CACHE=$(LUA_CACHE) RELEASE_LUA_CACHE=$(RELEASE_LUA_CACHE) VERSION=$(VERSION) MANIFEST=$(MANIFEST) python3 build/prepare.py
 
 release-compile: ci-tools
-	BEE_RELEASE_SOURCE=$(abspath .wippy/release-module) .wippy/bin/bee-release-builder build $(MANIFEST) -o dist/bee
+	BEE_RELEASE_SOURCE=$(abspath .wippy/release-module) .wippy/bin/bee-release-builder build $(PACKED_MANIFEST) -o dist/bee
 	GOOS=$(if $(GOOS),$(GOOS),$(shell go env GOHOSTOS)) GOARCH=$(if $(GOARCH),$(GOARCH),$(shell go env GOHOSTARCH)) python3 build/verify_target.py dist/bee
 
 TARGET ?= linux/amd64

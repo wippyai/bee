@@ -217,6 +217,7 @@ the package, workspace, dependency lock and pinned build respectively.
 `src/corpus/manifest.json` and generated reference pages come from
 `make agent-corpus-local`. Build identity (`src/env/identity/_index.yaml`),
 fixture composition and copied fixture sources, `wippy.build.local.json`,
+`wippy.build*.packed.json`,
 `.wippy/`, `.bee/` and `dist/` are generated or local state, not authored code.
 
 ## Build
@@ -238,7 +239,8 @@ make build
 platform and build configuration, then links the verified tools from
 `~/.cache/bee-tools/<key>/` into `.wippy/bin`. `make tools-key` prints that key.
 Cached tools also work from a source archive. `make build` lints and packs the
-application, records its checksum and compiles `dist/bee`. Build identity
+application, records the pack checksums in `wippy.build.packed.json`, a copy of
+the pinned manifest, and compiles `dist/bee`. Build identity
 records Git HEAD, or `unknown` in a source archive. `make install` builds and
 installs the binary in `~/.local/bin`, keeping the previous binary as `bee.prev`.
 

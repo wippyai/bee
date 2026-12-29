@@ -69,7 +69,7 @@ function M.ensure_image(spec: spec_codec.Spec): (boolean, string?)
 end
 local function provider_home(loaded: Loaded): (string?, string?)
     if loaded.spec.home_volume then return loaded.spec.home_volume, nil end
-    local path, path_error = local_attempts.configured_home(loaded.request)
+    local path, path_error = local_attempts.configured_home(loaded.request, true)
     if not path then return nil, path_error end
     local executor, executor_error = resources.executor()
     if not executor then return nil, executor_error end
@@ -77,7 +77,7 @@ local function provider_home(loaded: Loaded): (string?, string?)
 end
 -- Host path of the empty folder bound over masked paths, beside the configured home.
 local function mask_source(loaded: Loaded): (string?, string?)
-    local path, path_error = local_attempts.configured_home(loaded.request)
+    local path, path_error = local_attempts.configured_home(loaded.request, true)
     if not path then return nil, path_error end
     local executor, executor_error = resources.executor()
     if not executor then return nil, executor_error end

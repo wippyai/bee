@@ -77,6 +77,11 @@ function M.ensure(vol: fs.FS, path: string): string?
     return nil
 end
 -- An existing directory means another attempt claimed the key.
+-- Whether the attempt's home is its session's retained one. A container attempt
+-- under an authority grant has its own.
+function M.retained(request: types.Spec, container: boolean): boolean
+    return request.session_ref ~= nil and request.launch.home_ref ~= nil and not (container and request.authority_grant_id ~= nil)
+end
 function M.create_attempt(home_key: string): (string?, string?)
     local vol, vol_error = volume()
     if not vol then return nil, vol_error end

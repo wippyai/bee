@@ -9,6 +9,9 @@
 #   make test-drivers  lint and run the bee/drivers module suites in drivers/test
 #   make drivers-release  publish drivers/ at the version drivers/wippy.yaml names
 #                  and pin wippy.lock and wippy.build.json to the published digest
+#   make e2e-self  vet and test the end-to-end harness in e2e/, without a binary
+#   make e2e BEE=<binary>  drive that binary through its screen: the journeys of
+#                  e2e/journeys, with frames under e2e/.runs
 #   make build     pack the application, record its checksum, build dist/bee
 #   make install   install dist/bee as ~/.local/bin/bee (previous kept as bee.prev)
 #   make runtime-pin RUNTIME_VERSION=<commit>  pin the release build to one runtime commit
@@ -172,6 +175,16 @@ RUNS ?= 5
 budgets: boot-check
 	for run in $$(seq $(RUNS)); do python3 -m tests.runner.run --wippy $(abspath $(WIPPY)) --lua-cache $(LUA_CACHE) --lua-cache-mode $(TEST_CACHE_MODE) --shards $(SHARDS) --ceilings --record-budgets --tests $(TESTS) || exit 1; done
 
+# The end-to-end harness is its own Go module. Its journeys run the given
+# binary in isolated run directories with stub agent CLIs and need git and
+# sqlite3 on the host.
+e2e-self:
+	cd e2e && go vet ./... && env -u BEE go test -count=1 ./...
+
+e2e:
+	@test -n "$(BEE)" || { echo "set BEE=<bee binary>"; exit 2; }
+	cd e2e && BEE=$(abspath $(BEE)) go test -count=1 -v ./journeys
+
 # The bee/drivers module's suites run in its standalone harness, drivers/test,
 # against drivers/src alone. Its lock pins the harness dependencies. The runner
 # starts from a clean environment and empty harness value storages; provider
@@ -283,4 +296,5 @@ release-package:
 
 .PHONY: builder-version test-prepare test-shard test-drivers test-native release-prepare release-compile ci-tools ci-tools-outputs ci-prepare ci-import ci-stamp ci-require ci-warm ci-gate ci-plan release-package release-rosetta release-verify release-publish
 
+.PHONY: e2e e2e-self
 .PHONY: hygiene fixture-install ci-profile ci-assemble ci-lint

@@ -7,6 +7,7 @@ require (
 	github.com/stretchr/testify v1.12.1
 	github.com/wippyai/go-lua v1.9.1
 	github.com/wippyai/runtime v0.1.14-0.20261228160231-7019f5a9a051
+	github.com/wippyai/wapp v0.1.3-0.20261003195239-f1e565edf8ff
 	golang.org/x/sys v0.51.0
 )
 
@@ -166,7 +167,6 @@ require (
 	github.com/wippyai/tree-sitter-markdown v0.0.3 // indirect
 	github.com/wippyai/tree-sitter-sql v0.0.4 // indirect
 	github.com/wippyai/tty v0.0.0-20261003165107-bf08248c5f14 // indirect
-	github.com/wippyai/wapp v0.1.3-0.20261003195239-f1e565edf8ff // indirect
 	github.com/wippyai/wasm-runtime v0.0.0-20261121010540-07adc5435254 // indirect
 	github.com/x448/float16 v0.8.4 // indirect
 	github.com/xuri/efp v0.0.3-0.20260924042702-217b81952dec // indirect

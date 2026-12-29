@@ -1,5 +1,5 @@
--- MIT. A pure, bounded modal for the shell: a confirmation or one line of
--- text. id names what the shell asked, so it knows what an answer applies to.
+-- MIT. A pure bounded modal for the shell: a confirmation or one line of text,
+-- identified by what the shell asked.
 local tty = require("tty")
 local appearance = require("appearance")
 
@@ -19,9 +19,7 @@ local function copy_spec(spec: Spec): Spec
         accept = spec.accept, initial = spec.initial}
 end
 
--- The interaction decoder rejects oversized or control-bearing initial values.
--- Keep the renderer defensive because it is also useful with directly-created
--- values in pure tests and callers that have not crossed that decoder.
+-- Defensive: tests and callers may construct values without the decoder.
 local function utf8_size(first: integer): integer
     if first < 0x80 then return 1 end
     if first < 0xe0 then return 2 end
@@ -98,8 +96,7 @@ local function insert(state: State, text: string)
     state.left, state.right, state.selected = left .. text, right, false
 end
 
--- message_lines wraps text to width, breaking between words; a word wider
--- than a line is cut.
+-- Wraps at words; an overlong word is cut.
 local function message_lines(text: string, width: integer): {string}
     local lines: {string} = {}
     if width <= 0 then return lines end
@@ -297,8 +294,7 @@ function M.draw(canvas: tty.Canvas, state: State, width: integer, height: intege
         put(canvas, button.x, buttons_row, button_text(state, button.action, button.width), button.width, theme.text, theme.surface)
     end
 
-    -- On a one-row viewport the only useful visible affordance is Cancel;
-    -- keep the button from being overwritten by the clipped title/message.
+    -- On one row only Cancel shows, so the title must not overwrite it.
     local top = p.height >= 3 and p.y + 1 or p.y
     local content_end = p.height >= 3 and buttons_row - 1 or (p.height == 2 and p.y or p.y - 1)
     local title_y = top

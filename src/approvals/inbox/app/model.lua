@@ -1,10 +1,6 @@
--- MIT. The approvals inbox model, pure: what the viewer sees of the owner's
--- requests, what may be asked of the owner and when, and how every reply
--- is folded back. Decision authority stays with the approval owner: the
--- model holds a viewed revision and one in-flight request, never a
--- decision of its own. Every text from a request is bounded and stripped
--- of control sequences before it reaches a frame, and a proposal payload
--- is rendered only as bounded key and value lines.
+-- MIT. The pure inbox model: the viewer's requests, permitted asks and reply
+-- folding. Decision authority stays with the owner. Request text is bounded and
+-- stripped of control sequences.
 local json = require("json")
 local bounds = require("bounds")
 local windows = require("windows")
@@ -69,7 +65,7 @@ type State = {
     pending: Pending?,
     notice: string,
 }
--- The proposed effect in words: the tool or operation, then the target.
+-- The effect in words: operation, then target.
 local function effect_of(view: ApprovalView, displays: {[string]: Display}?): (string, string)
     local proposal = view.proposal
     local payload = proposal.payload
@@ -111,8 +107,7 @@ function M.question_summary(view: ApprovalView): string?
 end
 type Review = {title: string, access: string?, reason: string?, exposure: string?}
 M.QUESTION = "bee.approvals:question"
--- review: the facts of a request as the card words them. A question an agent
--- asks leads with the fact that an agent asks; its own words are the reason.
+-- Card facts; an agent question leads with its being an agent's.
 function M.review(view: ApprovalView): Review
     if view.proposal.ref == M.QUESTION and view.proposal.payload.review == nil then
         return {title = "An agent asks you a question", reason = "\"" .. M.prompt(view) .. "\""}
@@ -125,9 +120,7 @@ function M.review(view: ApprovalView): Review
     return {title = title and wire.text(title, 8192) or M.prompt(view), access = access and wire.text(access, 8192),
         reason = reason and wire.text(reason, 8192), exposure = exposure and wire.text(exposure, 8192)}
 end
--- displays: the operation owners' bee.approvals.display declarations, keyed
--- by the operation they word: who asks, how long an approval lasts, what it
--- leads to, what the request is about and which decision form it takes.
+-- Owners' bee.approvals.display declarations by operation.
 function M.displays(entries: unknown): {[string]: Display}
     local result: {[string]: Display} = {}
     for _, raw in ipairs(bounds.dense_list(entries, 256, "approval displays") or {}) do
@@ -153,9 +146,7 @@ end
 function M.display(view: ApprovalView, displays: {[string]: Display}?): Display?
     return displays and displays[view.proposal.ref] or nil
 end
--- session_requester: the agent session as its requester line names it, its
--- profile and its title; a title that already begins with the profile name
--- stands alone.
+-- Profile then title; a title starting with the profile stands alone.
 function M.session_requester(profile: string?, title: string): string
     local named = titles.join({profile})
     if named == "" or named == title or title:find(named .. " · ", 1, true) == 1 then return titles.join({title}) end
@@ -178,8 +169,7 @@ function M.duration(view: ApprovalView, displays: {[string]: Display}?): string
     if display and display.duration then return display.duration end
     return "One action" .. ((view.window_max_ttl_ms or 0) >= 1800000 and " (or choose 30 minutes)" or "")
 end
--- answered_where_asked: a pending request its display has answered in the
--- application that asked, unless the request asks to be reviewed in the inbox.
+-- A request answered in the asking application unless it asks for review.
 function M.answered_where_asked(view: ApprovalView, displays: {[string]: Display}?): boolean
     local display = M.display(view, displays)
     return display ~= nil and display.answered_where_asked and not (view.contract and view.contract.presentation == "inbox")
@@ -197,15 +187,14 @@ end
 function M.toggle_technical(state: State)
     state.technical = not state.technical
 end
--- reset_cursor: read a workspace's changes again from the start, as after
--- a repeated delivery or a compaction reset.
+-- Restarts a workspace's changes after repeated delivery or compaction.
 function M.reset_cursor(state: State, workspace: string)
     state.cursors[workspace] = 0
 end
 function M.new(workspaces: {string}, node: string?): State
     return {node = node, machines = {}, resyncing = {}, grants_view = false, grants = {}, grant_selected = 1, longer = false, longer_choices = {}, workspaces = workspaces, cursors = {}, unavailable = {}, rows = {}, known = nil, selected = nil, detail = nil, technical = false, pending = nil, notice = ""}
 end
--- inbox_intent: the next bounded page of one workspace's changes.
+-- The next page of one workspace's changes.
 function M.inbox_intent(state: State, workspace: string): Intent
     return {target = "bee.approvals.binding:inbox", request = {workspace_id = workspace, after_seq = state.cursors[workspace] or 0, limit = M.INBOX_PAGE}}
 end
@@ -224,9 +213,7 @@ local function keep(state: State, view: ApprovalView, seq: integer)
     state.rows[row.approval_id] = row
     if state.detail and state.detail.approval_id == row.approval_id and state.detail.revision <= row.revision then state.detail = view end
 end
--- apply_inbox: fold a page in; a compacted cursor restarts from the oldest
--- retained change, a refusal marks the workspace unavailable. Returns true
--- when more changes wait.
+-- Folds a page; compaction restarts at the oldest retained. True when more remain.
 function M.apply_inbox(state: State, workspace: string, reply: Reply): boolean
     state.resyncing[workspace] = nil
     if reply.kind ~= "success" then
@@ -293,7 +280,7 @@ function M.apply_inbox(state: State, workspace: string, reply: Reply): boolean
     state.cursors[workspace] = page.next_seq
     return page.more
 end
--- rows: pending first, then newest first; bounded.
+-- Pending first, then newest; bounded.
 function M.rows(state: State): {Row}
     local list: {Row} = {}
     for _, row in pairs(state.rows) do
@@ -308,10 +295,8 @@ function M.rows(state: State): {Row}
     while #list > M.MAX_ROWS do table.remove(list) end
     return list
 end
--- arrive: the newest request that came to wait for the person since the
--- last listing takes the selection while no request is open, so a request
--- waiting at the top is not scrolled out of sight by an older selection.
--- It returns whether the selection moved.
+-- A newly waiting request takes the selection while none is open, so it stays
+-- visible; returns whether it moved.
 function M.arrive(state: State, rows: {Row}): boolean
     local previous = state.known
     local known: {[string]: boolean} = {}
@@ -346,7 +331,6 @@ function M.move(state: State, delta: integer)
     index = math.floor(math.max(1, math.min(#list, index + delta)))
     M.select(state, list[index].approval_id)
 end
--- read_intent: the selected request's current view from the owner.
 function M.read_intent(state: State): Intent?
     if not state.selected then
         local first = M.rows(state)[1]
@@ -355,7 +339,7 @@ function M.read_intent(state: State): Intent?
     end
     return {target = "bee.approvals.binding:read", request = {approval_id = state.selected}}
 end
--- Bind the shell's question to exactly the owner revision the user opened.
+-- Binds the question to the revision the user opened.
 function M.confirmation(state: State): Confirmation?
     local detail = state.detail
     if not detail or detail.approval_id ~= state.selected or detail.state ~= "pending" or M.answered_where_asked(detail, state.displays) then return nil end
@@ -391,10 +375,8 @@ function M.apply_read(state: State, approval_id: string, reply: Reply)
         state.notice = wire.text(message, wire.LINE_LIMIT)
     end
 end
--- decision_intent: an explicit decision on the request whose detail is
--- loaded and pending, at the revision and digest the viewer saw; nothing
--- else is asked. The intent stays pending until the owner answers or a
--- read recovers it.
+-- Only the loaded pending request at its seen revision and digest; pending until
+-- answered or recovered.
 function M.decision_intent(state: State, request_id: string, decision: string, ttl_ms: integer?, response: unknown?): (Intent?, string?)
     if state.pending then return nil, "a request is already awaiting the owner" end
     local selected_decision = bounds.member(decision, {"approved", "denied"})
@@ -448,8 +430,7 @@ function M.history(view: ApprovalView, displays: {[string]: Display}?): string?
     if view.allowed_by_grant and grant then return windows.permanent(grant.until_ms) and "allowed until you revoke it" or "allowed by your " .. windows.duration(grant.until_ms - grant.granted_ms) .. " grant" end
     return nil
 end
--- withdraw_intent: the pending request whose detail is loaded; the owner
--- alone knows whether the viewer is its requester and refuses otherwise.
+-- The owner alone checks the viewer is its requester.
 function M.withdraw_intent(state: State, request_id: string): (Intent?, string?)
     if state.pending then return nil, "a request is already awaiting the owner" end
     local detail = state.detail
@@ -459,9 +440,7 @@ function M.withdraw_intent(state: State, request_id: string): (Intent?, string?)
     state.pending = {kind = "withdraw", request_id = request_id, approval_id = selected, revision = detail.revision, decision = nil}
     return {target = "bee.approvals.binding:withdraw", request = {approval_id = selected, expected_revision = detail.revision, proposal_digest = detail.proposal_digest, reviewed_digest = detail.reviewed_digest}}, nil
 end
--- answered_lifetime: how long the person's approved answer to a hive session
--- allowance question lets the agent act; an answer without a duration lasts
--- until the person revokes it.
+-- How long an answered hive session allowance lasts; without duration, until revoked.
 function M.answered_lifetime(view: ApprovalView): string?
     if view.policy ~= "hive-session-agents" or view.request_kind ~= "question" or view.state ~= "decided" or view.decision ~= "approved" then return nil end
     local answer = bounds.object(view.response)
@@ -469,16 +448,13 @@ function M.answered_lifetime(view: ApprovalView): string?
     local duration = answer.duration_ms ~= nil and bounds.integer(answer.duration_ms) or nil
     return duration and windows.duration(duration) or "until you revoke it"
 end
--- chosen_on_answer says whether the person picks the lifetime while answering,
--- so a pending allowance question has none yet.
+-- A pending allowance question has no lifetime yet.
 function M.chosen_on_answer(view: ApprovalView): boolean
     return view.policy == "hive-session-agents" and view.request_kind == "question" and view.state == "pending"
 end
--- Hive is this bee's node and the machine name of each node of its hive.
+-- This node and the hive's machine names.
 type Hive = {node: string?, machines: {[string]: string}}
--- person_node: the node of the person who decided: the peer a decision came
--- through, or the request's own bee for one its application recorded; nil for
--- any other approver.
+-- The deciding person's node, nil for other approvers.
 local function person_node(view: ApprovalView, decider_id: string): string?
     local prefix = "bee.approvals.peer."
     if decider_id:sub(1, #prefix) == prefix then return decider_id:sub(#prefix + 1) end
@@ -488,9 +464,7 @@ local function person_node(view: ApprovalView, decider_id: string): string?
     local principal = raw and bounds.object(json.decode(raw))
     return principal and principal.actor_id == decider_id and bounds.id(principal.definition_id) and view.owner_node or nil
 end
--- decided_by: who decided, as the person reads it: "by you" for a decision
--- made on this bee, the machine for one its person made there, and any other
--- approver by the last part of its identity.
+-- "by you", the deciding machine, or the approver's last identity part.
 function M.decided_by(view: ApprovalView, hive: Hive): string
     local decider_id = view.decider_id
     if not decider_id then return "by unknown" end
@@ -499,8 +473,7 @@ function M.decided_by(view: ApprovalView, hive: Hive): string
     if node == hive.node then return "by you" end
     return "on " .. wire.text(hive.machines[node] or "another machine", 160) .. " by its person"
 end
--- The decision line of a request: what was decided and by whom, or why it is
--- not pending any more.
+-- What was decided and by whom, or why it ended.
 function M.assurance(view: ApprovalView): string?
     local decisions = view.lifecycle_records and bounds.array(view.lifecycle_records.decisions, 64)
     local record = decisions and decisions[#decisions] and bounds.object(decisions[#decisions])
@@ -527,10 +500,8 @@ local function outcome_text(state: State, view: ApprovalView): string
     if view.state == "decided" and view.decision then return wire.text(view.decision, 40) .. " " .. M.decided_by(view, state) end
     return view.state
 end
--- apply_answer: the owner's answer to the in-flight request. A conflict or
--- a settled state carries the committed request, which replaces the view;
--- nothing is resubmitted. An absent answer leaves the request pending for
--- recovery.
+-- A conflict or settled state carries the committed request and replaces the
+-- view; an absent answer leaves it pending.
 function M.apply_answer(state: State, request_id: string, reply: Reply?)
     local pending = state.pending
     if not pending or pending.request_id ~= request_id then return end
@@ -601,8 +572,7 @@ function M.apply_answer(state: State, request_id: string, reply: Reply?)
         state.notice = wire.text(message, wire.LINE_LIMIT)
     end
 end
--- recovery_intent: after an unknown answer the request is read; the owner's
--- record, not the lost reply, says what happened.
+-- After an unknown answer the owner's record is read.
 function M.recovery_intent(state: State): Intent?
     local pending = state.pending
     if not pending then return nil end
@@ -631,7 +601,7 @@ function M.apply_recovery(state: State, reply: Reply)
     M.apply_read(state, pending.approval_id, reply)
     state.notice = "Decision outcome remains unknown; refresh to reconcile. " .. state.notice
 end
--- The state word of a request with its glyph.
+-- State word with glyph.
 function M.state_mark(state: string): string
     if state == "approved" then return glyphs.installed end
     if state == "denied" or state == "withdrawn" or state == "expired" then return glyphs.removed end

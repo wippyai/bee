@@ -1,10 +1,5 @@
 [
   {
-    "path": "src/approvals/inbox/app/review_lines.lua",
-    "text": "-- other request. Each statement appears once; \"Now also\" appears only for an",
-    "reason": "Quotes the UI wording whose deduplication the code guarantees."
-  },
-  {
     "path": "src/capability/model.lua",
     "text": "-- absolute path or a bare name the host resolves on its PATH, then the fixed",
     "reason": "Describes an immutable bound, scope, role or host-selected value."

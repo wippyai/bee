@@ -1,6 +1,5 @@
--- MIT. A transport-independent approval adapter for the shared sync protocol.
--- Every UI identity is qualified by the host-selected owner; requests keep their
--- real identity only on the route back to that owner.
+-- MIT. Transport-independent approval adapter for the sync protocol: UI identity
+-- is qualified by owner and real identity used on the way back.
 local bounds = require("bounds")
 local sync = require("sync")
 local source_config = require("source_config")
@@ -76,8 +75,7 @@ local function decode_event_payload(value: unknown): (unknown?, string?)
     return {request = request}, nil
 end
 local function snapshot(self: Client, source: Source): model.Reply
-    -- Stage a complete snapshot away from the visible cache. An interrupted or
-    -- invalid page never exposes a partial snapshot or advances its cursor.
+    -- A snapshot is staged, so an interrupted page exposes nothing and keeps the cursor.
     local next_state = sync.new(source.node_id, source.feed)
     for page_number = 1, 8 do
         local request: Object = {workspace_id = source.workspace_id, limit = 64}
@@ -211,8 +209,7 @@ local function refresh(self: Client, source: Source): model.Reply
     end
     return snapshot(self, source)
 end
--- A batch is one owner transaction, so every request must route to the same
--- owner; each UI identity is translated back to the owner's own before the call.
+-- A batch is one owner transaction, so its requests share an owner.
 local function decide_batch(self: Client, request: Object): model.Reply?
     local items = bounds.dense_list(request.decisions, 16, "decisions")
     if not items or #items == 0 then return failure("INVALID_ARGUMENT", "decisions must list 1 to 16 requests") end

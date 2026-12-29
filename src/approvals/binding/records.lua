@@ -1,4 +1,4 @@
--- MIT. Records for the approvals authority.
+-- MIT. Approval records.
 local sql = require("sql")
 local json = require("json")
 local bounds = require("bounds")
@@ -75,7 +75,7 @@ local function stored(raw: Object, key: string): unknown
     local encoded = raw[key]
     return type(encoded) == "string" and json.decode(encoded) or nil
 end
--- decision_of reads the immutable decision embedded in a decided request.
+-- The immutable decision in a decided request.
 local function decision_of(raw: Object, approval_id: string, revision: integer): DecisionRecord?
     local d = bounds.object(stored(raw, "decision_json"))
     local id, at = d and bounds.id(d.decision_id), d and bounds.integer(d.revision)
@@ -85,8 +85,7 @@ local function decision_of(raw: Object, approval_id: string, revision: integer):
         or not decider or decider.actor_id ~= raw.decider_id or type(d.reason) ~= "string" or not assurance then return nil end
     return {decision_id = id, revision = at, kind = kind, decider = decider, reviewed_revision = at - 1, reason = tostring(d.reason), assurance = assurance}
 end
--- decode_row types one stored request. The store writes every column itself,
--- so a row that does not read back as it was written is corrupt.
+-- A row that does not read back as written is corrupt.
 local function decode_row(value: unknown, tx: sql.Transaction, fetched: lifecycle.Fetched?): (Row?, string?)
     local raw = bounds.object(value)
     if not raw then return nil, "approval row is not an object" end
@@ -108,8 +107,8 @@ local function decode_row(value: unknown, tx: sql.Transaction, fetched: lifecycl
         result = bounds.object(stored(raw, "effect_result_json"))
         if not result then return nil, "approval outcome is corrupt" end
     end
-    -- The window scope matters to a pending request, which may be allowed by
-    -- an earlier window, and to a decided request holding one.
+    -- Window scope applies to pending requests an earlier window may allow and to
+    -- decided ones holding one.
     local owned = handlers.find(proposal.ref) ~= nil
     local grant: windows.Grant? = nil
     local prior = false
@@ -124,8 +123,7 @@ local function decode_row(value: unknown, tx: sql.Transaction, fetched: lifecycl
         if not previous then return nil, previous_error end
         prior = #previous > 0
     end
-    -- A window lasts at most as long as the policy allows, and only a permission
-    -- whose exact proposal is all the person reviews can have one.
+    -- Only a permission whose exact proposal is all the person reviews has a window.
     local maximum = 0
     if kind == "permission" and not owned and contract.reviewed_required ~= true then
         local policies, policies_error = policies_of(fetched)

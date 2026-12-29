@@ -64,10 +64,8 @@ local operations: {[string]: Operation} = {}
 local preparations: {[string]: Preparation} = {}
 local mutating: {[string]: boolean} = {read = true, request = true, decide = true, decide_batch = true, withdraw = true, forget_session = true, consume = true,
     reconcile = true, end_request = true, grant = true}
--- execute: one named operation for an actor over an explicit store. A
--- preparation runs first, outside the transaction, for checks that call
--- other authorities through the executor; the operation then runs inside
--- one transaction and the caller's scope answers every authority check.
+-- Preparation runs outside the transaction for checks calling other authorities;
+-- the operation runs in one transaction under the caller's scope.
 function M.execute(db: sql.DB, actor: string, name: string, request: unknown, now: integer?, executor: funcs.Executor?): Result
     local operation = operations[name]
     if not operation then return failure("INVALID_ARGUMENT", "unknown operation " .. name) end
@@ -90,10 +88,9 @@ function M.execute(db: sql.DB, actor: string, name: string, request: unknown, no
         return operation(tx, actor, object, at, prepared)
     end)
 end
--- A new request waiting for the person is announced on this node, so the
--- desktops working in its workspace open Needs you.
--- failure_subject: the subject an operation's bee.approvals.display names
--- when it asks Bee to announce a failed effect.
+-- A new pending request is announced on this node so workspace desktops open
+-- Needs you. failure_subject: the subject an operation's display names for a
+-- failed effect.
 local function failure_subject(ref: unknown): string?
     local id = bounds.id(ref)
     if not id then return nil end
@@ -153,17 +150,14 @@ local function announce(value: unknown, db: sql.DB, requested: boolean)
         {approval_id = approval_id, title = title or "Review request", count = count, failed = failed == true, request = announced_request})
     if not sent then logger:warn("Approval not announced", {approval_id = approval_id, error = tostring(send_error)}) end
 end
--- wake_owner: a decision that wrote its owner's rows wakes that owner to act
--- on them; rows left by a lost wake are the owner's startup backlog.
+-- Wakes the owner; rows of a lost wake are its startup backlog.
 local function wake_owner(value: unknown)
     local view = bounds.object(value)
     local proposal = view and bounds.object(view.proposal)
     local owner = proposal and handlers.find(proposal.ref)
     if owner and owner.worker and view and view.state ~= "pending" and view.effect_completed_at == nil then demand.wake(owner.worker) end
 end
--- announce_changes: the approval owner announces the changes this node has yet
--- to be told of, in the order the store recorded them, from its own process,
--- and marks each once it is told.
+-- Announces unannounced changes in store order and marks each.
 function M.announce_changes(db: sql.DB): string?
     while true do
         local read = transaction.read(db, part_model.LABEL, function(tx: sql.Transaction): Result
@@ -191,8 +185,6 @@ function M.announce_changes(db: sql.DB): string?
         if #changes < 64 then return nil end
     end
 end
--- Every method authenticates the caller, opens the linked owner store and
--- executes.
 local function run(request: unknown, name: string): Reply
     local actor = actor_id()
     if not actor then return M.reply(failure("UNAUTHENTICATED", "no actor")) end
@@ -244,8 +236,7 @@ function M.feed_snapshot(value: unknown): Reply return run(value, "feed_snapshot
 function M.feed_read_after(value: unknown): Reply return run(value, "feed_read_after") end
 function M.list(value: unknown): Reply return run(value, "list") end
 function M.reconcile(value: unknown): Reply return run(value, "reconcile") end
--- next_deadline: the delay, on the store's clock, after which the owner
--- worker next has stored work due without a write, or nil when none waits.
+-- Delay until stored work next falls due, or nil.
 function M.next_deadline(db: sql.DB): (integer?, string?)
     local now = now_ms()
     local at, problem = store.next_deadline(db, now, part_model.RETENTION_MS)

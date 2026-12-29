@@ -1,4 +1,4 @@
--- MIT. Queries for the approvals authority.
+-- MIT. Approval queries.
 local sql = require("sql")
 local hash = require("hash")
 local security = require("security")
@@ -47,7 +47,7 @@ local function op_read(tx: sql.Transaction, actor: string, object: Object, now: 
     if not current then return storage(expire_error or "expire approval") end
     return success(part_records.view(current), not expired_now)
 end
--- changes: an approver's bounded catch-up over one workspace's changes.
+-- An approver's bounded catch-up over one workspace.
 local function changes_after(tx: sql.Transaction, actor: string, owner: string, workspace: string, after: integer, limit: integer): ({Object}?, integer, boolean, string?)
     local rows, rows_error = store.changed_after(tx, after, limit, workspace)
     if not rows then return nil, after, false, rows_error end
@@ -82,9 +82,8 @@ local function op_inbox(tx: sql.Transaction, actor: string, object: Object, now:
     if not changes then return storage(err or "read inbox") end
     return success({changes = changes, next_seq = next_seq, more = more}, false)
 end
--- list: the requester's own requests, newest first, bounded.
--- A visibility-scoped snapshot/feed adapter over the approval owner's existing
--- transactional ledger. It never copies approval authority into the sync store.
+-- The requester's requests, newest first: a visibility-scoped adapter over the
+-- owner's ledger; approval authority stays there.
 local function feed_scope(actor: string, workspace: string): (string?, string?, string?, Result?)
     local native, native_error = node()
     if not native then return nil, nil, nil, failure("UNAVAILABLE", "native node identity unavailable: " .. tostring(native_error)) end

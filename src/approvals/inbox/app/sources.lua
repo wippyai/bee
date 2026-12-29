@@ -1,5 +1,4 @@
--- MIT. Host-selected inbox source identities.  This is deliberately pure: it
--- qualifies remote rows for the local model but does not grant an owner call.
+-- MIT. Pure host-selected inbox source identities; qualifying grants no owner call.
 local hash = require("hash")
 local bounds = require("bounds")
 local M = {}
@@ -10,14 +9,11 @@ local function digest(value: string): string
     if not measured then error("hash inbox source: " .. tostring(measure_error)) end
     return measured
 end
--- A remote owner never leaks its native request identifier into the local
--- model.  The deterministic qualified ID is also the key of its route.
+-- A deterministic local ID hides the remote one and keys its route.
 function M.remote_id(source_id: string, approval_id: string): string
     return "remote:" .. digest(source_id .. "\n" .. approval_id)
 end
--- add admits the source of workspace on node, once. The model and the feed
--- client share the configuration's lists, so they read a source that joins
--- them while the inbox runs like one configured at its start.
+-- Admits a source once; model and feed share the lists, so it is read while running.
 function M.add(configured: Config, local_node: string, node: string, workspace: string): (Source?, string?)
     local local_owner = node == local_node
     local id = local_owner and workspace or "source:" .. digest(node .. "\n" .. workspace)

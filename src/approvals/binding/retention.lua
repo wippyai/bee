@@ -1,4 +1,4 @@
--- MIT. Retention for the approvals authority.
+-- MIT. Approval retention.
 local sql = require("sql")
 local security = require("security")
 local bounds = require("bounds")
@@ -16,10 +16,8 @@ local storage = part_values.storage
 local success = part_values.success
 local decode_row = part_records.decode_row
 local expire_if_due = part_projections.expire_if_due
--- reconcile: the owner expires every pending request and active grant past its
--- deadline and forgets requests whose lifetime ended a retention window ago and
--- whose asking session has heard the outcome. An idempotency key older than that horizon can
--- create a fresh request; that is the advertised dedupe horizon.
+-- Expires overdue requests and grants and forgets requests past retention whose
+-- session heard the outcome. Older idempotency keys create fresh requests.
 local function op_reconcile(tx: sql.Transaction, actor: string, object: Object, now: integer, prepared: Object?): Result
     if not security.can(part_model.OWN, "*") then return failure("DENIED", "caller is not the approval owner") end
     local due, due_error = store.due(tx, now, part_model.EXPIRE_BOUND)

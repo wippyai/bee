@@ -1,7 +1,6 @@
 -- SPDX-License-Identifier: MIT
--- The person's approval of an install: propose files one request for an exact
--- review and generation; decided writes the install row inside the
--- transaction that records the person's answer.
+-- The person's install approval: propose files one request per review and
+-- generation; decided writes the install row in the answering transaction.
 local funcs = require("funcs")
 local hash = require("hash")
 local bounds = require("bounds")
@@ -110,8 +109,7 @@ local function call_rpc(exec: funcs.Executor, endpoint: string, req: Object, err
     return rep, nil
 end
 
--- supersede ends a request a newer choice replaced. The row that named it has
--- moved on, so an answer that arrives first is refused by decided.
+-- Ends a replaced request; an answer arriving first is refused by decided.
 function M.supersede(approval_id: string, reason: string, executor: funcs.Executor?): (boolean, Refusal?)
     local exec = executor or funcs.new()
     local rep, err = call_rpc(exec, READ, {approval_id = approval_id}, approval_id, "UNAVAILABLE", "cannot read approval")
@@ -126,9 +124,7 @@ function M.supersede(approval_id: string, reason: string, executor: funcs.Execut
     return closed ~= nil, end_error
 end
 
--- propose files one request for the exact review at the next generation and
--- records it as the slot's wanted choice; the same proposal waits on the
--- request it already filed.
+-- One request per review and generation, recorded as the wanted choice.
 function M.propose(proposal: Proposal, opts: ProposeOptions?): (Outcome?, Refusal?)
     local rev, review_digest, exp_gen, verr = M.validate_proposal(proposal)
     if not rev or not review_digest or not exp_gen then return nil, verr end
@@ -176,9 +172,8 @@ function M.propose(proposal: Proposal, opts: ProposeOptions?): (Outcome?, Refusa
     return out :: Outcome?, err
 end
 
--- decided writes what the person's answer means for the slot. An approval
--- authorizes the generation and review it named, or is refused when the slot
--- has moved on; any other ending returns the slot to what is installed.
+-- Approval authorizes the named generation and review unless the slot moved;
+-- other endings keep what is installed.
 function M.decided(rows: store.ApprovalRows, request: ended.Ended): string?
     local payload = request.payload
     if request.outcome ~= "approved" then

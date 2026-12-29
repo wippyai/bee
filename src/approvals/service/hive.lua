@@ -1,5 +1,4 @@
--- MIT. This node's approvals route: the approvals operations and watches
--- another node's dispatch sends, served as that node's peer.
+-- MIT. This node's approvals route, served as the calling node's peer.
 local worker = require("worker")
 local process = require("process")
 local channel = require("channel")

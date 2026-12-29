@@ -1,8 +1,7 @@
 -- SPDX-License-Identifier: MIT
--- Migration runner of applications and libraries: runs wippy/migration strictly
--- scoped to the install's own dedicated SQLite database and staged migration
--- entries, never reaching bee:db or host functions/processes. Also checks
--- ledger compatibility for going back.
+-- Runs wippy/migration scoped to the install's dedicated database and staged
+-- entries, never reaching bee:db or host functions, and checks ledger
+-- compatibility for going back.
 local registry = require("registry")
 local security = require("security")
 local bounds = require("bounds")
@@ -48,16 +47,15 @@ end
 
 type Staged = {
     owner: string, slot: admission.Slot, component: string,
-    -- The migrations with the entries they import, as the stage holds them.
+    -- Migrations with their staged imports.
     entries: {Object}, resident: {[string]: boolean}?,
     migrations: {hub_migrations.Entry}, checksums: {[string]: string},
     bindings: {[string]: {database_id: string}}?, databases: {string},
 }
 type ClearStage = (string) -> (boolean, Refusal?)
 
--- execute runs the staged migrations under ONE narrow policy granting ONLY
--- db.get on the install's own database ids and funcs.call on its migration
--- ids. The stage is an overlay: nothing of it outlives the run.
+-- Runs staged migrations under one policy granting db.get and funcs.call on them;
+-- the stage is an overlay discarded after.
 local function execute(staged: Staged, clear_stage: ClearStage?): (boolean, Refusal?)
     local pid = scope_policy_id(staged.owner)
     local ids: {string}, resources: {string} = {}, {}
@@ -75,8 +73,7 @@ local function execute(staged: Staged, clear_stage: ClearStage?): (boolean, Refu
     local ok_stage, stage_err = materialize.reconcile_entries(stage, entries, false, staged.resident)
     if not ok_stage then return false, stage_err end
 
-    -- The body is recorded before the ledger can name it. The ledger decides
-    -- what ran, so a crash in between leaves a record that counts for nothing.
+    -- The body is recorded before the ledger names it; the ledger decides.
     local bodies, record_err = store.applied_migrations(staged.slot)
     if bodies then
         local pending = false
@@ -86,7 +83,7 @@ local function execute(staged: Staged, clear_stage: ClearStage?): (boolean, Refu
         if pending then _, record_err = store.record_migrations(staged.slot, bodies) end
     end
 
-    -- Every failure is named: each one leaves something to repair.
+    -- Every failure is reported.
     local failures: {Refusal} = {}
     if not record_err then
         local ok_call, exec_res, exec_err = pcall(function()
@@ -111,7 +108,6 @@ local function execute(staged: Staged, clear_stage: ClearStage?): (boolean, Refu
     return false, admission.refusal(first.code, first.target, table.concat(messages, "; "), first.remedy)
 end
 
--- Execute pending migrations for `review` strictly scoped to the app's own dedicated SQLite DBs.
 function M.run(art: artifact.Artifact, review: admission.Review, opts: {clear_stage: ((string) -> (boolean, Refusal?))?}?): (boolean, Refusal?)
     if review.artifact ~= art.digest then
         return false, admission.refusal("CONFLICT", review.slot.name, "migration review artifact does not match artifact digest")
@@ -120,7 +116,7 @@ function M.run(art: artifact.Artifact, review: admission.Review, opts: {clear_st
     local entries, eerr = admission.content(art)
     if not entries then return false, eerr end
 
-    -- Verify every migration targets only an admitted dedicated SQLite database of this review.
+    -- Each migration targets an admitted dedicated database of this review.
     local allowed_dbs: {[string]: admission.Database} = {}
     local db_ids: {string} = {}
     for _, d in ipairs(review.databases) do
@@ -164,7 +160,7 @@ function M.run(art: artifact.Artifact, review: admission.Review, opts: {clear_st
         }
     end
 
-    -- Provision dedicated SQLite database entries first so sql.get resolves them.
+    -- Databases are provided first so sql.get resolves them.
     local ok_db, db_err = materialize.provide_databases(review.owner, review.databases)
     if not ok_db then return false, db_err end
 
@@ -174,18 +170,15 @@ function M.run(art: artifact.Artifact, review: admission.Review, opts: {clear_st
         migrations = runner_entries, checksums = checksums, bindings = bindings, databases = db_ids}, opts and opts.clear_stage)
 end
 
--- applied_library lists the migrations a library's database already ran, none
--- while the host has not provided it.
+-- Applied library migrations; none until the database is provided.
 function M.applied_library(component: string): ({string}?, Refusal?)
     local database = admission.library_database(component)
     if not registry.get(database.id) then return {}, nil end
     return store.applied_ids(database.id)
 end
 
--- run_library runs what a library's database has not run yet, before the
--- library itself is installed: a migration that fails leaves the node without
--- the library. entries are its migrations and everything they import that the
--- node does not hold as it is.
+-- Runs pending library migrations before installing the library; a failure leaves
+-- it out. entries include unheld imports.
 function M.run_library(component: string, entries: {artifact.Entry}): (boolean, Refusal?)
     local slot, owner = admission.library_slot(component)
     local database = admission.library_database(component)
@@ -225,8 +218,7 @@ function M.run_library(component: string, entries: {artifact.Entry}): (boolean, 
         migrations = pending, checksums = checksums, databases = {database.id}}, nil)
 end
 
--- library answers the Hub, which installs the library its data belongs to: only
--- the Hub's own scope may name entries to run.
+-- Answers the Hub; only the Hub's scope may name entries to run.
 function M.library(value: unknown): {ok: boolean, value: unknown, error: Refusal?}
     if not security.can("bee.hub.execute", "bee.hub.service:worker") then
         return {ok = false, error = admission.refusal("DENIED", nil, "only the Hub asks for a library's data", "install the library from the Library")}

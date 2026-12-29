@@ -1,5 +1,5 @@
--- MIT. Creates the fresh baseline approval owner store; refuses any
--- pre-existing approval tables plainly without modifying or deleting files.
+-- MIT. Creates the baseline approval store; pre-existing approval tables are
+-- refused and left intact.
 local schema = require("schema")
 
 return require("migration").define(function()

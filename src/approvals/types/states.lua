@@ -1,4 +1,4 @@
--- MIT. The kinds of request an approval answers and the states it moves through.
+-- MIT. Request kinds and states.
 local M = {}
 
 type RequestKind = "permission" | "question"

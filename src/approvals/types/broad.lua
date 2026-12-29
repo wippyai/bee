@@ -1,22 +1,17 @@
--- MIT. The broad authority a request asks the person for: what each entry may
--- do, and the one wording of it every surface shows. A person reads the list
--- grouped by what it lets the package do, most powerful first, with the
--- entries behind each line on request. A list that does not decode whole is
--- malformed, and a malformed list is never approved.
+-- MIT. The broad authority a request asks, with one wording for every surface,
+-- grouped by power, strongest first. A list that fails to decode is never approved.
 local bounds = require("bounds")
 local M = {}
 M.MAX_ITEMS = 256
 M.MAX_BYTES = 4096
--- One power of one entry: kind is the entry's kind and of what the power
--- reaches, for a power that names it.
+-- One power of one entry: entry kind and, where named, what it reaches.
 type Item = {entry: string, kind: string, power: string, of: string?}
 type Power = {id: string, says: string}
--- Every power a request may ask for, most powerful first. %s stands for what
--- the power reaches.
+-- Powers, strongest first; %s is what it reaches.
 local POWERS: {Power} = {
     {id = "self_grant", says = "can grant itself any permission"},
     {id = "anything", says = "can do anything in this Bee"},
-    -- Stated beside any other power here that reaches the causes.
+    -- Shown beside other powers that reach raw causes.
     {id = "causes", says = "can read the raw text of failures kept on this node"},
     {id = "group", says = "has every permission of the group %s"},
     {id = "control", says = "can read and control this Bee"},
@@ -44,12 +39,11 @@ local POWERS: {Power} = {
 local RANK: {[string]: integer} = {}
 for index, power in ipairs(POWERS) do RANK[power.id] = index end
 
--- Bee runs its own background services on this host under this group.
+-- Bee's background services' group.
 local WORKERS = "bee:workers"
 local WORKER_GROUP = "wippy.security:process of wippy/security"
 local ON_WORKERS = "runs in Bee's own worker group"
 
--- phrase words one power as "runs on the host bee:workers".
 function M.phrase(power: string, of: string?): string
     if power == "host" and of == WORKERS then return ON_WORKERS end
     local says = POWERS[assert(RANK[power], "unknown power " .. power)].says
@@ -57,8 +51,7 @@ function M.phrase(power: string, of: string?): string
     return before and before .. tostring(of) .. after or says
 end
 
--- statement names the entry and its power, for the person who wants to know
--- which part of the package a line stands for.
+-- Names the entry behind a line.
 function M.statement(item: Item): string
     return item.entry .. " " .. M.phrase(item.power, item.of)
 end
@@ -103,8 +96,7 @@ local function groups(items: {Item}): {Group}
         if left ~= right then return left < right end
         return a.phrase < b.phrase
     end)
-    -- Services that run on Bee's worker host under its services' group do both
-    -- as one thing: they run the way Bee's own services do.
+    -- Worker host and services' group together run as Bee's own services.
     local host, permissions = by_phrase[ON_WORKERS], by_phrase[M.phrase("group", WORKER_GROUP)]
     if not host or not permissions or #host.items ~= #permissions.items then return found end
     local on_host: {[string]: boolean} = {}
@@ -121,7 +113,7 @@ end
 
 local NOUNS: {[string]: string} = {["process.service"] = "service", ["security.policy"] = "rule", ["security.policy.expr"] = "rule"}
 
--- line is one group as a sentence with how many entries it stands for.
+-- One group as a sentence with its entry count.
 local function line(group: Group): string
     local entries: {[string]: boolean}, count = {}, 0
     local noun = NOUNS[group.items[1].kind] or "part"
@@ -136,14 +128,12 @@ local function line(group: Group): string
     return group.phrase:sub(1, 1):upper() .. group.phrase:sub(2) .. " (" .. counted .. ")"
 end
 
--- lines is the list a person reads and approves.
 function M.lines(items: {Item}): {string}
     local result: {string} = {}
     for _, group in ipairs(groups(items)) do result[#result + 1] = line(group) end
     return result
 end
 
--- details is the same list with each entry's own statement under its line.
 function M.details(items: {Item}): {string}
     local result: {string} = {}
     for _, group in ipairs(groups(items)) do

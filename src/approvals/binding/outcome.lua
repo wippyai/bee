@@ -1,5 +1,4 @@
--- MIT. An owner reports what became of a decision its rows carried out, in
--- the transaction that settles those rows.
+-- MIT. An owner reports a carried-out decision in the transaction settling its rows.
 local sql = require("sql")
 local json = require("json")
 local hash = require("hash")
@@ -14,8 +13,7 @@ function M.report(tx: sql.Transaction, approval_id: string, state: State, result
     if not encoded then return encode_error or "encode approval outcome" end
     return store.complete(tx, approval_id, state, encoded, at)
 end
--- Decision is the person's approval of one request, as its requester may act
--- on it: read in the transaction that acts, so a changed request is never used.
+-- A person's approval, read in the acting transaction so a changed request is unused.
 type Decision = {approval_id: string, workspace_id: string, proposal: {[string]: unknown}, decision_id: string,
     decider_id: string, decider_definition: string?, decided_at: string}
 local function approved(tx: sql.Transaction | sql.DB, approval_id: string, workspace_id: string, requester_id: string): (Decision?, string?)
@@ -34,8 +32,7 @@ local function approved(tx: sql.Transaction | sql.DB, approval_id: string, works
     return {approval_id = approval_id, workspace_id = workspace_id, proposal = proposal, decision_id = decision_id,
         decider_id = decider_id, decider_definition = bounds.id(decider.definition_id), decided_at = decided_at}, nil
 end
--- spend uses the approval's one grant on the caller's operation, with the
--- rows of that operation. A revoked or expired approval grants nothing.
+-- Uses the one grant on the operation's rows; revoked or expired grants nothing.
 function M.spend(tx: sql.Transaction, approval_id: string, workspace_id: string, requester_id: string, operation: string, now: integer): (Decision?, string?)
     local decision, refused = approved(tx, approval_id, workspace_id, requester_id)
     if not decision then return nil, refused end

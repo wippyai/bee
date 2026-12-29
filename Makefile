@@ -275,7 +275,7 @@ e2e-self:
 
 e2e:
 	@test -n "$(BEE)" || { echo "set BEE=<bee binary>"; exit 2; }
-	cd e2e && BEE=$(abspath $(BEE)) go test -count=1 -v ./journeys
+	cd e2e && BEE=$(abspath $(BEE)) go test -count=1 -v -timeout 30m ./journeys
 
 # The Hub journeys install from the public Wippy Hub and need the network.
 e2e-hub:

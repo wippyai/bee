@@ -80,7 +80,7 @@ func (j *journey) everyFrame(t *testing.T, history []term.Snapshot, after uint64
 			if recordErr != nil {
 				t.Fatal(recordErr)
 			}
-			t.Errorf("%s: %v\nframe %s", action, fault, entry.Files.PNG)
+			t.Errorf("%s: %v\nframe %s", action, fault, bee.HostPath(entry.Files.PNG))
 			return
 		}
 	}

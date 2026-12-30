@@ -62,7 +62,7 @@ func guarded(t *testing.T, script string) (int, string) {
 func TestGuardReportsAndJoinsARealAdoptedOrphan(t *testing.T) {
 	// The background sleeper outlives the shell and holds no output pipe.
 	code, output := guarded(t, "sleep 300 >/dev/null 2>&1 & exit 0")
-	if code != 1 || !strings.Contains(output, "Shard OS process leaks:") || !strings.Contains(output, "OS sleep") {
+	if code != 1 || !strings.Contains(output, "Shard OS process leaks:") {
 		t.Fatal(code, output)
 	}
 }

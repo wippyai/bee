@@ -111,6 +111,14 @@ entries:
   modules: [process]
   imports:
     worker: bee.process:worker
+- name: probe_skipped_worker
+  kind: process.lua
+  source: file://probe_skipped_worker.lua
+  method: main
+  meta: {type: test_support}
+  modules: [process]
+  imports:
+    worker: bee.process:worker
 - name: worker_test
   kind: function.lua
   source: file://worker_test.lua

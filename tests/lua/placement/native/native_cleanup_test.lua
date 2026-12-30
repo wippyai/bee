@@ -20,6 +20,9 @@ local harness = require("harness")
 local funcs = require("funcs")
 local security = require("security")
 local tty = require("tty")
+local await = require("await")
+local owner_observer = require("owner_observer")
+local SWEEPER_SERVICE = "bee.placement.native.service:sweeper_service"
 
 local function cleanup_tests()
     test.describe("Native placement cleanup", function()
@@ -263,6 +266,57 @@ local function cleanup_tests()
                 local reported = false
                 for _, item in ipairs(principals.objects(page.evidence)) do reported = reported or item.kind == "session.exit_reported" end
                 test.is_true(reported)
+            end)
+            -- A managed window of a session, its end unproven and its group empty.
+            local function window_in_doubt(name: string)
+                local workspace = string.rep("a", 32)
+                local window_owner = "bee.application:" .. workspace .. ":" .. name
+                local journal = harness.principal(window_owner, {"bee.threads.security:sessions_owner"}, workspace)
+                local opened = harness.value(journal:call("session_create", {operation_key = harness.key(), route = {
+                    delivery = "hook", provider = "claude", definition = name,
+                    placement_methods = {reconcile = "bee.placement.native.binding:reconcile"}}}))
+                local request = native_fixture.retained_launch(window_owner, tostring(opened.session), name)
+                local attempt = native_fixture.attempt_of(native_fixture.call(window_owner, "prepare", request))
+                harness.value(journal:call("session_attach", {session = opened.session, attempt_id = attempt.attempt_id, operation_key = harness.key()}))
+                local owner = tostring(process.pid()):gsub("|0x%x+}$", "|0x7ffffff2}")
+                local db = assert(store.open())
+                test.is_true(arrange.put(db, attempt.attempt_id, {execution = "starting", fields = {runner_pid = owner, is_window = 1},
+                    evidence = {kind = "window.started", detail = "managed window owner " .. owner}}).ok)
+                test.is_true(arrange.put(db, attempt.attempt_id, {execution = "uncertain", spawn = "seen",
+                    fields = {pid = 2147480000, pgid = 2147480000, boot_id = service.host_boot()},
+                    evidence = {kind = "test.in_doubt", detail = "the case leaves the window's end unproven"}}).ok)
+                db:release()
+                return window_owner, attempt.attempt_id, journal, opened.session
+            end
+            local function exit_reported(attempt_id: string): boolean
+                return await.until_changed({"bee_attempts"}, function()
+                    local db = assert(store.open())
+                    local row = assert(store.row(db, attempt_id))
+                    db:release()
+                    return row.exit_reported == 1
+                end, 10000)
+            end
+            test.it("starts the stopped sweeper to report a window exit that reconcile proves", function()
+                local window_owner, id, journal, session = window_in_doubt("proven-exit")
+                owner_observer.stopped(SWEEPER_SERVICE, resources.SWEEPER)
+                local proven = native_fixture.attempt_of(native_fixture.call(window_owner, "reconcile", {attempt_id = id}))
+                test.eq(proven.execution_state, "exited")
+                test.is_true(exit_reported(id), "the window's exit is not reported")
+                test.eq(harness.value(journal:call("session_describe", {session = session})).state, "suspended")
+                owner_observer.stopped(SWEEPER_SERVICE, resources.SWEEPER)
+            end)
+            test.it("has the running sweeper report a window exit the person records", function()
+                local request = native_fixture.launch({"sh", "-c", "exec tail -f /dev/null"}, "direct_process")
+                native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "prepare", request))
+                test.eq(native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "start", {attempt_id = request.attempt_id})).execution_state, "running")
+                local window_owner, id, journal, session = window_in_doubt("cleared-exit")
+                local raw = native_fixture.caller(window_owner, nil, {"bee.harness.security:attempt_clear_policy"})
+                    :call("bee.placement.native.binding:clear", {attempt_id = id})
+                test.is_true(principals.reply(raw).ok)
+                test.is_true(exit_reported(id), "the window's exit is not reported")
+                test.eq(harness.value(journal:call("session_describe", {session = session})).state, "suspended")
+                native_fixture.value(native_fixture.call(native_fixture.OWNER, "stop", {attempt_id = request.attempt_id, mode = "forced"}))
+                owner_observer.stopped(SWEEPER_SERVICE, resources.SWEEPER)
             end)
             test.it("removes the grandchild with the group on stop", function()
                 local holders = native_fixture.holder_watch()

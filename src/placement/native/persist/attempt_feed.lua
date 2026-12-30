@@ -14,4 +14,13 @@ function M.open(): Feed return feed({"bee_attempts"}, {"update"}) end
 -- and supervision stops them.
 M.AUTHORITY = {tables = {"bee_approval_grants", "bee_secret_sources", "bee_secret_values"}, ops = {"update", "delete"}}
 function M.authority(): Feed return feed(M.AUTHORITY.tables, M.AUTHORITY.ops) end
+-- What the sweeper follows: commits to attempts, so that it learns its backlog
+-- emptied whoever wrote it, and changes to the authority their runs hold.
+M.SUPERVISION = {tables = {"bee_attempts", "bee_approval_grants", "bee_secret_sources", "bee_secret_values"},
+    ops = {"update", "delete"}}
+-- A change to authority calls for a pass. A commit to an attempt does not: a
+-- pass writes to attempts, and whoever records an end wakes the sweeper.
+function M.calls_for_sweep(change: {[string]: unknown}): boolean
+    return change.table ~= "bee_attempts"
+end
 return M

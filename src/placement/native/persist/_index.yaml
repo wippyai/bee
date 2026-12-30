@@ -16,7 +16,11 @@ entries:
   - uuid
   - process
   - security
+  - logger
   imports:
+    demand: bee.process:demand
+    resources: bee.placement.native.env:resources
+    supervision: bee.placement.native.persist:supervision
     utf8_text: bee.values:text
     spec: bee.placement:spec
     bounds: bee.drivers.values:bounds

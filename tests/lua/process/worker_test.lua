@@ -49,6 +49,27 @@ local function define_tests()
             db:release()
             process.unlisten(passes)
         end)
+        test.it("retries a failed pass while commits it does not pass for keep arriving", function()
+            local passes = assert(process.listen("bee.test.probe_skipped.pass", {message = true}))
+            local db = assert(sql.get("bee:db"))
+            assert(db:execute("CREATE TABLE IF NOT EXISTS bee_test_probe_skipped (id INTEGER PRIMARY KEY)"))
+            local pid = assert(process.spawn("bee.tests.process:probe_skipped_worker", "bee:workers", tostring(process.pid())))
+            test.eq(next_value(passes, "5s"), 1)
+            local retried: unknown = nil
+            for _ = 1, 30 do
+                assert(db:execute("INSERT INTO bee_test_probe_skipped DEFAULT VALUES"))
+                local event = channel.select({passes:case_receive(), time.after("100ms"):case_receive()})
+                if event.ok and event.channel == passes then
+                    retried = event.value:payload():data()
+                    break
+                end
+            end
+            process.cancel(tostring(pid), "test done")
+            assert(db:execute("DROP TABLE bee_test_probe_skipped"))
+            db:release()
+            process.unlisten(passes)
+            test.eq(retried, 2)
+        end)
         test.it("fails visibly when work is still due after its pass", function()
             local events = assert(process.events())
             local pid = assert(process.spawn_monitored("bee.tests.process:probe_due_worker", "bee:workers", "", true))

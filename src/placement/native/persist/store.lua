@@ -14,6 +14,10 @@ local transitions = require("transitions")
 local spec_codec = require("spec")
 local bounds = require("bounds")
 local utf8_text = require("utf8_text")
+local logger = require("logger")
+local demand = require("demand")
+local resources = require("resources")
+local supervision = require("supervision")
 local M = {}
 M.MAX_EVIDENCE_PAGE = 64
 -- Retained log lines; thread records hold the rest.
@@ -316,23 +320,42 @@ function M.change(tx: sql.Transaction | sql.DB, attempt_id: string, update: Upda
     if not attempt then return refuse("STORAGE", attempt_error or "read changed attempt") end
     return {ok = true, attempt = attempt}
 end
--- Keeps a transaction's changes only when they succeed.
-local function commit(db: sql.DB, changes: (sql.Transaction) -> Result): Result
+-- A native attempt that just ended can leave the sweeper work, such as a window's
+-- exit to report, and the sweeper reads its backlog only when woken.
+local function wake_for_end(db: sql.DB, attempt_id: string)
+    local due, problem = supervision.due(db, "native", attempt_id)
+    if problem then
+        logger:error("An ended attempt's supervision backlog was not read", {attempt_id = attempt_id, cause = problem})
+    elseif due then
+        demand.wake(resources.SWEEPER)
+    end
+end
+local function ended(db: sql.DB | sql.Transaction, attempt_id: string): boolean
+    local row = state(db, attempt_id)
+    local execution = row and placement_decode.execution(row.execution_state)
+    return execution ~= nil and types.ended(execution)
+end
+-- Keeps a transaction's changes to an attempt only when they succeed. Every
+-- route that records an end goes through here, so none has to wake the sweeper.
+local function commit(db: sql.DB, attempt_id: string, changes: (sql.Transaction) -> Result): Result
     local tx = db:begin()
     if not tx then return {ok = false, code = "STORAGE", message = "begin transition"} end
+    local before = ended(tx, attempt_id)
     local changed = changes(tx)
     if not changed.ok then tx:rollback(); return changed end
+    local ends = not before and ended(tx, attempt_id)
     local committed, commit_err = tx:commit()
     if commit_err or committed ~= true then tx:rollback(); return {ok = false, code = "STORAGE", message = "commit transition"} end
+    if ends then wake_for_end(db, attempt_id) end
     return changed
 end
 function M.transition(db: sql.DB, attempt_id: string, update: Update): Result
-    return commit(db, function(tx: sql.Transaction): Result return M.change(tx, attempt_id, update) end)
+    return commit(db, attempt_id, function(tx: sql.Transaction): Result return M.change(tx, attempt_id, update) end)
 end
 -- Returns the claimed row from the same transaction.
 function M.claim(db: sql.DB, attempt_id: string, update: Update): (Result, Row?)
     local claimed: Row? = nil
-    local result = commit(db, function(tx: sql.Transaction): Result
+    local result = commit(db, attempt_id, function(tx: sql.Transaction): Result
         local changed = M.change(tx, attempt_id, update)
         if not changed.ok then return changed end
         local row, row_error = M.row(tx, attempt_id)
@@ -344,7 +367,7 @@ function M.claim(db: sql.DB, attempt_id: string, update: Update): (Result, Row?)
 end
 -- Records an unproven child end; an attempt ended meanwhile is returned as is.
 function M.lose_unended(db: sql.DB, attempt_id: string, evidence: {kind: string, detail: string}): Result
-    return commit(db, function(tx: sql.Transaction): Result
+    return commit(db, attempt_id, function(tx: sql.Transaction): Result
         local row, row_error = state(tx, attempt_id)
         if not row then return {ok = false, code = "STORAGE", message = row_error or "attempt is not recorded"} end
         local execution = placement_decode.execution(row.execution_state)
@@ -372,7 +395,7 @@ end
 -- returned as is.
 local function record_start(db: sql.DB, attempt_id: string, reason: string, released: {kind: string, detail: string}?): Result
     local wrote = false
-    local settled = commit(db, function(tx: sql.Transaction): Result
+    local settled = commit(db, attempt_id, function(tx: sql.Transaction): Result
         local row, row_error = state(tx, attempt_id)
         if not row then return {ok = false, code = "STORAGE", message = row_error or "attempt is not recorded"} end
         local execution = placement_decode.execution(row.execution_state)

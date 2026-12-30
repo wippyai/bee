@@ -96,7 +96,20 @@ M["bee.process.worker.due"] = function(payload: any): unknown
     return controllers.registered("bee.test.probe_due.armed", "bee.test.probe_due.fire")
 end
 
+-- A registered observer of one worker hears each pass it starts and each wait it
+-- returns to, in order.
+local function observe(name: unknown, event: string)
+    local observer = type(name) == "string" and process.registry.lookup("bee.test.worker.observer." .. name, process.registry.LOCAL)
+    if observer then assert(process.send(tostring(observer), "bee.test.worker.observed", {event = event})) end
+end
+
+M["bee.process.worker.idle"] = function(payload: any): unknown
+    observe(payload.name, "idle")
+    return nil
+end
+
 M["bee.process.worker.pass"] = function(payload: any): unknown
+    observe(payload.name, "pass")
     if payload.name == "bee.approvals.outbox" then
         return process.registry.lookup("bee.test.approvals.delivery_paused", process.registry.LOCAL) ~= nil
     end

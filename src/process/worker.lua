@@ -25,6 +25,9 @@ type Options = {
     changes: {string}?,
     -- Operations watched; default inserts and updates.
     change_ops: {string}?,
+    -- Whether a watched commit calls for a pass; default every one does. Any
+    -- commit lets the worker report that it has nothing left to do.
+    calls: (({[string]: unknown}) -> boolean)?,
     -- Also pass on a monitored exit.
     exits: boolean?,
 }
@@ -67,7 +70,15 @@ function M.run(options: Options)
         return options.pass()
     end
     local retrying = not pass()
+    -- Armed once per failed pass, so an event that calls for no pass leaves it due.
+    local retry_wake: channel.Channel<any>? = retrying and time.after(tostring(retry_ms) .. "ms") or nil
     arm()
+    local function again()
+        retrying = not pass()
+        retry_ms = retrying and math.min(retry_ms * 2, M.RETRY_LAST_MS) or M.RETRY_FIRST_MS
+        retry_wake = retrying and time.after(tostring(retry_ms) .. "ms") or nil
+        arm()
+    end
     while true do
         if demanded and options.name and generation > 0 and not retrying
             and (not options.active or not options.active()) then
@@ -78,20 +89,22 @@ function M.run(options: Options)
         if demanded then cases[#cases + 1] = demanded:case_receive() end
         if committed then cases[#cases + 1] = committed:case_receive() end
         if due_wake then cases[#cases + 1] = due_wake:case_receive() end
-        if retrying then cases[#cases + 1] = time.after(tostring(retry_ms) .. "ms"):case_receive() end
+        if retry_wake then cases[#cases + 1] = retry_wake:case_receive() end
+        seam.call("bee.process.worker.idle", {name = options.name})
         local selected = channel.select(cases)
         if selected.channel == committed and (not selected.ok or type(selected.value) ~= "table") then
             -- An overflowed stream ends; the pass reads the tables.
             if stream then stream:close() end
             stream = tables and follow(tables, options.change_ops) or nil
             committed = stream and stream:channel() or nil
-        elseif not selected.ok then break end
+        elseif not selected.ok then break
+        elseif selected.channel == committed and options.calls and not options.calls(selected.value :: {[string]: unknown}) then
+            goto continue
+        end
         if selected.channel == lifecycle then
             if selected.value.kind == process.event.CANCEL then break end
             if options.exits and selected.value.kind == process.event.EXIT then
-                retrying = not pass()
-                retry_ms = retrying and math.min(retry_ms * 2, M.RETRY_LAST_MS) or M.RETRY_FIRST_MS
-                arm()
+                again()
             end
         else
             if selected.channel == demanded then
@@ -103,9 +116,7 @@ function M.run(options: Options)
                 generation = math.floor(value.generation)
             end
             if selected.channel == due_wake then due_wake = nil end
-            retrying = not pass()
-            retry_ms = retrying and math.min(retry_ms * 2, M.RETRY_LAST_MS) or M.RETRY_FIRST_MS
-            arm()
+            again()
         end
         ::continue::
     end

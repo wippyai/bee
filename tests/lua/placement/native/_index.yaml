@@ -546,6 +546,33 @@ entries:
     decode: bee.placement:decode
     protocol: bee.placement.native:protocol
     bounds: bee.drivers.values:bounds
+- name: sweeper_backlog_test
+  kind: function.lua
+  source: file://sweeper_backlog_test.lua
+  method: run
+  meta:
+    type: test
+    suite: bee
+    timeout: 30s
+  modules: [process, channel, time, cdc, events, uuid, security]
+  security:
+    policies:
+    - bee.tests.placement.native:apply_test_policy
+    - bee.placement.native.security:placement_store_policy
+    - bee.placement.native.security:placement_preparer_lock_policy
+    - bee.placement.native.security:placement_service_policy
+    - bee.placement.native.security:placement_runner_policy
+  imports:
+    await: bee.tests.support:await
+    launch_environment: bee.placement.native.service.launch:environment
+    owner_observer: bee.tests.support:owner_observer
+    demand: bee.process:demand
+    resources: bee.placement.native.env:resources
+    arrange: bee.tests.placement:arrange
+    spec_fixture: bee.tests.placement:spec_fixture
+    spec: bee.placement:spec
+    test: wippy.test:test
+    store: bee.placement.native.persist:store
 - name: sweeper_hold
   kind: library.lua
   source: file://sweeper_hold.lua
@@ -1169,6 +1196,8 @@ entries:
   - funcs
   - security
   - tty
+  - cdc
+  - uuid
   security:
     policies:
     - bee.tests.placement.native:apply_test_policy
@@ -1193,6 +1222,8 @@ entries:
     protocol: bee.placement.native:protocol
     quote: bee.drivers.binding:quote
     native_fixture: bee.tests.placement.native:native_fixture
+    await: bee.tests.support:await
+    owner_observer: bee.tests.support:owner_observer
     harness: bee.tests.threads:harness
 - name: window_exit_probe
   kind: process.lua

@@ -15,9 +15,11 @@ local function watch(swept: service.Reply): boolean
     end
     return true
 end
--- Wakes on a watched owner's exit or a grant or credential change.
+-- Wakes on a watched owner's exit or a grant or credential change. Commits to
+-- attempts, whoever writes them, let it report that its backlog emptied.
 local function main()
-    worker.run({name = resources.SWEEPER, demand = true, active = service.pending, exits = true, changes = attempt_feed.AUTHORITY.tables, change_ops = attempt_feed.AUTHORITY.ops,
+    worker.run({name = resources.SWEEPER, demand = true, active = service.pending, exits = true, changes = attempt_feed.SUPERVISION.tables, change_ops = attempt_feed.SUPERVISION.ops,
+        calls = attempt_feed.calls_for_sweep,
         pass = function(): boolean
             local swept = service.sweep()
             if swept.ok and not watch(swept) then swept = service.sweep() end

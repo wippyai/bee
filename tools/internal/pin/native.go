@@ -46,7 +46,7 @@ func pseudoVersion(revision string) (string, error) {
 // the manifest names.
 func Native(args []string) error {
 	if len(args) != 1 || !commit.MatchString(args[0]) {
-		return cli.Usage("usage: native_pin.py <bee commit>")
+		return cli.Usage("usage: native-pin <bee commit>")
 	}
 	version, err := pseudoVersion(args[0])
 	if err != nil {

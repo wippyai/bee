@@ -2,7 +2,7 @@
 
 // Entry and suite deadlines derive from measured execution cost distributions.
 // Each entry keeps its recent passing costs. Its deadline is twice a high
-// percentile of them plus a fixed margin, never above the entry's declared
+// percentile of them plus a constant margin, never above the entry's declared
 // ceiling. An entry whose meta declares `latency: external` drives an external
 // runtime (Docker, a real CLI); its cost follows that runtime's latency tail, so
 // its budget needs more samples and reads the top of its own distribution. An

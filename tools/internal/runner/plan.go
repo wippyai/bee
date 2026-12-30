@@ -27,7 +27,7 @@ type entry struct {
 	order  float64
 }
 
-// entrySet keeps entries in the order they were added, which the plan follows.
+// entrySet keeps entries in insertion order, which the plan follows.
 type entrySet struct {
 	names []string
 	by    map[string]entry

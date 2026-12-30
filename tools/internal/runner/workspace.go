@@ -121,7 +121,7 @@ func edit(path, name string, change func(entry *yamlload.Node)) error {
 }
 
 // copyWorkspace gives a shard its own copy of the composed tests workspace and
-// returns the scratch folder that holds its HOME, temporary directory and tools.
+// returns the scratch folder that holds its HOME, TMPDIR and tools.
 func (l layout) copyWorkspace(root, address string, identities []string, measured costs) (string, error) {
 	if err := os.Mkdir(root, 0o755); err != nil {
 		return "", err

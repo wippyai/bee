@@ -75,7 +75,7 @@ LINT_FLAGS := --memory-limit 1G --set lua.cache.dir=$(LUA_CACHE) --set lua.cache
 	compose binary-identity locked-packs build release-pack release-prepare release-compile install \
 	runtime-pin native-pin drivers-release hub-publish \
 	lint hygiene agent-corpus-local agent-corpus-check fixture-install fixture-lint \
-	check test test-shard test-prepare test-python test-tools test-native test-drivers boot-check budgets \
+	check test test-shard test-prepare test-tools test-native test-drivers boot-check budgets \
 	e2e e2e-hub e2e-upgrade e2e-docker e2e-live e2e-live-stub e2e-self \
 	ci-tools ci-tools-outputs ci-profile ci-assemble ci-import ci-lint ci-stamp ci-require ci-warm ci-plan ci-gate \
 	release-package release-rosetta release-verify release-publish
@@ -235,10 +235,7 @@ boot-check: test-prepare $(BEETEST)
 	$(BEETEST) boot-lifecycle $(abspath $(WIPPY))
 	$(BEETEST) boot $(abspath $(WIPPY)) $(LUA_CACHE) $(TEST_CACHE_MODE)
 
-test-python: $(BEETOOL)
-	python3 -m unittest discover -s tests/python -t .
-
-test-prepare: $(if $(CI_TESTS),fixture-install,fixture-lint test-tools test-python) $(TEST_FIXTURES)/harness/bin/gateway-client
+test-prepare: $(if $(CI_TESTS),fixture-install,fixture-lint test-tools) $(TEST_FIXTURES)/harness/bin/gateway-client
 
 test: boot-check test-drivers test-native $(BEETEST)
 	$(BEETEST) run --wippy $(abspath $(WIPPY)) --lua-cache $(LUA_CACHE) --lua-cache-mode $(TEST_CACHE_MODE) --shards $(SHARDS) --tests $(TESTS)
@@ -342,7 +339,7 @@ ci-assemble: tools $(BEETOOL)
 ci-import: $(BEETOOL)
 	$(BEETOOL) ci import
 
-ci-lint: hygiene agent-corpus-check test-tools test-python
+ci-lint: hygiene agent-corpus-check test-tools
 
 ci-stamp: $(BEETOOL)
 	$(BEETOOL) release-version $(VERSION)

@@ -73,7 +73,7 @@ func TestCheckReportsStalePagesAndUpdateRestoresThem(t *testing.T) {
 	if code := cli.Status(run(root, true, &diagnostics), io.Discard); code != 1 {
 		t.Fatal(code)
 	}
-	want := "docs corpus is stale; run tools/corpus.py: src/corpus/reference_apps/starter.md, manifest record reference_apps/starter\n"
+	want := "docs corpus is stale; run make agent-corpus-local: src/corpus/reference_apps/starter.md, manifest record reference_apps/starter\n"
 	if diagnostics.String() != want {
 		t.Fatal(diagnostics.String())
 	}

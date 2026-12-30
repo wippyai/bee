@@ -180,7 +180,7 @@ a full Git hash with Go's abbreviated revision. Native requirements match Go
 module paths by longest prefix. `.wippy/bin/wippy.go.mod` records the builder's
 resolved versions; `wippy.provenance.json` binds that file's checksum and the
 requested runtime and native pins. `make build` runs
-`build/binary_identity.py` before packing. It verifies those pins and the
+`beetool binary-identity` before packing. It verifies those pins and the
 resolved module file against toolchain provenance, then writes the generated
 `bee.env.identity:binary_identity` registry entry with type `bee.binary_identity`.
 The entry carries the release version, source revision, runtime identity,

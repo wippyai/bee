@@ -195,12 +195,12 @@ func TestArchiveKeepsTreesModesAndLinks(t *testing.T) {
 
 func TestCITestsComposeWithoutLintAndLocalTargetsStillCheckFixtures(t *testing.T) {
 	local := dryRun(t, "test-shard", "SHARD=1", "CI_TESTS=")
-	contains(t, local, "beetool compose", "wippy lint", "unittest discover", "go test -count=1")
+	contains(t, local, "beetool compose", "wippy lint", "go test -count=1")
 	remote := dryRun(t, "test-shard", "SHARD=1", "CI_TESTS=1", "TEST_CACHE_MODE=readonly")
 	contains(t, remote, "beetool compose", "wippy install", "--lua-cache-mode readonly")
-	lacks(t, remote, "unittest discover", "go test", "wippy lint", "verify-prepared")
+	lacks(t, remote, "go test", "wippy lint", "verify-prepared")
 	lint := jobs(t, "ci.yml")["lint"]
-	if run := stepNamed(t, lint, "Hygiene, corpus and Python tests")["run"]; run != "make ci-lint" {
+	if run := stepNamed(t, lint, "Hygiene, corpus and tooling tests")["run"]; run != "make ci-lint" {
 		t.Fatal(run)
 	}
 }
@@ -652,6 +652,9 @@ func TestPreparationIsSharedAndReleaseNeverSavesCachesOrRunsTests(t *testing.T) 
 	if len(golang) != 1 || field(golang[0], "with", "cache") != false || textField(golang[0], "with", "go-version-file") != "tools/go.mod" {
 		t.Error("setup-go")
 	}
+	if len(using(action, "actions/setup-python@")) != 0 {
+		t.Error("the action sets up Python")
+	}
 	if !slices.ContainsFunc(action, func(step object) bool { return text(step, "run") == "make tools" }) {
 		t.Error("the action builds the tools")
 	}
@@ -724,7 +727,7 @@ func TestPreparationIsSharedAndReleaseNeverSavesCachesOrRunsTests(t *testing.T) 
 		t.Error(darwin)
 	}
 	commands := dryRun(t, "release-compile")
-	lacks(t, commands, "process-guard", "beetest", "unittest", "go test", "flock ")
+	lacks(t, commands, "process-guard", "beetest", "go test", "flock ")
 	contains(t, commands, "bee-release-builder build", "beetool release-builder", "beetool verify-target")
 }
 

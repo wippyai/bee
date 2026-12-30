@@ -23,7 +23,7 @@ var versionLine = regexp.MustCompile(`(?m)^version: .*$`)
 // bee/bee pack entry of wippy.build.json.
 func ReleaseVersion(args []string) error {
 	if len(args) != 1 || !semver.Valid(args[0]) {
-		return cli.Usage("usage: release_version.py <semantic version>")
+		return cli.Usage("usage: release-version <semantic version>")
 	}
 	version := args[0]
 	text, err := pytext.ReadText(applicationFile)

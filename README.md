@@ -191,14 +191,14 @@ read [application contracts](src/corpus/docs/application_contracts.md),
 | `src/` | Lua application and registry definitions; folders follow `bee.<path>` namespaces |
 | `tests/lua/` | Suites under the source namespace they exercise, with `bee.tests.<path>` IDs; shared fixtures in `support/` |
 | `tests/fixtures/` | External executables, composed resources and historical-ID fixtures |
-| `tests/runner/`, `tests/python/` | Python test harness and its unit tests; measured budgets and shard costs in `tests/runner/data/` |
+| `tests/runner/data/` | Measured budgets and shard costs of the suite runner |
 | `drivers/` | The published `bee/drivers` module and its suites |
 | `native/` | Go host integration, Hive handshake, hook posting and OS facts |
 | `e2e/` | End-to-end journeys through the built binary's screen, and `beeui` |
-| `build/` | Pinned toolchains, packing, release and CI tooling |
+| `build/` | Hygiene exceptions |
 | `.github/` | CI workflows and setup action |
 | `assets/` | README artwork |
-| `tools` | Go repository tooling: pins, identity, hygiene and the documentation corpus |
+| `tools/` | Go build and check tooling: toolchain, release, CI, suite runner, hygiene and corpus |
 
 `src/app` provides shared application clients and protocols; `src/apps` owns
 built-in Help, Library, Processes, Settings and Terminal applications.
@@ -241,14 +241,11 @@ fixture composition and copied fixture sources, `wippy.build.local.json`,
 
 ## Build
 
-Build on Linux or macOS with Git, Make, Python 3.10 or newer, Go, and a C/C++
-compiler. The Go toolchain version is pinned in `wippy.build.json`; Go can
-fetch that version automatically. Install the Python dependencies, then build:
+Build on Linux or macOS with Git, Make, Go and a C/C++ compiler. The Go
+toolchain version is pinned in `wippy.build.json`; Go can fetch that version
+automatically. Build:
 
 ```sh
-python3 -m venv .wippy/venv
-. .wippy/venv/bin/activate
-python3 -m pip install -r tests/requirements.txt
 make tools
 make build
 ./dist/bee
@@ -277,13 +274,13 @@ support. Fixture agents use isolated homes and fake provider values.
 
 ```sh
 make lint
-make test-python
+make test-tools
 make check SHARDS=8
 ```
 
 `make lint` checks repository hygiene, the documentation corpus, application
 source and fixture composition. After documentation edits, regenerate with `make agent-corpus-local`.
-`make check` runs lint, fixture lint, Python runner and build tests, boot checks and all
+`make check` runs lint, fixture lint, tooling tests, boot checks and all
 Lua suites. Without an
 explicit `SHARDS` value it uses up to four shards, depending on available CPUs.
 `make test TESTS=<substring>` selects Lua entries by ID; `make test-shard
@@ -295,15 +292,15 @@ size limits (65,536 bytes for Lua/Python/Go source; 1,000,000 bytes otherwise).
 Only `assets/bee.gif` is exempt from the general file limit. Domain exceptions
 in `build/hygiene_allowlist.json` require a literal path, exact comment or line,
 and a one-line reason; unused entries fail the check. Lua comment statements
-are parsed without execution in one batch by a Go helper using the toolchain's
-pinned `github.com/wippyai/go-lua` parser. `make tools` and `make hygiene` build
-the helper from `native/`. The existing
+are parsed without execution in one batch with the native host's pinned
+`github.com/wippyai/go-lua` parser. The
 CI lint stage runs this same check through `make ci-lint`.
 
-The Lua suites live in `tests/lua/`, the packaged harness in `tests/runner/`,
-and all Python unit tests in `tests/python/`. `make test-python` discovers every
-Python unit test, including build and release contracts. Runner measurements
-live in `tests/runner/data/`. `make compose` creates a
+The Lua suites live in `tests/lua/`, and the runner that shards them in
+`tools/internal/runner/`; `make test-tools` runs the tooling's own tests,
+including the build and release contracts. Runner measurements live in
+`tests/runner/data/`. The mock servers of the drivers suites are Python scripts
+run by the system `python3`. `make compose` creates a
 copy of the application with test-only seams. Each shard has its own state,
 fixture executables, databases, home and gateway port. The harness pulls
 required digest-pinned Docker images before starting suite deadlines and
@@ -322,8 +319,8 @@ boot checks and eight Lua shards on Linux, and combines their results in the
 Check gate. Platform jobs warm native build caches when required. macOS jobs
 compile and verify release targets; they do not run the Linux process guard.
 
-`python3 -m tests.runner.run --update-durations` records entry body and hygiene costs.
-`python3 -m tests.runner.budgets <passing results.json>` refreshes measured budgets
+`.wippy/build/beetest run --update-durations` records entry body and hygiene costs.
+`.wippy/build/beetest budgets <passing results.json>` refreshes measured budgets
 within the existing deadline limits. `make budgets RUNS=n` measures `n` runs
 under the declared ceilings and appends each passing shard's costs to
 `tests/runner/data/budgets.json`, which the runner reads to balance shards and

@@ -424,7 +424,7 @@ func update(root string, check bool) (stale []string, err error) {
 		data := []byte(page.content)
 		size, digest := measure(data)
 		record := pyjson.O("bytes", size, "id", page.id, "sha256", digest,
-			"source", "generated: tools/corpus.py from "+page.source, "title", page.title, "topic", page.topic)
+			"source", "generated: beetool corpus from "+page.source, "title", page.title, "topic", page.topic)
 		existing, readError := os.ReadFile(target)
 		if readError != nil && !errors.Is(readError, fs.ErrNotExist) {
 			return nil, readError
@@ -498,7 +498,7 @@ func run(root string, check bool, stderr io.Writer) error {
 		return err
 	}
 	if check && len(stale) > 0 {
-		fmt.Fprintln(stderr, "docs corpus is stale; run tools/corpus.py: "+strings.Join(stale, ", "))
+		fmt.Fprintln(stderr, "docs corpus is stale; run make agent-corpus-local: "+strings.Join(stale, ", "))
 		return &cli.Exit{Code: 1}
 	}
 	return nil

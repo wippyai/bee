@@ -14,7 +14,7 @@ var fullCommit = regexp.MustCompile(`^[0-9a-f]{40}$`)
 // Makefile moves the native module's runtime requirement with it.
 func Runtime(args []string) error {
 	if len(args) != 1 || !fullCommit.MatchString(args[0]) {
-		return cli.Usage("usage: runtime_pin.py <40-character runtime commit>")
+		return cli.Usage("usage: runtime-pin <40-character runtime commit>")
 	}
 	manifest, text, err := readManifest(manifestFile)
 	if err != nil {

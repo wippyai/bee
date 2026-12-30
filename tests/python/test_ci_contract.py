@@ -328,7 +328,7 @@ class CIContractTests(unittest.TestCase):
             self.assertNotIn(forbidden, commands)
         self.assertIn('bee-release-builder build', commands)
         self.assertIn('python3 build/release_builder.py', commands)
-        self.assertIn('verify_target.py', commands)
+        self.assertIn('beetool verify-target', commands)
 
     def test_gate_rejects_skipped_cancelled_and_failed_checks(self):
         for status in ('failure', 'cancelled', 'skipped'):

@@ -37,6 +37,11 @@ VERSION ?= 0.2.0-dev
 BIN := .wippy/bin
 BUILDER := $(BIN)/wippy-builder
 WIPPY := $(BIN)/wippy
+# beetool is the repository tooling of tools/, built for the host whatever
+# target GOOS and GOARCH select.
+BEETOOL := .wippy/build/beetool
+BEETOOL_BUILD := cd tools && GOWORK=off GOOS= GOARCH= CGO_ENABLED=0 go build -o ../$(BEETOOL) ./cmd/beetool
+BEETOOL_SOURCES := tools/go.mod tools/go.sum $(shell find tools/cmd tools/internal -type f)
 INSTALL_DIR ?= $(HOME)/.local/bin
 
 MANIFEST := wippy.build.json
@@ -67,7 +72,7 @@ LINT_FLAGS := --memory-limit 1G --set lua.cache.dir=$(LUA_CACHE) --set lua.cache
 	compose binary-identity locked-packs build release-pack release-prepare release-compile install \
 	runtime-pin native-pin drivers-release hub-publish \
 	lint hygiene agent-corpus-local agent-corpus-check fixture-install fixture-lint \
-	check test test-shard test-prepare test-python test-native test-drivers boot-check budgets \
+	check test test-shard test-prepare test-python test-tools test-native test-drivers boot-check budgets \
 	e2e e2e-hub e2e-upgrade e2e-docker e2e-live e2e-live-stub e2e-self \
 	ci-tools ci-tools-outputs ci-profile ci-assemble ci-import ci-lint ci-stamp ci-require ci-warm ci-plan ci-gate \
 	release-package release-rosetta release-verify release-publish
@@ -79,6 +84,9 @@ tools: .wippy/build/lua-parse
 
 .wippy/build/lua-parse: native/cmd/lua-parse/main.go native/go.mod native/go.sum
 	cd native && go build -o ../$@ ./cmd/lua-parse
+
+$(BEETOOL): $(BEETOOL_SOURCES)
+	$(BEETOOL_BUILD)
 
 tools-key:
 	@python3 build/tools.py --manifest $(MANIFEST) --builder $(BUILDER_VERSION) --key
@@ -129,9 +137,9 @@ install: build
 release-prepare: tools
 	LUA_CACHE=$(LUA_CACHE) RELEASE_LUA_CACHE=$(RELEASE_LUA_CACHE) VERSION=$(VERSION) MANIFEST=$(MANIFEST) python3 build/prepare.py
 
-release-compile: ci-tools
+release-compile: ci-tools $(BEETOOL)
 	BEE_RELEASE_SOURCE=$(abspath .wippy/release-module) .wippy/bin/bee-release-builder build $(PACKED_MANIFEST) -o dist/bee
-	GOOS=$(if $(GOOS),$(GOOS),$(shell go env GOHOSTOS)) GOARCH=$(if $(GOARCH),$(GOARCH),$(shell go env GOHOSTARCH)) python3 build/verify_target.py dist/bee
+	GOOS=$(if $(GOOS),$(GOOS),$(shell go env GOHOSTOS)) GOARCH=$(if $(GOARCH),$(GOARCH),$(shell go env GOHOSTARCH)) $(BEETOOL) verify-target dist/bee
 
 TARGET ?= linux/amd64
 
@@ -226,7 +234,7 @@ boot-check: test-prepare
 test-python: .wippy/build/lua-parse
 	python3 -m unittest discover -s tests/python -t .
 
-test-prepare: $(if $(CI_TESTS),fixture-install,fixture-lint test-python) $(TEST_FIXTURES)/harness/bin/gateway-client
+test-prepare: $(if $(CI_TESTS),fixture-install,fixture-lint test-tools test-python) $(TEST_FIXTURES)/harness/bin/gateway-client
 
 test: boot-check test-drivers test-native
 	python3 -m tests.runner.run --wippy $(abspath $(WIPPY)) --lua-cache $(LUA_CACHE) --lua-cache-mode $(TEST_CACHE_MODE) --shards $(SHARDS) --tests $(TESTS)
@@ -245,6 +253,10 @@ check:
 # harness finds no cases.
 DRIVERS_TEST := $(abspath drivers/test)
 DRIVERS_STATE := $(DRIVERS_TEST)/.wippy
+
+# test-tools runs the Go tests of the repository tooling.
+test-tools: $(BEETOOL)
+	cd tools && go vet ./... && go test ./...
 
 # test-native runs the Go tests of the native host, including the idle-timer guard.
 test-native:
@@ -326,7 +338,7 @@ ci-assemble: tools
 ci-import:
 	python3 build/ci.py import
 
-ci-lint: hygiene agent-corpus-check test-python
+ci-lint: hygiene agent-corpus-check test-tools test-python
 
 ci-stamp:
 	python3 build/release_version.py $(VERSION)

@@ -37,7 +37,7 @@ PLATFORM_CACHE_VERSION = 2
 
 
 def application_key():
-    names = run('git', 'ls-files', *composition.SOURCES, 'tests/lua', 'tests/__init__.py', 'tests/runner/__init__.py', 'tests/runner/compose.py', 'tests/runner/locked.py', 'tests/.wippy.yaml',
+    names = run('git', 'ls-files', *composition.SOURCES, 'tests/lua', 'tests/__init__.py', 'tests/runner/__init__.py', 'tests/runner/compose.py', 'tests/.wippy.yaml',
                 'tests/wippy.lock', 'tests/requirements.txt', 'build/ci.py', 'build/composition.py', 'build/prepare.py',
                 'build/lua_seed.py', 'tools/go.mod', 'tools/go.sum', 'tools/cmd', 'tools/internal', 'build/release_builder.py', 'build/tools.py', 'Makefile',
                 'wippy.yaml', 'wippy.lock', '.wippy.yaml').splitlines()

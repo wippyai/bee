@@ -60,7 +60,7 @@ export GIT_CONFIG_KEY_0 := url.file://$(abspath $(RUNTIME_SOURCE)).insteadOf
 export GIT_CONFIG_VALUE_0 := https://github.com/wippyai/runtime
 export GIT_CONFIG_KEY_1 := url.file://$(abspath .).insteadOf
 export GIT_CONFIG_VALUE_1 := https://github.com/wippyai/bee
-$(shell python3 build/local_manifest.py $(RUNTIME_SOURCE) .)
+$(shell ($(BEETOOL_BUILD)) && $(BEETOOL) local-manifest $(RUNTIME_SOURCE) .)
 endif
 
 CACHE_ROOT := $(if $(XDG_CACHE_HOME),$(XDG_CACHE_HOME),$(HOME)/.cache)
@@ -182,11 +182,11 @@ agent-corpus-local:
 agent-corpus-check:
 	python3 tools/corpus.py --check
 
-fixture-install: compose
-	python3 -m tests.runner.locked --cwd tests exclusive tests/.wippy/composition.lock $(abspath $(WIPPY)) install
+fixture-install: compose $(BEETOOL)
+	$(BEETOOL) locked --cwd tests exclusive tests/.wippy/composition.lock $(abspath $(WIPPY)) install
 
-fixture-lint: fixture-install
-	python3 -m tests.runner.locked --cwd tests shared tests/.wippy/composition.lock $(abspath $(WIPPY)) lint $(LINT_FLAGS)
+fixture-lint: fixture-install $(BEETOOL)
+	$(BEETOOL) locked --cwd tests shared tests/.wippy/composition.lock $(abspath $(WIPPY)) lint $(LINT_FLAGS)
 
 hygiene: .wippy/build/lua-parse
 	python3 -m build.hygiene

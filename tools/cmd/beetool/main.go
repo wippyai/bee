@@ -12,11 +12,14 @@ import (
 
 	"github.com/wippyai/bee/tools/internal/cli"
 	"github.com/wippyai/bee/tools/internal/identity"
+	"github.com/wippyai/bee/tools/internal/lock"
 	"github.com/wippyai/bee/tools/internal/pin"
 	"github.com/wippyai/bee/tools/internal/release"
 )
 
 var commands = map[string]cli.Command{
+	"local-manifest":  pin.Local,
+	"locked":          lock.Command,
 	"binary-identity": identity.Command,
 	"hub-publish":     release.HubPublish,
 	"native-pin":      pin.Native,

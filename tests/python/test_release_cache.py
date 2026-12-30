@@ -148,6 +148,16 @@ def run_prepare(root, env, tag, argv=(), fingerprint='fp'):
     return calls
 
 
+class PrepareManifestTests(unittest.TestCase):
+    def test_assembles_with_the_manifest_the_build_selected(self):
+        with patch.dict(os.environ, {"MANIFEST": "wippy.build.local.json"}):
+            self.assertEqual(prepare.manifest(), "wippy.build.local.json")
+            self.assertEqual(prepare.packed_manifest(), "wippy.build.local.packed.json")
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(prepare.manifest(), "wippy.build.json")
+            self.assertEqual(prepare.packed_manifest(), "wippy.build.packed.json")
+
+
 class ReleaseCacheIsolationTests(unittest.TestCase):
     def test_divergent_worktrees_isolate_release_staging_and_preserve_shared_cache(self):
         with tempfile.TemporaryDirectory() as directory:

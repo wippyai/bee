@@ -23,8 +23,7 @@ class ToolsTests(unittest.TestCase):
             directory = Path(directory)
             tree = directory / "archive"
             (tree / "build").mkdir(parents=True)
-            for name in ("tools.py", "binary_identity.py"):
-                shutil.copy2(Path(__file__).resolve().parents[2] / "build" / name, tree / "build" / name)
+            shutil.copy2(Path(__file__).resolve().parents[2] / "build/tools.py", tree / "build/tools.py")
             manifest = {"runtime": {"module": "runtime", "version": "pin", "go": "1.27.1"}}
             value = tools.inputs(manifest, "builder", tools.platform_inputs())
             key = tools.content_key(value)
@@ -94,6 +93,14 @@ class ToolsTests(unittest.TestCase):
             self.assertTrue(tools.import_prebuilt(source, target, value, record["key"]))
             (source / "wippy").write_text("stale copied binary")
             with self.assertRaisesRegex(ValueError, "artifact mismatch"):
+                tools.import_prebuilt(source, target, value, record["key"])
+            (source / "wippy.go.mod").write_text("module fixture\n")
+            provenance["artifacts"]["go.mod"] = tools.digest(source / "wippy.go.mod")
+            (source / "wippy.provenance.json").write_text(json.dumps(provenance))
+            (source / "bee-tools.json").unlink()
+            record["artifacts"] = {p.name: tools.digest(p) for p in source.iterdir()}
+            (source / "bee-tools.json").write_text(json.dumps(record))
+            with self.assertRaisesRegex(ValueError, "does not resolve all pinned modules"):
                 tools.import_prebuilt(source, target, value, record["key"])
 
     def test_cross_compile_target_does_not_change_host_tool_binaries(self):

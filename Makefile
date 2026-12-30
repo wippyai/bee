@@ -79,7 +79,7 @@ LINT_FLAGS := --memory-limit 1G --set lua.cache.dir=$(LUA_CACHE) --set lua.cache
 
 # --- tools ---
 
-tools: .wippy/build/lua-parse
+tools: $(BEETOOL) .wippy/build/lua-parse
 	python3 build/tools.py --manifest $(MANIFEST) --builder $(BUILDER_VERSION) --bin $(BIN)
 
 .wippy/build/lua-parse: native/cmd/lua-parse/main.go native/go.mod native/go.sum
@@ -104,8 +104,8 @@ $(BUILDER) $(WIPPY): | tools
 compose: binary-identity
 	python3 -m tests.runner.compose
 
-binary-identity: tools
-	python3 build/binary_identity.py --manifest $(MANIFEST) --toolchain $(WIPPY) --version $(VERSION) $(if $(REVISION),--revision $(REVISION))
+binary-identity: tools $(BEETOOL)
+	$(BEETOOL) binary-identity --manifest $(MANIFEST) --toolchain $(WIPPY) --version $(VERSION) $(if $(REVISION),--revision $(REVISION))
 
 # The application's locked module packs. A vendor directory that matches
 # wippy.lock makes this a no-op.
@@ -231,7 +231,7 @@ boot-check: test-prepare
 	python3 -m tests.runner.boot_lifecycle $(abspath $(WIPPY))
 	python3 -m tests.runner.boot $(abspath $(WIPPY)) $(LUA_CACHE) $(TEST_CACHE_MODE)
 
-test-python: .wippy/build/lua-parse
+test-python: $(BEETOOL) .wippy/build/lua-parse
 	python3 -m unittest discover -s tests/python -t .
 
 test-prepare: $(if $(CI_TESTS),fixture-install,fixture-lint test-tools test-python) $(TEST_FIXTURES)/harness/bin/gateway-client

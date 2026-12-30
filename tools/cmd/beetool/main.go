@@ -11,12 +11,14 @@ import (
 	"strings"
 
 	"github.com/wippyai/bee/tools/internal/cli"
+	"github.com/wippyai/bee/tools/internal/identity"
 	"github.com/wippyai/bee/tools/internal/pin"
 	"github.com/wippyai/bee/tools/internal/release"
 )
 
 var commands = map[string]cli.Command{
-	"hub-publish": release.HubPublish,
+	"binary-identity": identity.Command,
+	"hub-publish":     release.HubPublish,
 	"native-pin":      pin.Native,
 	"release-version": pin.ReleaseVersion,
 	"runtime-pin":     pin.Runtime,

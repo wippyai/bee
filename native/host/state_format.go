@@ -16,7 +16,7 @@ import (
 	_ "github.com/rqlite/go-sqlite3" // the runtime's SQLite driver
 )
 
-// The state format of this Bee. build/binary_identity.py reads both values into
+// The state format of this Bee. beetool binary-identity reads both values into
 // the pack, whose state guard records and compares them.
 const (
 	StateFormatRevision = 7

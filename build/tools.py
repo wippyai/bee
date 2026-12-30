@@ -10,10 +10,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-if __package__:
-    from . import binary_identity
-else:
-    import binary_identity
+BEETOOL = Path(__file__).resolve().parents[1] / ".wippy/build/beetool"
 
 
 def inputs(manifest, builder, platform):
@@ -43,6 +40,15 @@ def digest(path):
     return value.hexdigest()
 
 
+def verify_identity(source, value):
+    """Require the export's resolved modules to give the pins a binary identity."""
+    result = subprocess.run([str(BEETOOL), "binary-identity", "--check", "--manifest", "-",
+                             "--toolchain", str(source.resolve() / "wippy"), "--version", "0.0.0",
+                             "--revision", "prebuilt"], input=json.dumps(value), capture_output=True, text=True)
+    if result.returncode:
+        raise ValueError(result.stderr.strip())
+
+
 def import_prebuilt(source, target, value, key):
     marker = source / "bee-tools.json"
     if not marker.exists():
@@ -62,7 +68,7 @@ def import_prebuilt(source, target, value, key):
             or provenance["manifest"]["native"] != value["native"]
             or digest(source / "wippy.go.mod") != provenance["artifacts"]["go.mod"]):
         raise ValueError("prebuilt toolchain provenance does not match pins")
-    binary_identity.generate(value, provenance, (source / "wippy.go.mod").read_bytes(), "0.0.0", "prebuilt")
+    verify_identity(source, value)
     for name in record["artifacts"]:
         shutil.copy2(source / name, target / name)
     (target / "inputs.json").write_text(json.dumps(value, indent=2) + "\n")

@@ -8,7 +8,6 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[2]
 
 
-
 class HubPublishTest(unittest.TestCase):
     def test_workflow_packages_exact_bytes_and_refuses_platform_pack_drift(self):
         workflow = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())

@@ -18,17 +18,15 @@ local function state(status: string, details: string?): transitions.State
     return {id = "test:service", status = status, details = details}
 end
 
-local function start(id: string)
-    assert(events.send("supervisor", "service.start", id))
-end
-
-local function ended(id: string)
+-- Starts the service and waits on supervisor updates for a status that follows
+-- its last attempt. Between attempts a service runs without error details.
+local function settled(id: string, status: string, retries: integer)
     local subscription = assert(events.subscribe("supervisor", "service.update"))
     local updates = subscription:channel()
-    start(id)
+    assert(events.send("supervisor", "service.start", id))
     while true do
         local current = system.supervisor.state(id)
-        if current and current.status == "exited" then break end
+        if current and current.status == status and current.retry_count == retries then break end
         local _, open = updates:receive()
         assert(open, "supervisor updates ended")
     end
@@ -133,8 +131,8 @@ local function define_tests()
         test.it("keeps a failed service's text for the person, announces it and leaves a finished one be", function()
             local subscription = assert(events.subscribe("bee.attention", "service.failed"))
             local attention = subscription:channel()
-            ended(FINISHING)
-            start(FAILING)
+            settled(FINISHING, "exited", 0)
+            settled(FAILING, "failed", 2)
             local announced = ""
             while announced ~= FAILING do
                 local event, open = attention:receive()
@@ -165,7 +163,7 @@ local function define_tests()
         test.it("names a failed service by its title without invisible formatting characters", function()
             local subscription = assert(events.subscribe("bee.attention", "service.failed"))
             local attention = subscription:channel()
-            start(TITLED)
+            settled(TITLED, "failed", 2)
             local announced = ""
             while announced ~= TITLED do
                 local event, open = attention:receive()

@@ -3,6 +3,7 @@
 #
 #   make tools     install wippy-builder and build the matching wippy toolchain
 #   make check     lint, fixture lint, boot checks and the sharded Lua suites
+#   make test-tools  vet and test the Go repository tooling in tools/
 #   make lint      lint application and fixture source with that toolchain
 #   make test      run the Lua suites in tests/ against the application source,
 #                  then the drivers module suites
@@ -254,7 +255,7 @@ DRIVERS_STATE := $(DRIVERS_TEST)/.wippy
 
 # test-tools runs the Go tests of the repository tooling.
 test-tools: $(BEETOOL)
-	cd tools && go vet ./... && go test ./...
+	cd tools && go vet ./... && go test -count=1 ./...
 
 # test-native runs the Go tests of the native host, including the idle-timer guard.
 test-native:

@@ -63,7 +63,9 @@ export GIT_CONFIG_KEY_0 := url.file://$(abspath $(RUNTIME_SOURCE)).insteadOf
 export GIT_CONFIG_VALUE_0 := https://github.com/wippyai/runtime
 export GIT_CONFIG_KEY_1 := url.file://$(abspath .).insteadOf
 export GIT_CONFIG_VALUE_1 := https://github.com/wippyai/bee
-$(shell ($(BEETOOL_BUILD)) && $(BEETOOL) local-manifest $(RUNTIME_SOURCE) .)
+ifneq ($(shell ($(BEETOOL_BUILD)) && $(BEETOOL) local-manifest $(RUNTIME_SOURCE) . && echo pinned),pinned)
+$(error the local build manifest for RUNTIME_SOURCE=$(RUNTIME_SOURCE) could not be written)
+endif
 endif
 
 CACHE_ROOT := $(if $(XDG_CACHE_HOME),$(XDG_CACHE_HOME),$(HOME)/.cache)

@@ -868,3 +868,13 @@ func TestAllStagesRunSeriallyWithTheFullSuiteAndAFailedStageFailsTheGate(t *test
 }
 
 func splitLines(text string) []string { return strings.Split(text, "\n") }
+
+func TestAFailedLocalManifestFailsMake(t *testing.T) {
+	command := exec.Command("make", "--no-print-directory", "-n", "builder-version",
+		"RUNTIME_SOURCE="+filepath.Join(t.TempDir(), "absent"))
+	command.Dir = repository(t)
+	out, err := command.CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "local build manifest") {
+		t.Fatalf("make continues over a failed local manifest: %v\n%s", err, out)
+	}
+}

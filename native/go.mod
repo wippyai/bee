@@ -7,7 +7,7 @@ require (
 	github.com/rqlite/go-sqlite3 v1.63.0
 	github.com/stretchr/testify v1.12.1
 	github.com/wippyai/go-lua v1.9.1
-	github.com/wippyai/runtime v0.1.14-0.20261228160231-7019f5a9a051
+	github.com/wippyai/runtime v0.1.14-0.20261230143316-cd0b5fca4e43
 	golang.org/x/sys v0.51.0
 )
 

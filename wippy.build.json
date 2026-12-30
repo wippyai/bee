@@ -3,7 +3,7 @@
   "name": "bee",
   "runtime": {
     "module": "github.com/wippyai/runtime",
-    "version": "7019f5a9a0518382de812eb832ba509de2b0edd9",
+    "version": "cd0b5fca4e43acd4304f2f15c760a5157196b482",
     "go": "1.27.5",
     "tags": [
       "fts5",

@@ -12,8 +12,8 @@ github.com/stretchr/testify v1.12.1 h1:EuwCh5fleGS7H32xRwO3wRGT7DxrDhLAT6FF8MpWD
 github.com/stretchr/testify v1.12.1/go.mod h1:MDEgiDPPsNp5cuIrHPPCyornHKgEVbtFUmoNlxoYthg=
 github.com/wippyai/go-lua v1.9.1 h1:LIYjEYNDidUV0fz9l2Wm3W+IORsMpzSkzwcbSwdKZSc=
 github.com/wippyai/go-lua v1.9.1/go.mod h1:cwD+390gJgx9cs+Zamby/lch5csqPV9RN1aDEfx/27M=
-github.com/wippyai/runtime v0.1.14-0.20261228160231-7019f5a9a051 h1:hhS03c8lii4PUyHRaIX/JC/dGk/xzY7DJTzQ/CGUBs8=
-github.com/wippyai/runtime v0.1.14-0.20261228160231-7019f5a9a051/go.mod h1:nm9c3GUfybTGwcu/oKOKxYrSReMpEeUVkw0+g5PgSac=
+github.com/wippyai/runtime v0.1.14-0.20261230143316-cd0b5fca4e43 h1:0vxgIWG/fMkyzxMbURnaeEGRAWKSOh2edhtQBfg4YLc=
+github.com/wippyai/runtime v0.1.14-0.20261230143316-cd0b5fca4e43/go.mod h1:nm9c3GUfybTGwcu/oKOKxYrSReMpEeUVkw0+g5PgSac=
 github.com/wippyai/wapp v0.1.3-0.20261003195239-f1e565edf8ff h1:hoJdtnO14N9zyv5yiagKhEiezUhppha2Ig4cUksVlJI=
 github.com/wippyai/wapp v0.1.3-0.20261003195239-f1e565edf8ff/go.mod h1:ndCkYR80+osLGbd7AFWlP+3DxwooR+R6cxQYPZhksg4=
 go.yaml.in/yaml/v3 v3.0.6 h1:zcDfvjXEqTQmpjniUBLc91xYJMB2c4QOFxEF/LCEckM=

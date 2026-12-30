@@ -67,7 +67,7 @@ local function main(options: unknown)
             local drawn = view.draw(width, height, preferences, pane, offset, browser)
             frame.render(drawn, menu, preferences)
             hits = drawn.hits
-            assert(output:present(drawn.rows, {cursor = {x = 1, y = 1, visible = false}}))
+            assert(output:present(drawn.rows, {width = width, height = height, cursor = {x = 1, y = 1, visible = false}}))
             dirty = false
         end
         local event = channel.select({input:case_receive(), lifecycle:case_receive(), changes:case_receive()})

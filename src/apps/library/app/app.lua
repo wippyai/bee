@@ -101,7 +101,7 @@ local function main(options: unknown)
             hits, ui.offset = drawn.hits, drawn.offset
             hub.set_operation_detail_offset(hubs, drawn.operation_detail_offset)
             ctx.visible_rows = math.floor(math.max(1, drawn.capacity))
-            assert(output:present(drawn.rows, {cursor = {x = 1, y = 1, visible = false}}))
+            assert(output:present(drawn.rows, {width = width, height = height, cursor = {x = 1, y = 1, visible = false}}))
             ctx.dirty = false
         end
         local cases = {input:case_receive(), lifecycle:case_receive(), changes:case_receive(), updates:case_receive(), committed:case_receive(), cluster:case_receive()}

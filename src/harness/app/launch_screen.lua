@@ -24,7 +24,7 @@ function M.paint(screen: Screen, status: string, heading: string)
     local output = assert(tty.surface())
     local width, height = tty.screen_size()
     local frame = restore_view.draw(width, height, screen.preferences, status, heading, "")
-    assert(output:present(frame.rows, {cursor = {x = 1, y = 1, visible = false}}))
+    assert(output:present(frame.rows, {width = width, height = height, cursor = {x = 1, y = 1, visible = false}}))
     say(screen)
     assert(output:close())
 end
@@ -45,7 +45,7 @@ function M.hold(screen: Screen, draw: Draw, waits: {Wait}, press: ((string) -> s
         if dirty then
             local frame = draw(width, height, screen.preferences)
             frame_ui.render(frame, menu, screen.preferences)
-            assert(output:present(frame.rows, {cursor = {x = 1, y = 1, visible = false}}))
+            assert(output:present(frame.rows, {width = width, height = height, cursor = {x = 1, y = 1, visible = false}}))
             dirty = false
             say(screen)
         end

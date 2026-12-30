@@ -36,7 +36,7 @@ local saved_handover = part_handover.saved_handover
 
 local function paint(state: State)
     if not state.themed then
-        state.surface:present(chrome.loader(state.width, state.height, state.status))
+        state.surface:present(chrome.loader(state.width, state.height, state.status), {width = state.width, height = state.height})
         return
     end
     display_state.fit(state)
@@ -51,7 +51,7 @@ local function paint(state: State)
             own = display_state.shows_failures(state), failed = state.failed and display_state.shows_failures(state),
             failures = state.failures})
     state.tab_hits = drawn.tabs
-    assert(state.surface:present(drawn.rows, {cursor = drawn.cursor}))
+    assert(state.surface:present(drawn.rows, {width = state.width, height = state.height, cursor = drawn.cursor}))
     state.presented_focus = current.focus
     state.presented_revisions = {}
     for id, revision in pairs(state.revisions) do state.presented_revisions[id] = revision end

@@ -27,7 +27,7 @@ local function main(value: unknown)
     local canvas = tty.canvas(width, height)
     canvas:clear(" ")                       -- one-based cells
     canvas:put(1, 1, "COUNTER APP", width)
-    assert(output:present(canvas:rows()))   -- one frame per paint
+    assert(output:present(canvas:rows(), {width = width, height = height}))   -- one frame per paint
     client.ready(launch)                    -- after the first paint
     -- select on input and lifecycle; leave on process.event.CANCEL
     output:close(); tty.stop()
@@ -45,7 +45,7 @@ return {main = main}
 | `tty.mouse(enable)` | Enable mouse events |
 | `tty.screen_size()` | Current width and height, updated by resize |
 | `tty.canvas(w, h)` | One frame; `put(x, y, text, width)` is one-based |
-| `output:present(rows)` | Present one frame; rows come from `canvas:rows()` |
+| `output:present(rows, {width = w, height = h})` | Present one frame and the size it is laid out for; a window of another size waits for the next one |
 | `tty.attach(handle)` | Attach to another process's viewport |
 | `tty.text.width/truncate/cut` | Display width and bounded truncation |
 
@@ -787,6 +787,6 @@ state whenever input or a resize arrives.
 ```lua
 local output = assert(tty.surface())
 local rows = draw(width, height, preferences)
-assert(output:present(rows))
+assert(output:present(rows, {width = width, height = height}))
 client.ready(launch)
 ```

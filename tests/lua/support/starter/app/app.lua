@@ -22,7 +22,7 @@ local function main(value: unknown)
         frame.header(painter, "HELLO BEE", "A tiny app")
         if height >= 4 then frame.line(painter, 2, greeting.message(name), painter.theme.text) end
         frame.footer(painter, "Ready", "Esc closes", nil, {})
-        assert(output:present(frame.rows(painter)))
+        assert(output:present(frame.rows(painter), {width = width, height = height}))
     end
     assert(process.send(launch.broker_pid, "bee.appearance.request", {version = 1,
         request_id = launch.instance_id, op = "state"}))

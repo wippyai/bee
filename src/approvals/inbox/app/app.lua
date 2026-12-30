@@ -526,16 +526,16 @@ local function main(value: unknown)
             if answer_form then
                 form_frame = question_form.draw(width, height, preferences, answer_form)
                 frame.render(form_frame, menu, preferences)
-                assert(output:present(form_frame.rows, {cursor = {x = 1, y = 1, visible = false}}))
+                assert(output:present(form_frame.rows, {width = width, height = height, cursor = {x = 1, y = 1, visible = false}}))
             elseif access_request then
                 form_frame = access_form.draw(width, height, preferences, access_request,
                     model.requester_name(access_request.view, state.requester_names, state.displays))
                 frame.render(form_frame, menu, preferences)
-                assert(output:present(form_frame.rows, {cursor = {x = 1, y = 1, visible = false}}))
+                assert(output:present(form_frame.rows, {width = width, height = height, cursor = {x = 1, y = 1, visible = false}}))
             elseif allowance_request then
                 form_frame = allowance_form.draw(width, height, preferences, allowance_request)
                 frame.render(form_frame, menu, preferences)
-                assert(output:present(form_frame.rows, {cursor = {x = 1, y = 1, visible = false}}))
+                assert(output:present(form_frame.rows, {width = width, height = height, cursor = {x = 1, y = 1, visible = false}}))
             else
                 seam.hold("bee.approvals.inbox.app.draw", {detail = state.detail ~= nil})
                 local list_decidable = not state.detail and not state.technical and not state.grants_view
@@ -557,7 +557,7 @@ local function main(value: unknown)
                     drawn = view.draw(width, height, preferences, state, rows, offset, status, workspace_names, false)
                     frame.render(drawn, menu, preferences); hits = drawn.hits; offset = drawn.offset; capacity = drawn.capacity
                 end
-                assert(output:present(drawn.rows, {cursor = {x = 1, y = 1, visible = false}}))
+                assert(output:present(drawn.rows, {width = width, height = height, cursor = {x = 1, y = 1, visible = false}}))
                 shown_review = nil
                 list_armed = nil
                 local current = model.confirmation(state)

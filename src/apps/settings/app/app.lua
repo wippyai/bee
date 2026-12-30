@@ -240,7 +240,7 @@ local function main(options: unknown)
             local drawn = view.draw(math.floor(width), math.floor(height), preferences, themes, pane, offset, status, live_status, live_pending, build, editing)
             frame.render(drawn, menu, preferences)
             hits = drawn.hits
-            assert(output:present(drawn.rows, {cursor = {x = 1, y = 1, visible = false}}))
+            assert(output:present(drawn.rows, {width = math.floor(width), height = math.floor(height), cursor = {x = 1, y = 1, visible = false}}))
             dirty = false
         end
         local cases = {input:case_receive(), lifecycle:case_receive(), changes:case_receive(), results:case_receive(), commits:case_receive(),

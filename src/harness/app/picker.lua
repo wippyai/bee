@@ -597,7 +597,7 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
         if dirty then
             shown = draw()
             frame.render(shown, menu, preferences)
-            assert(output:present(shown.rows, {cursor = {x = 1, y = 1, visible = false}}))
+            assert(output:present(shown.rows, {width = width, height = height, cursor = {x = 1, y = 1, visible = false}}))
             if not announced then client.ready(launch, {negotiate_close = true}); announced = true end
             dirty = false
         end

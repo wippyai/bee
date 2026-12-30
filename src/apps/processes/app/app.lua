@@ -160,7 +160,7 @@ local function main(value: unknown)
                 or view.draw(width, height, snapshot, history, preferences, selected, offset, paused, status, confirmation.active(review), services, rows, by_steps)
             frame.render(drawn, menu, preferences)
             hits, capacity, offset = drawn.hits, drawn.capacity, drawn.offset
-            assert(output:present(drawn.rows, {cursor = {x = 1, y = 1, visible = false}}))
+            assert(output:present(drawn.rows, {width = width, height = height, cursor = {x = 1, y = 1, visible = false}}))
             dirty = false
         end
         local cases = {input:case_receive(), lifecycle:case_receive(), changes:case_receive(), results:case_receive()}

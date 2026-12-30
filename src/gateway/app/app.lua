@@ -116,7 +116,7 @@ local function main(options: unknown)
         local drawn = view.draw(width, height, preferences, clients, selected, status, records, (connecting or count() == 0) and (guide or "## How to connect\n\nConnection guide is unavailable. R refresh to try again.") or nil, offset)
         offset = drawn.offset
         frame.render(drawn, menu, preferences)
-        assert(output:present(drawn.rows, {cursor = {x = 1, y = 1, visible = false}}))
+        assert(output:present(drawn.rows, {width = width, height = height, cursor = {x = 1, y = 1, visible = false}}))
         local cases = {input:case_receive(), lifecycle:case_receive(), closes:case_receive(), commits:case_receive(), changes:case_receive()}
         local expiry: time.Timer? = nil
         if expiry_due then

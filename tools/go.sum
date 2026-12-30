@@ -1,2 +1,4 @@
 github.com/wippyai/go-lua v1.9.1 h1:LIYjEYNDidUV0fz9l2Wm3W+IORsMpzSkzwcbSwdKZSc=
 github.com/wippyai/go-lua v1.9.1/go.mod h1:cwD+390gJgx9cs+Zamby/lch5csqPV9RN1aDEfx/27M=
+go.yaml.in/yaml/v3 v3.0.6 h1:zcDfvjXEqTQmpjniUBLc91xYJMB2c4QOFxEF/LCEckM=
+go.yaml.in/yaml/v3 v3.0.6/go.mod h1:HVTZu1O7/Vkt2N+BFy8Zza+lnLsABggaTM2ZpNIGuKg=

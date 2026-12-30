@@ -174,11 +174,11 @@ drivers-release: tools
 
 # --- lint ---
 
-agent-corpus-local:
-	python3 tools/corpus.py
+agent-corpus-local: $(BEETOOL)
+	$(BEETOOL) corpus
 
-agent-corpus-check:
-	python3 tools/corpus.py --check
+agent-corpus-check: $(BEETOOL)
+	$(BEETOOL) corpus --check
 
 fixture-install: compose $(BEETOOL)
 	$(BEETOOL) locked --cwd tests exclusive tests/.wippy/composition.lock $(abspath $(WIPPY)) install
@@ -189,8 +189,8 @@ fixture-lint: fixture-install $(BEETOOL)
 hygiene: $(BEETOOL)
 	$(BEETOOL) hygiene
 
-lint: hygiene locked-packs binary-identity fixture-lint
-	python3 tools/corpus.py --check
+lint: hygiene locked-packs binary-identity fixture-lint $(BEETOOL)
+	$(BEETOOL) corpus --check
 	$(WIPPY) lint $(LINT_FLAGS)
 
 # --- tests ---

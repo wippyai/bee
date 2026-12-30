@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/wippyai/bee/tools/internal/cli"
+	"github.com/wippyai/bee/tools/internal/corpus"
 	"github.com/wippyai/bee/tools/internal/hygiene"
 	"github.com/wippyai/bee/tools/internal/identity"
 	"github.com/wippyai/bee/tools/internal/lock"
@@ -19,6 +20,7 @@ import (
 )
 
 var commands = map[string]cli.Command{
+	"corpus": corpus.Command,
 	"hygiene":         hygiene.Command,
 	"local-manifest":  pin.Local,
 	"locked":          lock.Command,

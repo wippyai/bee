@@ -198,7 +198,7 @@ read [application contracts](src/corpus/docs/application_contracts.md),
 | `build/` | Pinned toolchains, packing, release and CI tooling |
 | `.github/` | CI workflows and setup action |
 | `assets/` | README artwork |
-| `tools/corpus.py` | Embedded documentation generation and validation |
+| `tools` | Go repository tooling: pins, identity, hygiene and the documentation corpus |
 
 `src/app` provides shared application clients and protocols; `src/apps` owns
 built-in Help, Library, Processes, Settings and Terminal applications.

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 // Command hub-pack-snapshot writes the Hub inspection snapshot of a published
-// pack to stdout. From native/:
+// pack to stdout. From tools/:
 //
 //	go run ./cmd/hub-pack-snapshot pack.wapp > ../tests/fixtures/hub/root_pack.json.gz
 package main
@@ -9,25 +9,23 @@ package main
 import (
 	"compress/gzip"
 	"encoding/json"
+	"io"
 	"os"
 
 	"github.com/wippyai/runtime/boot/deps/packentries"
 	"github.com/wippyai/wapp"
 )
 
-func main() {
-	f, err := os.Open(os.Args[1])
+// snapshot writes the entries of a pack as gzipped JSON, with data for the
+// requirements, the dependencies and the binary identity.
+func snapshot(pack io.ReaderAt, out io.Writer) error {
+	reader, err := wapp.NewReader(pack)
 	if err != nil {
-		panic(err)
-	}
-	defer f.Close()
-	reader, err := wapp.NewReader(f)
-	if err != nil {
-		panic(err)
+		return err
 	}
 	entries, err := reader.GetEntries()
 	if err != nil {
-		panic(err)
+		return err
 	}
 	rows := make([]map[string]any, 0, len(entries))
 	for _, entry := range entries {
@@ -43,13 +41,22 @@ func main() {
 	}
 	encoded, err := json.Marshal(rows)
 	if err != nil {
-		panic(err)
+		return err
 	}
-	writer := gzip.NewWriter(os.Stdout)
+	writer := gzip.NewWriter(out)
 	if _, err := writer.Write(encoded); err != nil {
+		return err
+	}
+	return writer.Close()
+}
+
+func main() {
+	f, err := os.Open(os.Args[1])
+	if err != nil {
 		panic(err)
 	}
-	if err := writer.Close(); err != nil {
+	defer f.Close()
+	if err := snapshot(f, os.Stdout); err != nil {
 		panic(err)
 	}
 }

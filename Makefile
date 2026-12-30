@@ -151,7 +151,7 @@ runtime-pin: $(BEETOOL)
 	@test -n "$(RUNTIME_VERSION)" || { echo "set RUNTIME_VERSION=<runtime commit>"; exit 2; }
 	$(BEETOOL) runtime-pin $(RUNTIME_VERSION)
 	cd native && GOFLAGS=-mod=mod go get github.com/wippyai/runtime@$(RUNTIME_VERSION) && go mod tidy
-	cd tools && GOFLAGS=-mod=mod go get github.com/wippyai/go-lua@$$(cd ../native && go list -m -f '{{.Version}}' github.com/wippyai/go-lua) && go mod tidy
+	cd tools && GOFLAGS=-mod=mod go get github.com/wippyai/runtime@$(RUNTIME_VERSION) github.com/wippyai/go-lua@$$(cd ../native && go list -m -f '{{.Version}}' github.com/wippyai/go-lua) && go mod tidy
 
 # native-pin moves the release build's native module to one pushed Bee commit
 # that holds the native packages the manifest names.

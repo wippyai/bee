@@ -721,6 +721,44 @@ local function define_tests()
             sweeper_hold.release(sweeper)
             proven(id, binding)
         end)
+        -- A window attempt in doubt whose session has not heard of its exit.
+        local function unreported(): (string, string)
+            local id, runner = emptied()
+            kill(runner)
+            local db = assert(store.open())
+            assert(arrange.put(db, id, {execution = "uncertain", fields = {is_window = 1, exit_reported = 0, session_ref = "bs:case:workspace:" .. id},
+                evidence = {kind = "test.in_doubt", detail = "the case leaves the window's end unproven"}}).ok)
+            db:release()
+            return id, runner
+        end
+        for name, request in pairs({
+            reconcile = {target = "bee.tests.placement.native:fixture_reconcile", actor = SWEEPER, policies = {"bee.tests.placement.native:client_test_policy"}},
+            clear = {target = "bee.placement.native.binding:clear", actor = OWNER, policies = {"bee.tests.placement.native:client_test_policy", "bee.harness.security:attempt_clear_policy"}},
+        }) do
+            test.it("wakes supervision when a window's exit it has to report is recorded by " .. name, function()
+                local sweeper = sweeper_hold.hold()
+                local id = unreported()
+                local wakes = assert(process.listen("bee.test.woken", {message = true}))
+                local policies: {security.Policy} = {}
+                for _, policy in ipairs(request.policies) do policies[#policies + 1] = assert(security.policy(policy)) end
+                local client = funcs.new():with_context({["bee.test.wake.controller"] = process.pid()}):with_actor(principals.actor(request.actor))
+                    :with_scope(security.new_scope(policies))
+                local raw, problem = client:call(request.target, {attempt_id = id})
+                assert(not problem, tostring(problem))
+                local reply = principals.reply(raw)
+                local count = woken(wakes, id)
+                process.unlisten(wakes)
+                local attempt = read(id)
+                local db = assert(store.open())
+                assert(arrange.put(db, id, {execution = "exited", cleanup = "complete", fields = {exit_reported = 1},
+                    evidence = {kind = "test.retired", detail = "the case ends its own attempt"}}).ok)
+                db:release()
+                sweeper_hold.release(sweeper)
+                test.is_true(reply.ok, reply.error and reply.error.message)
+                test.eq(attempt.execution_state, "exited")
+                test.eq(count, 1, "the sweeper is woken to report the exit")
+            end)
+        end
         test.it("leaves an ended attempt as it is when its failure is recorded late", function()
             local id, runner = claimed()
             kill(runner)

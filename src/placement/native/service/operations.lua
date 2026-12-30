@@ -371,7 +371,9 @@ function M.clear(value: unknown): Reply
     local pgid = row and bounds.integer(row.pgid) or nil
     if pgid and hostprocess.group_present(pgid) == true then return fail("CONFLICT", "process group " .. tostring(pgid) .. " of this agent still has members; end it first") end
     service.retire_gateway(current, "cleared by the person")
-    return transition(id, {change = "clear", evidence = {kind = "person.cleared", detail = tostring(service.actor()) .. " says the agent no longer runs"}})
+    local cleared = transition(id, {change = "clear", evidence = {kind = "person.cleared", detail = tostring(service.actor()) .. " says the agent no longer runs"}})
+    if cleared.ok then service.wake_for_backlog(id) end
+    return cleared
 end
 function M.reconcile(value: unknown): Reply
     local id, invalid = named(value)

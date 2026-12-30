@@ -79,11 +79,8 @@ LINT_FLAGS := --memory-limit 1G --set lua.cache.dir=$(LUA_CACHE) --set lua.cache
 
 # --- tools ---
 
-tools: $(BEETOOL) .wippy/build/lua-parse
+tools: $(BEETOOL)
 	python3 build/tools.py --manifest $(MANIFEST) --builder $(BUILDER_VERSION) --bin $(BIN)
-
-.wippy/build/lua-parse: native/cmd/lua-parse/main.go native/go.mod native/go.sum
-	cd native && go build -o ../$@ ./cmd/lua-parse
 
 $(BEETOOL): $(BEETOOL_SOURCES)
 	$(BEETOOL_BUILD)
@@ -154,6 +151,7 @@ runtime-pin: $(BEETOOL)
 	@test -n "$(RUNTIME_VERSION)" || { echo "set RUNTIME_VERSION=<runtime commit>"; exit 2; }
 	$(BEETOOL) runtime-pin $(RUNTIME_VERSION)
 	cd native && GOFLAGS=-mod=mod go get github.com/wippyai/runtime@$(RUNTIME_VERSION) && go mod tidy
+	cd tools && GOFLAGS=-mod=mod go get github.com/wippyai/go-lua@$$(cd ../native && go list -m -f '{{.Version}}' github.com/wippyai/go-lua) && go mod tidy
 
 # native-pin moves the release build's native module to one pushed Bee commit
 # that holds the native packages the manifest names.
@@ -188,8 +186,8 @@ fixture-install: compose $(BEETOOL)
 fixture-lint: fixture-install $(BEETOOL)
 	$(BEETOOL) locked --cwd tests shared tests/.wippy/composition.lock $(abspath $(WIPPY)) lint $(LINT_FLAGS)
 
-hygiene: .wippy/build/lua-parse
-	python3 -m build.hygiene
+hygiene: $(BEETOOL)
+	$(BEETOOL) hygiene
 
 lint: hygiene locked-packs binary-identity fixture-lint
 	python3 tools/corpus.py --check
@@ -231,7 +229,7 @@ boot-check: test-prepare
 	python3 -m tests.runner.boot_lifecycle $(abspath $(WIPPY))
 	python3 -m tests.runner.boot $(abspath $(WIPPY)) $(LUA_CACHE) $(TEST_CACHE_MODE)
 
-test-python: $(BEETOOL) .wippy/build/lua-parse
+test-python: $(BEETOOL)
 	python3 -m unittest discover -s tests/python -t .
 
 test-prepare: $(if $(CI_TESTS),fixture-install,fixture-lint test-tools test-python) $(TEST_FIXTURES)/harness/bin/gateway-client

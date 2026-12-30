@@ -16,9 +16,10 @@ import (
 )
 
 var commands = map[string]cli.Command{
-	"native-pin":    pin.Native,
-	"runtime-pin":   pin.Runtime,
-	"verify-target": release.VerifyTarget,
+	"native-pin":      pin.Native,
+	"release-version": pin.ReleaseVersion,
+	"runtime-pin":     pin.Runtime,
+	"verify-target":   release.VerifyTarget,
 }
 
 func run(args []string) error {

@@ -340,8 +340,8 @@ ci-import:
 
 ci-lint: hygiene agent-corpus-check test-tools test-python
 
-ci-stamp:
-	python3 build/release_version.py $(VERSION)
+ci-stamp: $(BEETOOL)
+	$(BEETOOL) release-version $(VERSION)
 	+$(MAKE) release-prepare RELEASE_LUA_CACHE=$(LUA_CACHE) VERSION=$(VERSION)
 	LUA_CACHE=$(LUA_CACHE) python3 build/ci.py export
 

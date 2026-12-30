@@ -120,6 +120,31 @@ local function define_tests()
             announced()
             subscription:close()
         end)
+        test.it("reads removals and failures in the order the supervisor reports them", function()
+            local subscription = assert(events.subscribe("bee.attention", "service.failed"))
+            local attention = subscription:channel()
+            local id, last = "test:removed-in-turn", "test:sent-last"
+            local function fails(service: string)
+                assert(events.send("supervisor", "service.update", service, {id = service, status = "failed",
+                    details = SENTINEL, started_at = 1, retry_count = 0}))
+            end
+            local installs = 8
+            for _ = 1, installs do
+                fails(id)
+                assert(events.send("supervisor", "service.remove", id))
+            end
+            fails(last)
+            local heard = 0
+            while true do
+                local event, open = attention:receive()
+                assert(open, "attention events ended")
+                local service = tostring(assert(bounds.object(event.data)).service)
+                if service == last then break end
+                if service == id then heard = heard + 1 end
+            end
+            subscription:close()
+            test.eq(heard, installs)
+        end)
         test.it("lists services to the holder of the Processes permission alone, though any function may be called", function()
             local reply, problem = funcs.new():with_scope(authority.scope({"bee.tests.diagnostics:caller_policy"}))
                 :call("bee.apps.processes:services", {})

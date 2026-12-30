@@ -1,6 +1,4 @@
-import hashlib
 from build import ci
-import subprocess
 from pathlib import Path
 import tempfile
 import unittest
@@ -8,38 +6,10 @@ import yaml
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
-from build import hub_publish as publisher
+
 
 
 class HubPublishTest(unittest.TestCase):
-    def test_publishes_the_verified_release_pack_without_repacking(self):
-        version = "0.2.0-alpha.1"
-        pack = b"exact embedded pack"
-        checksum = f"{hashlib.sha256(pack).hexdigest()}  bee-{version}.wapp\n".encode()
-        scratch = ROOT / ".wippy/publish-tests"
-        scratch.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=scratch) as directory:
-            with patch.object(publisher, "download", side_effect=[pack, checksum]) as download, patch.object(publisher.subprocess, "run") as run:
-                publisher.publish(version, "fixture-wippy", Path(directory))
-                run.assert_called_once()
-                command = run.call_args.args[0]
-                self.assertEqual(command[:2], ["fixture-wippy", "publish"])
-                self.assertEqual(command[-2:], ["--version", version])
-                self.assertEqual(command[command.index("--config") + 1], str(ROOT))
-                self.assertEqual(Path(command[command.index("--wapp") + 1]).read_bytes(), pack)
-                self.assertEqual(download.call_args_list[0].args[0], f"https://github.com/wippyai/bee/releases/download/v{version}/bee-{version}.wapp")
-
-    def test_never_publishes_a_bad_checksum_or_another_filename(self):
-        scratch = ROOT / ".wippy/publish-tests"
-        scratch.mkdir(parents=True, exist_ok=True)
-        digest = hashlib.sha256(b"pack").hexdigest().encode()
-        for checksum in [b"0" * 64 + b"  bee-0.2.0-alpha.1.wapp\n", digest + b"  different.wapp\n", b"bad checksum"]:
-            with tempfile.TemporaryDirectory(dir=scratch) as directory:
-                with patch.object(publisher, "download", side_effect=[b"pack", checksum]), patch.object(publisher.subprocess, "run") as run:
-                    with self.assertRaises(ValueError):
-                        publisher.publish("0.2.0-alpha.1", "fixture-wippy", Path(directory))
-                    run.assert_not_called()
-
     def test_workflow_packages_exact_bytes_and_refuses_platform_pack_drift(self):
         workflow = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())
         package = next(step["run"] for step in workflow["jobs"]["build"]["steps"] if step.get("name") == "Package with checksum")
@@ -78,12 +48,6 @@ class HubPublishTest(unittest.TestCase):
         self.assertIn('make release-publish', create)
         self.assertTrue(any(step.get('run') == 'make release-verify' for step in release))
         self.assertIn("hub-publish:", (ROOT / "Makefile").read_text())
-
-    def test_rejects_a_version_that_can_escape_the_release_directory(self):
-        with patch.object(publisher, "download") as download:
-            with self.assertRaises(ValueError):
-                publisher.publish("../../bad", "fixture-wippy", ROOT / ".wippy/publish-tests")
-            download.assert_not_called()
 
 
 if __name__ == "__main__":

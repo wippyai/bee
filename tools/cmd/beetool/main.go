@@ -16,6 +16,7 @@ import (
 )
 
 var commands = map[string]cli.Command{
+	"hub-publish": release.HubPublish,
 	"native-pin":      pin.Native,
 	"release-version": pin.ReleaseVersion,
 	"runtime-pin":     pin.Runtime,

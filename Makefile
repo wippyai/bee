@@ -161,8 +161,8 @@ native-pin: $(BEETOOL)
 	@test -n "$(NATIVE_VERSION)" || { echo "set NATIVE_VERSION=<pushed bee commit>"; exit 2; }
 	$(BEETOOL) native-pin $(NATIVE_VERSION)
 
-hub-publish:
-	python3 build/hub_publish.py --version "$(VERSION)" --wippy "$(abspath $(WIPPY))"
+hub-publish: $(BEETOOL)
+	$(BEETOOL) hub-publish --version "$(VERSION)" --wippy "$(abspath $(WIPPY))"
 
 # drivers-release publishes drivers/ at the version drivers/wippy.yaml names
 # and pins wippy.lock and wippy.build.json to the published digest.

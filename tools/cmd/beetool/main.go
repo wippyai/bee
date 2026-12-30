@@ -11,10 +11,12 @@ import (
 	"strings"
 
 	"github.com/wippyai/bee/tools/internal/cli"
+	"github.com/wippyai/bee/tools/internal/pin"
 	"github.com/wippyai/bee/tools/internal/release"
 )
 
 var commands = map[string]cli.Command{
+	"runtime-pin":   pin.Runtime,
 	"verify-target": release.VerifyTarget,
 }
 

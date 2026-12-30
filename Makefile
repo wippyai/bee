@@ -150,9 +150,9 @@ ci-tools: tools
 
 # runtime-pin moves the release build to one runtime commit: the manifest's
 # runtime version and the native module's runtime requirement together.
-runtime-pin:
+runtime-pin: $(BEETOOL)
 	@test -n "$(RUNTIME_VERSION)" || { echo "set RUNTIME_VERSION=<runtime commit>"; exit 2; }
-	python3 build/runtime_pin.py $(RUNTIME_VERSION)
+	$(BEETOOL) runtime-pin $(RUNTIME_VERSION)
 	cd native && GOFLAGS=-mod=mod go get github.com/wippyai/runtime@$(RUNTIME_VERSION) && go mod tidy
 
 # native-pin moves the release build's native module to one pushed Bee commit

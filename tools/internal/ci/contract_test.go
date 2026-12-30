@@ -209,7 +209,7 @@ func TestDriversModuleSuitesRunInTheirOwnHarnessWithTheFullSuite(t *testing.T) {
 	harness := filepath.Join(repository(t), "drivers/test")
 	contains(t, dryRun(t, "test-drivers"), "cd "+harness+" && ", "wippy install", "wippy lint", "env -i ", "wippy test", "No tests found")
 	full := dryRun(t, "test")
-	contains(t, full, "cd "+harness+" && ", "tests.runner.run")
+	contains(t, full, "cd "+harness+" && ", "beetest run")
 }
 
 func TestProfileMergeRejectsOtherSourcesAndMissingChecks(t *testing.T) {
@@ -724,7 +724,7 @@ func TestPreparationIsSharedAndReleaseNeverSavesCachesOrRunsTests(t *testing.T) 
 		t.Error(darwin)
 	}
 	commands := dryRun(t, "release-compile")
-	lacks(t, commands, "process_guard.py", "tests.runner.run", "tests.runner.boot", "unittest", "go test", "flock ")
+	lacks(t, commands, "process-guard", "beetest", "unittest", "go test", "flock ")
 	contains(t, commands, "bee-release-builder build", "beetool release-builder", "beetool verify-target")
 }
 

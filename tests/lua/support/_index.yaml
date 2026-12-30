@@ -166,7 +166,7 @@ entries:
 - name: boot_seam_areas
   kind: library.lua
   source: file://boot_seam_areas.lua
-  meta: {type: test_support, comment: The areas tests/runner/boot.py binds its seam binding to}
+  meta: {type: test_support, comment: The areas the boot check binds its seam binding to}
   imports:
     node: bee.tests.node:seams
 - name: desktops

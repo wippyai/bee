@@ -23,7 +23,8 @@ func version(t *testing.T, file, module string) string {
 // Hygiene parses Lua comments, and the pack snapshot reads packs, with the
 // product's own parser and runtime.
 func TestSharedModulesMatchTheNativeHost(t *testing.T) {
-	for _, module := range []string{"github.com/wippyai/go-lua", "github.com/wippyai/runtime", "github.com/wippyai/wapp"} {
+	for _, module := range []string{"github.com/wippyai/go-lua", "github.com/wippyai/runtime", "github.com/wippyai/wapp",
+		"github.com/rqlite/go-sqlite3"} {
 		if own, native := version(t, "go.mod", module), version(t, "../native/go.mod", module); own != native {
 			t.Errorf("%s: tools requires %s, native %s", module, own, native)
 		}

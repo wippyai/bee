@@ -22,7 +22,8 @@ func File(path string) (*Node, error) {
 	return Parse(data)
 }
 
-// Parse returns the root node of one document.
+// Parse returns the root node of one document with every alias expanded, so
+// that an edit of one entry leaves the others as they read.
 func Parse(data []byte) (*Node, error) {
 	var document Node
 	if err := yaml.Unmarshal(data, &document); err != nil {
@@ -31,7 +32,26 @@ func Parse(data []byte) (*Node, error) {
 	if len(document.Content) == 0 {
 		return nil, errors.New("empty YAML document")
 	}
-	return document.Content[0], nil
+	return expand(document.Content[0]), nil
+}
+
+func expand(node *Node) *Node {
+	if node.Kind == yaml.AliasNode {
+		return expand(Copy(node.Alias))
+	}
+	node.Anchor = ""
+	// The encoder writes an omitted null as an empty string and refolds a folded
+	// block with other line breaks; both take a spelling it keeps.
+	switch {
+	case node.Kind == yaml.ScalarNode && node.Tag == "!!null":
+		node.Value = "null"
+	case node.Style&yaml.FoldedStyle != 0:
+		node.Style = yaml.DoubleQuotedStyle
+	}
+	for i, child := range node.Content {
+		node.Content[i] = expand(child)
+	}
+	return node
 }
 
 // Value reads a node as ordered values.
@@ -41,9 +61,6 @@ func Value(node *Node) (any, error) { return convert(node) }
 func Get(node *Node, key string) *Node {
 	if node == nil {
 		return nil
-	}
-	if node.Kind == yaml.AliasNode {
-		node = node.Alias
 	}
 	if node.Kind != yaml.MappingNode {
 		return nil

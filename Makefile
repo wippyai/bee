@@ -42,6 +42,8 @@ WIPPY := $(BIN)/wippy
 # target GOOS and GOARCH select.
 BEETOOL := .wippy/build/beetool
 BEETOOL_BUILD := cd tools && GOWORK=off GOOS= GOARCH= CGO_ENABLED=0 go build -o ../$(BEETOOL) ./cmd/beetool
+# beetest runs the Lua suites and boot checks; it reads SQLite, so it needs cgo.
+BEETEST := .wippy/build/beetest
 BEETOOL_SOURCES := tools/go.mod tools/go.sum $(shell find tools/cmd tools/internal -type f)
 INSTALL_DIR ?= $(HOME)/.local/bin
 
@@ -85,6 +87,9 @@ tools: $(BEETOOL)
 
 $(BEETOOL): $(BEETOOL_SOURCES)
 	@$(BEETOOL_BUILD)
+
+$(BEETEST): $(BEETOOL_SOURCES)
+	@cd tools && GOWORK=off GOOS= GOARCH= CGO_ENABLED=1 go build -o ../$@ ./cmd/beetest
 
 tools-key: $(BEETOOL)
 	@$(BEETOOL) toolchain --manifest $(MANIFEST) --builder $(BUILDER_VERSION) --key
@@ -209,7 +214,7 @@ lint: hygiene locked-packs binary-identity fixture-lint $(BEETOOL)
 # the store suites queue, reserve, claim and drain that work themselves.
 # TESTS keeps the native runner's substring filters. SHARDS defaults to four
 # or fewer on small machines; each process receives its share of Go CPUs.
-# python3 -m tests.runner.run --measure regenerates the balancing map from native runner logs.
+# beetest run --measure regenerates the balancing map from native runner logs.
 # Copied metadata uses measured entry costs within existing deadline ceilings:
 # twice the entry's 95th-percentile cost plus 5s, or for an entry declaring
 # `latency: external` (Docker, real CLIs) the top of at least ten samples of its
@@ -223,24 +228,24 @@ TESTS ?=
 $(TEST_FIXTURES)/harness/bin/gateway-client: $(TEST_FIXTURES)/harness/gateway_client.go
 	go build -o $@ $<
 
-SHARDS ?= $(shell python3 -c 'import os; print(min(4, max(1, len(os.sched_getaffinity(0)) // 4)))')
+SHARDS ?= $(shell n=$$(($$(nproc) / 4)); echo $$((n < 1 ? 1 : n > 4 ? 4 : n)))
 TEST_CACHE_MODE ?= readwrite
 
-boot-check: test-prepare
-	python3 -m tests.runner.boot_lifecycle $(abspath $(WIPPY))
-	python3 -m tests.runner.boot $(abspath $(WIPPY)) $(LUA_CACHE) $(TEST_CACHE_MODE)
+boot-check: test-prepare $(BEETEST)
+	$(BEETEST) boot-lifecycle $(abspath $(WIPPY))
+	$(BEETEST) boot $(abspath $(WIPPY)) $(LUA_CACHE) $(TEST_CACHE_MODE)
 
 test-python: $(BEETOOL)
 	python3 -m unittest discover -s tests/python -t .
 
 test-prepare: $(if $(CI_TESTS),fixture-install,fixture-lint test-tools test-python) $(TEST_FIXTURES)/harness/bin/gateway-client
 
-test: boot-check test-drivers test-native
-	python3 -m tests.runner.run --wippy $(abspath $(WIPPY)) --lua-cache $(LUA_CACHE) --lua-cache-mode $(TEST_CACHE_MODE) --shards $(SHARDS) --tests $(TESTS)
+test: boot-check test-drivers test-native $(BEETEST)
+	$(BEETEST) run --wippy $(abspath $(WIPPY)) --lua-cache $(LUA_CACHE) --lua-cache-mode $(TEST_CACHE_MODE) --shards $(SHARDS) --tests $(TESTS)
 
 RUNS ?= 5
-budgets: boot-check
-	for run in $$(seq $(RUNS)); do python3 -m tests.runner.run --wippy $(abspath $(WIPPY)) --lua-cache $(LUA_CACHE) --lua-cache-mode $(TEST_CACHE_MODE) --shards $(SHARDS) --ceilings --record-budgets --tests $(TESTS) || exit 1; done
+budgets: boot-check $(BEETEST)
+	for run in $$(seq $(RUNS)); do $(BEETEST) run --wippy $(abspath $(WIPPY)) --lua-cache $(LUA_CACHE) --lua-cache-mode $(TEST_CACHE_MODE) --shards $(SHARDS) --ceilings --record-budgets --tests $(TESTS) || exit 1; done
 
 check:
 	+$(MAKE) --no-print-directory -j1 lint fixture-lint boot-check test TESTS=
@@ -272,9 +277,9 @@ test-drivers: tools
 		$(abspath $(WIPPY)) test --memory-limit 1G | tee $(DRIVERS_STATE)/test.log
 	! grep -q "No tests found" $(DRIVERS_STATE)/test.log
 
-test-shard: test-prepare
+test-shard: test-prepare $(BEETEST)
 	@test -n "$(SHARD)" || { echo "set SHARD=<1-based shard>"; exit 2; }
-	python3 -m tests.runner.run --wippy $(abspath $(WIPPY)) --lua-cache $(LUA_CACHE) --lua-cache-mode $(TEST_CACHE_MODE) --shards $(SHARDS) --shard $(SHARD) --tests $(TESTS)
+	$(BEETEST) run --wippy $(abspath $(WIPPY)) --lua-cache $(LUA_CACHE) --lua-cache-mode $(TEST_CACHE_MODE) --shards $(SHARDS) --shard $(SHARD) --tests $(TESTS)
 
 # --- e2e ---
 

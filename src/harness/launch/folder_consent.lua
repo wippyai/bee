@@ -16,7 +16,7 @@ local M = {}
 type Object = {[string]: unknown}
 local function invoke(target: string, request: Object): (unknown, unknown) return funcs.call(target, request) end
 function M.prompt(driver: string, profile: string, folder: string): string
-    return "Trust this folder for " .. driver .. " · " .. profile .. "?\n" .. folder .. "\nBee remembers your approval for this profile and folder until you revoke it."
+    return "Trust " .. folder .. " for " .. driver .. " · " .. profile .. "?"
 end
 -- Returns why the start is refused. An opening by the person asks or says why it
 -- cannot; later starts ask where they can.
@@ -63,7 +63,8 @@ function M.run(plan: resolution.Plan, workspace: string, root_ref: string, subpa
     if existing_error then return existing_error end
     if existing then return nil end
     if not asks then return "Folder trust needs your approval, which this start cannot ask for" end
-    local target: Object = {parent_grant_id = parent_id, canonical_workdir = physical, driver_binding_ref = plan.choice.binding.binding_id, folder_trust = "approved-workdir"}
+    local target: Object = {parent_grant_id = parent_id, canonical_workdir = physical, driver_binding_ref = plan.choice.binding.binding_id, folder_trust = "approved-workdir",
+        access_summary = "Start the agent in this folder without its trust question"}
     local view, wait_error = ask.person(invoke, ask.changes, {contract_version = 2, workspace_id = workspace,
         idempotency_key = "folder-consent:" .. assert(uuid.v7()), request_kind = "permission", policy = "configuration-setup",
         presentation = "inbox", proposal = {kind = "operation", ref = profile_grants.FOLDER_TRUST, revision = "1", payload = target},

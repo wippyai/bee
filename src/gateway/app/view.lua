@@ -2,19 +2,23 @@
 local frame = require("frame")
 local appearance = require("appearance")
 local markdown = require("markdown")
+local text = require("text")
 local M = {}
 type Client = {client_id: string, name: string, status: string, thread_id: string, expires_at: string}
 type Frame = {rows: {string}, hits: {frame.Hit}, controls: frame.Controls?, capacity: integer, offset: integer, total: integer}
-function M.draw(width: integer, height: integer, preferences: appearance.Preferences, clients: {Client}, selected: integer, status: string, records: string?, guide: string?, offset: integer?): Frame
+function M.draw(width: integer, height: integer, preferences: appearance.Preferences, listed: {Client}?, selected: integer, status: string, records: string?, guide: string?, offset: integer?): Frame
     local painter = frame.new(width, height, preferences)
     local footer_buttons: {frame.Button} = {}
     local layout = frame.layout(painter, false, true)
-    frame.header(painter, "MCP CLIENTS", tostring(#clients) .. " clients")
+    local clients: {Client} = listed or {}
+    frame.header(painter, "MCP CLIENTS", listed and text.counted(#clients, "client") or "")
     local chosen = clients[selected]
-    local connecting = not records and (#clients == 0 or guide ~= nil)
+    local connecting = listed ~= nil and not records and (#clients == 0 or guide ~= nil)
     local window: frame.Window = {capacity = layout.work.height, offset = 0}
     local total = 0
-    if connecting then
+    if not listed then
+        frame.empty(painter, layout.work.y, status ~= "" and status or "Reading clients…", "Esc close")
+    elseif connecting then
         local first = layout.work.y
         if #clients == 0 then
             frame.empty(painter, first, "No external clients", "Connect a client from another terminal")

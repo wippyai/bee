@@ -1,6 +1,7 @@
 -- MIT. The message being written: typed and pasted text edited at a cursor. A
 -- paste over CHIP_LINES or CHIP_BYTES is one read-only chip that sends its full text.
 local tty = require("tty")
+local ui_text = require("ui_text")
 local M = {}
 M.CHIP_LINES = 3
 M.CHIP_BYTES = 800
@@ -22,7 +23,7 @@ local function size(bytes: integer): string
 end
 
 function M.describe(paste: Paste): string
-    return "Pasted text #" .. tostring(paste.number) .. " · " .. tostring(paste.lines) .. (paste.lines == 1 and " line" or " lines")
+    return "Pasted text #" .. tostring(paste.number) .. " · " .. ui_text.counted(paste.lines, "line")
         .. " · " .. size(#paste.text)
 end
 

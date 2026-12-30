@@ -32,10 +32,9 @@ end
 
 local function main()
     local lifecycle = assert(process.events())
-    local subscription = assert(events.subscribe("supervisor", "service.update"))
-    local updates = subscription:channel()
-    local removal = assert(events.subscribe("supervisor", "service.remove"))
-    local removals = removal:channel()
+    -- One subscription keeps removals and updates in the order they are sent.
+    local subscription = assert(events.subscribe("supervisor", "service.*"))
+    local reports = subscription:channel()
     local seen: transitions.Seen = {}
     local function observe(state: transitions.State)
         local verdict = transitions.observe(seen, state)
@@ -50,21 +49,22 @@ local function main()
         observe(reported(state.id, held, started and started // 1000000000))
     end
     while true do
-        local selected = channel.select({updates:case_receive(), removals:case_receive(), lifecycle:case_receive()})
+        local selected = channel.select({reports:case_receive(), lifecycle:case_receive()})
         if selected.channel == lifecycle then
             if selected.value.kind == process.event.CANCEL then break end
-        elseif selected.channel == removals then
-            if not selected.ok then error("supervisor removals ended") end
-            transitions.forget(seen, tostring(selected.value.path))
         else
-            if not selected.ok then error("supervisor updates ended") end
-            -- The service may have moved past the announced state.
-            local update = bounds.object(selected.value.data)
-            if update then observe(reported(tostring(selected.value.path), update, bounds.count(update.started_at))) end
+            if not selected.ok then error("supervisor events ended") end
+            local event = selected.value
+            if event.kind == "service.remove" then
+                transitions.forget(seen, tostring(event.path))
+            elseif event.kind == "service.update" then
+                -- The service may have moved past the announced state.
+                local update = bounds.object(event.data)
+                if update then observe(reported(tostring(event.path), update, bounds.count(update.started_at))) end
+            end
         end
     end
     subscription:close()
-    removal:close()
 end
 
 return {main = main}

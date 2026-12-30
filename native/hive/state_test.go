@@ -25,7 +25,7 @@ func TestNodeStartIgnoresFolderState(t *testing.T) {
 				state := filepath.Join(project, ".bee")
 				require.NoError(t, os.Mkdir(state, 0o700))
 				if kind != "fresh" {
-					require.NoError(t, os.WriteFile(filepath.Join(state, "bee.db"), []byte("state"), 0o600))
+					require.NoError(t, os.WriteFile(filepath.Join(state, "bee.db"), nil, 0o600))
 				}
 				want := "*"
 				ignore := filepath.Join(state, ".gitignore")

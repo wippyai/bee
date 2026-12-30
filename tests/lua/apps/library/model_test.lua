@@ -48,6 +48,9 @@ end
 local function load(state: model.State, available: {unknown}, installs: {unknown})
     test.is_true(governed.apply_available(state.governed, reply({owner_node = NODE, versions = available})))
     test.is_true(governed.apply_list(state.governed, reply({owner_node = NODE, installs = installs})))
+    -- The Hub reads a test has not answered answer with nothing.
+    if state.hub.installed_read ~= "ready" then hub.apply_installed(state.hub, hub_reply({roots = {}, modules = {}})) end
+    if state.hub.catalog_read ~= "ready" then hub.apply_catalog(state.hub, hub_reply({total = 0, items = {}})) end
 end
 
 local function define_tests()

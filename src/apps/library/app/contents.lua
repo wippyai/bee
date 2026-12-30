@@ -149,7 +149,7 @@ function M.apply(state: State, operation: string, reply: Reply)
             if not row or not id or not kind then fail("Invalid package entry"); return end
             rows[#rows + 1] = {key = "entry/" .. id, label = id .. " · " .. kind, kind = "entry", value = row}
         end
-        state.notice = tostring(#rows) .. " entries and resources · read-only"
+        state.notice = text.counted(#rows, "entry or resource", "entries and resources") .. " · read-only"
     elseif operation == "files" then
         local files = list(value.files, 100)
         if not files then fail("Invalid directory listing"); return end

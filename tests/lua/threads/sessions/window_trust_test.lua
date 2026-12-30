@@ -457,7 +457,7 @@ local function define_tests()
                     local future = open(person(), profile, path, "bee.driver." .. driver .. ".profiles:default_window")
                     local row = answer(subscription, "denied", future)
                     subscription:close()
-                    test.contains(tostring(object(row.prompt).text), "Trust this folder for " .. driver)
+                    test.contains(tostring(object(row.prompt).text), " for " .. driver .. " · ")
                     test.contains(tostring(object(result(future).error).message), "Folder trust was not approved")
                 end
             end)

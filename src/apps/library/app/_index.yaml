@@ -34,6 +34,7 @@ entries:
   kind: library.lua
   source: file://model.lua
   imports:
+    ui_text: bee.ui:text
     governed: bee.gov:client
     hub: bee.apps.library.app:hub
     glyphs: bee.ui:glyphs

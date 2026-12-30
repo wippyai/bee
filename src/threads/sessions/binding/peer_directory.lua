@@ -13,13 +13,13 @@ local bounds = require("bounds")
 local listing = require("listing")
 local worker = require("worker")
 local seam = require("seam")
+local session_store = require("session_store")
 
 local CHANGES = "bee:changes"
 
 type Reader = {from: string, topic: string}
 
 local GRANTS = {"bee_approval_grants"}
-local SESSIONS = {"bee_sessions", "bee_session_work", "bee_session_turns", "bee_thread_records"}
 
 local function follow(tables: {string})
     return assert(cdc.stream(CHANGES, {tables = tables}))
@@ -39,7 +39,7 @@ local function main()
     local commits = commit_subscription:channel()
     local stream = follow(GRANTS)
     local grants = assert(stream:channel())
-    local session_stream = follow(SESSIONS)
+    local session_stream = follow(session_store.TABLES)
     local session_changes = assert(session_stream:channel())
     local sessions_notices = assert(process.listen(listing.SESSIONS, {message = true}))
     local finished = channel.new(64)
@@ -112,7 +112,7 @@ local function main()
                 grants = assert(stream:channel())
             elseif source == session_changes then
                 session_stream:close()
-                session_stream = follow(SESSIONS)
+                session_stream = follow(session_store.TABLES)
                 session_changes = assert(session_stream:channel())
                 source = session_changes
             else break end

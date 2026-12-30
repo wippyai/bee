@@ -10,8 +10,8 @@ installed Bee serves it with no network. An agent can read the corpus and never
 change it.
 
 `src/corpus/manifest.json` records every document's id, topic, byte count and
-SHA-256 digest. `tools/corpus.py` regenerates the reference driver pages and the
-manifest; `make lint` runs `python3 tools/corpus.py --check`, which fails when a
+SHA-256 digest. `make agent-corpus-local` regenerates the reference driver pages
+and the manifest; `make lint` runs `make agent-corpus-check`, which fails when a
 page or a manifest record differs from the source.
 
 `bee.docs.traits:call` is the gateway's `docs` tool adapter. It calls the read-only

@@ -26,6 +26,9 @@ local function await(viewport: tty.Viewport, needles: {string}, row: integer?, d
         assert(selected.channel ~= deadline, "No expected screen: " .. shown)
     end
 end
+local function held(count: integer): string
+    return tostring(count) .. (count == 1 and " permission" or " permissions")
+end
 local function key(viewport: tty.Viewport, kind: string, text: string?)
     assert(viewport:send({type = "key", action = "press", key_type = kind, key = text or ""}))
 end
@@ -206,7 +209,7 @@ local function define_tests()
                 end
                 local before = permissions()
                 key(viewport, "runes", "u")
-                await(viewport, {tostring(before) .. " permissions"})
+                await(viewport, {held(before)})
                 local pending = assert(bounds.object(assert(bounds.object(funcs.call("bee.approvals.binding:read", {approval_id = id}))).value))
                 local raw, err = person:call("bee.approvals.binding:decide", {approval_id = id, expected_revision = pending.revision,
                     proposal_digest = pending.proposal_digest, reviewed_digest = pending.reviewed_digest, decision = "approved", window_ttl_ms = 1800000})
@@ -214,7 +217,7 @@ local function define_tests()
                 local reply = assert(bounds.object(raw))
                 assert(reply.ok == true, tostring(reply.error))
                 test.eq(permissions(), before + 1)
-                await(viewport, {tostring(before + 1) .. " permissions"})
+                await(viewport, {held(before + 1)})
                 local window = assert(bounds.object(assert(bounds.object(reply.value)).window_grant))
                 local revoked = assert(bounds.object(person:call("bee.approvals.binding:grant", {operation = "revoke", grant_id = window.grant_id, expected_revision = 1})))
                 assert(revoked.ok == true, tostring(revoked.error))

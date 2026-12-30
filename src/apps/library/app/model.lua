@@ -1,6 +1,7 @@
 -- MIT. The Library list model: agent versions, hive versions and Hub packages
 -- folded into one list per tab, as local presentation state.
 local governed = require("governed")
+local ui_text = require("ui_text")
 local hub = require("hub")
 local glyphs = require("glyphs")
 
@@ -221,7 +222,7 @@ local function installed_rows(state: State): {Row}
         for _, module in ipairs(platform) do if module.component == "bee/bee" then bee = module end end
         local row = make({key = "h:platform", origin = "hub", kind = "platform", name = "Bee",
             version = bee and bee.version or "", status = M.STATUS_INSTALLED, component = bee and "bee/bee" or nil,
-            source = "built in · " .. tostring(#platform) .. (#platform == 1 and " package" or " packages")})
+            source = "built in · " .. ui_text.counted(#platform, "package")})
         local candidate = updates["bee/bee"]
         if state.hub.bee_update and state.hub.bee_update.needs_new_binary then row.note = state.hub.bee_update.reason end
         if candidate and candidate.update_available and candidate.available_version ~= "" then
@@ -312,14 +313,42 @@ function M.rows(state: State, tab: Tab?): {Row}
     return history_rows(state)
 end
 
--- Installed apps and packages excluding pending ones, and installable others.
-function M.summary(state: State): string
-    local shared, installed = 0, 0
-    for _, row in ipairs(shared_rows(state)) do if row.kind ~= "section" then shared = shared + 1 end end
-    for _, row in ipairs(installed_rows(state)) do
-        if row.status == M.STATUS_INSTALLED or row.status == M.STATUS_UPDATE then installed = installed + 1 end
+type Answer = "reading" | "failed" | "answered"
+
+-- How far the reads behind a tab have come: only an answered tab that lists
+-- nothing has nothing.
+function M.answer(state: State, tab: Tab): Answer
+    local reads: {string} = {state.governed.installs_read}
+    if tab == "history" then reads[2] = state.hub.history_read
+    else reads[2] = state.hub.installed_read end
+    if tab == "shared" then
+        reads[3], reads[4] = state.governed.available_read, state.hub.catalog_read
     end
-    return tostring(installed) .. " installed · " .. tostring(shared) .. " shared"
+    local answer: Answer = "answered"
+    for _, read in ipairs(reads) do
+        if read == "error" then return "failed" end
+        if read ~= "ready" then answer = "reading" end
+    end
+    return answer
+end
+
+-- Installed apps and packages excluding pending ones, and installable others,
+-- each once its reads answered.
+function M.summary(state: State): string
+    local counted: {string} = {}
+    if M.answer(state, "installed") == "answered" then
+        local installed = 0
+        for _, row in ipairs(installed_rows(state)) do
+            if row.status == M.STATUS_INSTALLED or row.status == M.STATUS_UPDATE then installed = installed + 1 end
+        end
+        counted[#counted + 1] = tostring(installed) .. " installed"
+    end
+    if M.answer(state, "shared") == "answered" then
+        local shared = 0
+        for _, row in ipairs(shared_rows(state)) do if row.kind ~= "section" then shared = shared + 1 end end
+        counted[#counted + 1] = tostring(shared) .. " shared"
+    end
+    return table.concat(counted, " · ")
 end
 
 function M.listed(state: State): {Row}

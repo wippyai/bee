@@ -30,6 +30,16 @@ entries:
     bounds: bee.drivers.values:bounds
     canonical: bee.drivers.values:canonical
     protocol: bee.harness.profiles:protocol
+- name: folder_trust_display
+  kind: registry.entry
+  meta:
+    type: bee.approvals.display
+    operation_ref: bee.harness.profiles:folder_trust
+    comment: How Needs you words the trust a saved profile asks for a folder
+  data:
+    duration: Until you revoke it
+    lasting: true
+    consequence: Other profiles and folders still need your approval.
 - name: proposal_display
   kind: registry.entry
   meta:

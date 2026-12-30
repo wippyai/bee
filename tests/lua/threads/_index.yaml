@@ -869,3 +869,4 @@ entries:
     harness: bee.tests.threads:harness
     point_count: bee.tests.support:point_count
     bounds: bee.drivers.values:bounds
+    session_store: bee.threads.persist:session_store

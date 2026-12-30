@@ -318,7 +318,7 @@ local EXPECTED: {string} = {[[
 (1)
 | Checking…
 (8)
-|                                                  Esc or Ctrl+Q cancels recovery · ? help
+|                                                            Esc cancels recovery · ? help
 > frame_help@84,14]]}
 local function define_tests()
     test.describe("Agents screens", function()

@@ -39,7 +39,9 @@ private to your workspace until you request delivery and the person approves.
    permissions in **Needs you**. Read `delivery` with `operation: status`,
    `source_overlay_id`, `version` and `intent_id` until activation settles with
    `outcome: applied`. Bee opens the installed app on the desktops the person
-   shows for the workspace; start it again yourself with `application_open`
+   shows for the workspace; an update restarts its open windows in place, and
+   an approval applied while no desktop is shown opens nothing. The person opens
+   it from Start; start it yourself with `application_open`
    ([agents and apps](docs/agents_and_apps)). Use `tests` with `operation:
    list` and `application: app.<name>.app:app`, then `operation: run` for that
    application, then `operation: status` with its `run_id` until complete.

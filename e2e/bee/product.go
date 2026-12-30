@@ -28,10 +28,16 @@ func (r *Run) Display(size term.Size, args ...string) (*Display, error) {
 
 // DisplayIn starts `bee` in folder, which lies in the run directory.
 func (r *Run) DisplayIn(folder string, size term.Size, args ...string) (*Display, error) {
+	return r.DisplayBinary(r.Binary, folder, size, args...)
+}
+
+// DisplayBinary starts another Bee binary, such as a previous release, as
+// DisplayIn starts the one under test.
+func (r *Run) DisplayBinary(binary, folder string, size term.Size, args ...string) (*Display, error) {
 	if !strings.HasPrefix(folder, r.Dir+string(filepath.Separator)) {
 		return nil, fmt.Errorf("folder %s is outside the run directory", folder)
 	}
-	t, err := term.Start(term.Options{Path: r.Binary, Args: args, Dir: folder, Env: r.Env(), Size: size})
+	t, err := term.Start(term.Options{Path: binary, Args: args, Dir: folder, Env: r.Env(), Size: size})
 	if err != nil {
 		return nil, err
 	}

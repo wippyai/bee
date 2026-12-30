@@ -10,7 +10,11 @@ import (
 	"github.com/wippyai/bee/e2e/ui"
 )
 
-var atlasSizes = []term.Size{{Cols: 100, Rows: 30}, {Cols: 150, Rows: 42}, {Cols: 220, Rows: 60}}
+// The sizes cover every size class of the display: 80x24 is the smallest that
+// holds a compact window, and 60x18 is narrow, below every breakpoint. The
+// product defines no smaller minimum and no notice for a small terminal.
+var atlasSizes = []term.Size{{Cols: 100, Rows: 30}, {Cols: 150, Rows: 42}, {Cols: 220, Rows: 60},
+	{Cols: 80, Rows: 24}, {Cols: 60, Rows: 18}}
 
 // resize waits for the desktop the product draws at the new size.
 func (j *journey) resize(t *testing.T, d *bee.Display, size term.Size) {
@@ -46,7 +50,10 @@ func TestStockApps(t *testing.T) {
 				}
 				if err != nil {
 					entry, _ := j.run.Record.Frame("composition "+app.Name+" "+size.String(), frame, err)
-					t.Errorf("composition of %s at %s: %v\nframe %s", app.Name, size, err, entry.Files.PNG)
+					t.Errorf("composition of %s at %s: %v\nframe %s", app.Name, size, err, bee.HostPath(entry.Files.PNG))
+				}
+				if app.Name == "Needs you" {
+					j.do(t, d, "U shows your access "+size.String(), key(d, "u"), ui.WindowShows(app.Name, "YOUR ACCESS"))
 				}
 				j.do(t, d, "close "+app.Name+" "+size.String(), key(d, "ctrl+w"), ui.NoWindows())
 			})

@@ -2,6 +2,7 @@ package stub
 
 import (
 	"bytes"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -11,7 +12,7 @@ func TestStubAnswersProbesAndLines(t *testing.T) {
 	fixtures := filepath.Join("..", "..", "tests", "fixtures")
 	answer := func(name, input string, args ...string) string {
 		var out bytes.Buffer
-		if code := run(name, fixtures, args, strings.NewReader(input), &out); code != 0 {
+		if code := run(name, help(fixtures), args, strings.NewReader(input), &out); code != 0 {
 			t.Fatalf("%s %v: exit %d", name, args, code)
 		}
 		return out.String()
@@ -25,4 +26,8 @@ func TestStubAnswersProbesAndLines(t *testing.T) {
 			t.Errorf("%s window: %q", name, got)
 		}
 	}
+}
+
+func help(fixtures string) func(string) ([]byte, error) {
+	return func(file string) ([]byte, error) { return os.ReadFile(filepath.Join(fixtures, "driver-options", file)) }
 }

@@ -43,7 +43,11 @@ type Run struct {
 
 	displays []*Display
 	nodes    []*Node
+	pairings []*Pairing
+	clients  []*Client
 	Record   *Recorder
+	// Extra are variables every process of the run has besides its own.
+	Extra []string
 }
 
 // ModuleDir is the e2e module directory.
@@ -90,7 +94,7 @@ func NewRun(parent, name, binary string) (*Run, error) {
 		return nil, err
 	}
 	if parent == "" {
-		parent = filepath.Join(ModuleDir(), ".runs")
+		parent = runsDir()
 	}
 	parent, err = filepath.Abs(parent)
 	if err != nil {
@@ -137,7 +141,7 @@ func (r *Run) path(name string) string { return filepath.Join(r.Dir, name) }
 
 // Env is the whole environment of every process of the run.
 func (r *Run) Env() []string {
-	return []string{
+	return append([]string{
 		"HOME=" + r.Home,
 		"XDG_CONFIG_HOME=" + filepath.Join(r.Home, ".config"),
 		"XDG_CACHE_HOME=" + filepath.Join(r.Home, ".cache"),
@@ -156,7 +160,26 @@ func (r *Run) Env() []string {
 		"LANG=C.UTF-8",
 		"LC_ALL=C.UTF-8",
 		"BEE_E2E_RUN=" + r.ID,
+	}, r.Extra...)
+}
+
+// UseCLI puts the program at path on the PATH of the run under name, in place
+// of its stub.
+func (r *Run) UseCLI(name, path string) error {
+	link := filepath.Join(r.BinDir, name)
+	if err := os.Remove(link); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
 	}
+	return os.Symlink(path, link)
+}
+
+// Folder creates another project folder of the run, with its repository.
+func (r *Run) Folder(name string) (string, error) {
+	folder := r.path(name)
+	if err := os.MkdirAll(folder, 0o755); err != nil {
+		return "", err
+	}
+	return folder, r.Git(folder, "init", "--quiet")
 }
 
 // Git runs git in dir within the run's environment.
@@ -254,6 +277,12 @@ func (r *Run) Login() error {
 // remains and collects the logs.
 func (r *Run) Close(ctx context.Context) error {
 	var errs []error
+	for _, c := range r.clients {
+		c.Close()
+	}
+	for _, p := range r.pairings {
+		p.stop()
+	}
 	for _, d := range r.displays {
 		errs = append(errs, d.Close(ctx))
 	}
@@ -266,8 +295,34 @@ func (r *Run) Close(ctx context.Context) error {
 		errs = append(errs, fmt.Errorf("processes left behind: %s", Describe(left)))
 		kill(left)
 	}
-	errs = append(errs, r.Collect(), r.Record.Finish())
+	errs = append(errs, r.Collect(), r.Record.Finish(), r.checkArtifacts())
 	return errors.Join(errs...)
+}
+
+// checkArtifacts refuses recorded text that names the host's home directory.
+func (r *Run) checkArtifacts() error {
+	if !isolated() {
+		return nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	return filepath.WalkDir(r.Artifacts, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() || strings.HasSuffix(path, ".png") {
+			return err
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		for _, private := range []string{home + "/", os.Getenv(hostNameEnv)} {
+			if private != "" && strings.Contains(string(data), private) {
+				return fmt.Errorf("artifact %s names the host's home directory or machine", HostPath(path))
+			}
+		}
+		return nil
+	})
 }
 
 // Collect copies Bee's logs and diagnostics into the artifacts, redacted.

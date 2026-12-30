@@ -7,7 +7,7 @@ import (
 	"github.com/wippyai/bee/e2e/term"
 )
 
-// Faults checks the composition of a window that nothing covers.
+// Faults checks the composition of a newly opened window that nothing covers.
 func Faults(s term.Snapshot, w Window) []string {
 	var faults []string
 	report := func(format string, args ...any) { faults = append(faults, fmt.Sprintf(format, args...)) }
@@ -37,7 +37,13 @@ func Faults(s term.Snapshot, w Window) []string {
 	} else if line := cells(s, bottom, left+1, right); strings.Trim(line, "─") != "" {
 		report("the bottom border is broken: %q", line)
 	}
+	if width, height := leastWindow(s); w.Rect.W < width || w.Rect.H < height {
+		report("the window is cramped: %dx%d where the display holds %dx%d", w.Rect.W, w.Rect.H, width, height)
+	}
 	body := w.Body(s)
+	if strings.Contains(w.footer(s), "…") {
+		report("the footer is cut: %q", strings.TrimSpace(w.footer(s)))
+	}
 	if strings.TrimSpace(body) == "" {
 		report("the window is empty")
 	}

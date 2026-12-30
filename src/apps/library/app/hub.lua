@@ -36,7 +36,8 @@ type Recovery = {digest: string, request: Object, operation: Operation}
 type State = {
     phase: Phase, keyword: string, query: string, page: integer, catalog: {Item}, all_catalog: {Item}?, total: integer,
     developer_packages: boolean, pack_updates: {PackUpdate}, bee_update: BeeUpdate?, update_status: string,
-    installed: {Module}, installed_roots: {Root}, installed_read: "unknown" | "pending" | "ready" | "error", selected: string?, detail: Detail?, selected_version: string?,
+    installed: {Module}, installed_roots: {Root}, installed_read: "unknown" | "pending" | "ready" | "error",
+    catalog_read: "unknown" | "ready" | "error", history_read: "unknown" | "ready" | "error", selected: string?, detail: Detail?, selected_version: string?,
     requirements_open: boolean, requirements: {Requirement}, requirements_digest: string?, selected_requirement: integer,
     configuration: {form.Declaration}?, configuration_values: {[string]: unknown}?, configuration_targets: {[string]: {string}}?,
     action: string, policy: string, parameters: {Parameter}, parameter_touched: {[string]: boolean}, plan: Plan?, result: Result?, notice: string,
@@ -223,7 +224,8 @@ end
 function M.new(): State
     return {phase = "catalog", keyword = "bee", query = "", page = 1, catalog = {}, all_catalog = {}, total = 0,
         developer_packages = false, pack_updates = {}, bee_update = nil, update_status = "idle",
-        installed = {}, installed_roots = {}, installed_read = "unknown", selected = nil, detail = nil, selected_version = nil, action = "install", policy = "none",
+        installed = {}, installed_roots = {}, installed_read = "unknown", catalog_read = "unknown", history_read = "unknown",
+        selected = nil, detail = nil, selected_version = nil, action = "install", policy = "none",
         requirements_open = false, requirements = {}, requirements_digest = nil, selected_requirement = 1,
         parameters = {}, parameter_touched = {}, plan = nil, result = nil, notice = "",
         operation_page = 1, operation_total = 0,
@@ -266,6 +268,7 @@ function M.operation_history_intent(state: State): Intent
 end
 
 function M.apply_history(state: State, reply: Reply)
+    state.history_read = "error"
     if not reply.ok then
         state.notice = M.text((reply.code or "UNAVAILABLE") .. ": " .. (reply.message or "operation history unavailable"))
         return
@@ -320,7 +323,7 @@ function M.apply_history(state: State, reply: Reply)
         or (state.selected_operation.state ~= "prepared" and state.selected_operation.state ~= "published" and state.selected_operation.state ~= "recovery_required")) then
         state.recovery = nil
     end
-    state.phase, state.notice = "operations", ""
+    state.phase, state.notice, state.history_read = "operations", "", "ready"
 end
 
 function M.select_operation(state: State, measured: string): (Operation?, string?)
@@ -820,6 +823,7 @@ local function catalog_rank(installed: {Module}, item: Item): integer
 end
 
 function M.apply_catalog(state: State, reply: Reply)
+    state.catalog_read = "error"
     if not reply.ok or type(reply.value) ~= "table" then state.notice = M.text((reply.code or "UNAVAILABLE") .. ": " .. (reply.message or "catalog unavailable")); return end
     local value = object(reply.value)
     local total = value and integer(value.total) or nil
@@ -845,7 +849,7 @@ function M.apply_catalog(state: State, reply: Reply)
         return a.component < b.component
     end)
     state.all_catalog = rows
-    state.total, state.notice = total, ""
+    state.total, state.notice, state.catalog_read = total, "", "ready"
     if update_catalog_visibility then update_catalog_visibility(state) end
 end
 

@@ -7,7 +7,7 @@ local writer_version = require("writer_version")
 local ledger = require("ledger")
 local gov_store = require("gov_store")
 local M = {}
-M.WRITER = "bee.persist:state_writer"
+M.WRITER = writer_version.row
 type Result = {status: string, message: string}
 type Target = {id: string, known: {[string]: boolean}, migrations: {string}}
 local function refusal(folder: string, current: string, writer: string, schema: string): string

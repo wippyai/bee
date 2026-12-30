@@ -23,7 +23,7 @@ end
 
 function M.draw(width: integer, height: integer, preferences: appearance.Preferences, status: string,
     heading: string?, footer: string?): frame.View
-    return screen(width, height, preferences, {{y = 3, text = heading or "Restoring Agent"}, {y = 5, text = status}}, footer or "Esc or Ctrl+Q cancels recovery")
+    return screen(width, height, preferences, {{y = 3, text = heading or "Restoring Agent"}, {y = 5, text = status}}, footer or "Esc cancels recovery")
 end
 
 function M.failed(width: integer, height: integer, preferences: appearance.Preferences, status: string,
@@ -39,20 +39,20 @@ function M.refused(width: integer, height: integer, preferences: appearance.Pref
     if held == "stuck" then
         return screen(width, height, preferences, {{y = 3, text = "Restoring Agent"}, {y = 5, text = "Bee could not end the processes this agent left. They may keep running"},
             {y = 6, text = "and changing the files of this session and its folders."}, {y = 7, text = "Press C to leave them running and continue this session.", role = "accent"}},
-            "C leaves them running · Esc or Ctrl+Q closes")
+            "C leaves them running · Esc closes")
     end
     if held == "leftovers" then
         return screen(width, height, preferences, {{y = 3, text = "Restoring Agent"}, {y = 5, text = "The agent ended, but processes it started still run in this session."},
             {y = 6, text = "They end when you stop them, or by themselves."}, {y = 7, text = "Press C to end them and continue this session.", role = "accent"}},
-            "C ends them · Esc or Ctrl+Q closes")
+            "C ends them · Esc closes")
     end
     if held then
         return screen(width, height, preferences, {{y = 3, text = "Restoring Agent"}, {y = 5, text = "Bee cannot tell whether this agent still runs."},
             {y = 6, text = "Look for it on this machine and end it if it runs."}, {y = 7, text = "Press C once it is gone to continue this session.", role = "accent"}},
-            "C it is gone · Esc or Ctrl+Q closes")
+            "C it is gone · Esc closes")
     end
     return screen(width, height, preferences, {{y = 3, text = "Restoring Agent"}, {y = 5, text = "Recovery admission refused: " .. reason},
-        {y = 7, text = "Close this session in Agents to start a new one.", role = "muted"}}, "Esc or Ctrl+Q closes")
+        {y = 7, text = "Close this session in Agents to start a new one.", role = "muted"}}, "Esc closes")
 end
 
 function M.login(width: integer, height: integer, preferences: appearance.Preferences,

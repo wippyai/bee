@@ -521,12 +521,12 @@ local function define_tests()
             end
             return forward
         end
-        local function installed(state: client.State, prefix: string): integer
-            local count = 0
+        local function installed(state: client.State, prefix: string): {string}
+            local found: {string} = {}
             for _, app in ipairs(state.apps) do
-                if app.id:sub(1, #prefix) == prefix then count = count + 1 end
+                if app.id:sub(1, #prefix) == prefix then found[#found + 1] = app.id end
             end
-            return count
+            return found
         end
         test.it("opens the app declaring the approvals role on a watched desktop of the workspace and brings it forward", function()
             local events = assert(process.listen(client.EVENTS, {message = true}))
@@ -582,13 +582,14 @@ local function define_tests()
             test.eq(next_event(events, "closed").id, id)
             process.unlisten(events)
         end)
-        test.it("opens an approved component's applications once it is applied", function()
+        test.it("opens approved applications once they are applied", function()
             local events = assert(process.listen(client.EVENTS, {message = true}))
             local state = watched()
             local desktop = tostring(state.desktop)
-            assert(events_bus.send("bee.attention", "application.applied", home_workspace(state).id, {component = "bee.tests.node"}))
-            local count = installed(state, "bee.tests.node:")
+            local applied = installed(state, "bee.tests.node:")
+            local count = #applied
             test.is_true(count > 0)
+            assert(events_bus.send("bee.attention", "application.applied", home_workspace(state).id, {applications = applied}))
             close_all(events, presented(events, desktop, "bee.tests.node:", count))
             process.unlisten(events)
         end)
@@ -607,8 +608,9 @@ local function define_tests()
             end
             revise("2")
             local restored, failure = pcall(function()
-                assert(events_bus.send("bee.attention", "application.applied", home_workspace(state).id, {component = "bee.tests.node"}))
-                local others = installed(state, "bee.tests.node:") - 1
+                local applied = installed(state, "bee.tests.node:")
+                assert(events_bus.send("bee.attention", "application.applied", home_workspace(state).id, {applications = applied}))
+                local others = #applied - 1
                 local reopened = false
                 local presented_ids: {string} = {}
                 while not (reopened and #presented_ids == others) do

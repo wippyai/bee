@@ -4,9 +4,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -34,7 +36,7 @@ type Manifest struct {
 	Frames []Entry `json:"frames"`
 	// Timings are reported and asserted nowhere.
 	Timings []Timing `json:"timings,omitempty"`
-	Sheet   string   `json:"sheet,omitempty"`
+	Sheets  []string `json:"sheets,omitempty"`
 }
 
 // Timing is one measured duration.
@@ -48,13 +50,18 @@ type Recorder struct {
 	mu       sync.Mutex
 	dir      string
 	manifest Manifest
-	tiles    []term.Tile
+	phase    string
+	groups   []string
+	tiles    map[string][]term.Tile
 	last     time.Time
+	// foreign accepts glyphs the renderer lacks, for screens a program other
+	// than Bee draws into.
+	foreign bool
 }
 
 func newRecorder(dir, name, binary string) *Recorder {
-	return &Recorder{dir: dir, last: time.Now(),
-		manifest: Manifest{Name: name, Binary: binary, Term: "TERM=xterm-256color COLORTERM=truecolor LANG=C.UTF-8"}}
+	return &Recorder{dir: dir, last: time.Now(), tiles: map[string][]term.Tile{},
+		manifest: Manifest{Name: name, Binary: term.Redact(binary), Term: "TERM=xterm-256color COLORTERM=truecolor LANG=C.UTF-8"}}
 }
 
 var unsafeName = regexp.MustCompile(`[^a-z0-9]+`)
@@ -65,6 +72,35 @@ func slug(s string) string {
 		s = s[:48]
 	}
 	return s
+}
+
+// AllowForeignGlyphs keeps a run with glyphs the renderer lacks from failing,
+// for a journey whose windows run a real program. The manifest still lists
+// them per frame.
+func (r *Recorder) AllowForeignGlyphs() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.foreign = true
+}
+
+// fallbacks are the glyphs that recorded frames drew as a box.
+func (r *Recorder) fallbacks() error {
+	seen := map[rune]string{}
+	for _, entry := range r.manifest.Frames {
+		for _, glyph := range entry.Files.Missing {
+			if _, ok := seen[glyph]; !ok {
+				seen[glyph] = entry.Files.PNG
+			}
+		}
+	}
+	if len(seen) == 0 || r.foreign {
+		return nil
+	}
+	var list []string
+	for _, glyph := range slices.Sorted(maps.Keys(seen)) {
+		list = append(list, fmt.Sprintf("%U %q in %s", glyph, glyph, seen[glyph]))
+	}
+	return fmt.Errorf("frames draw glyphs as boxes, the renderer has no shape for them: %s", strings.Join(list, ", "))
 }
 
 // Frame records the frame an action led to and how its assertion ended.
@@ -80,13 +116,38 @@ func (r *Recorder) Frame(action string, s term.Snapshot, failure error) (Entry, 
 	}
 	files, err := term.Write(filepath.Join(r.dir, "frames"), fmt.Sprintf("%03d-%s", entry.Number, slug(action)), s, term.RenderOptions{})
 	entry.Files = files
-	r.manifest.Frames = append(r.manifest.Frames, entry)
+	recorded := entry
+	recorded.Files = r.relative(files)
+	r.manifest.Frames = append(r.manifest.Frames, recorded)
 	label := fmt.Sprintf("%03d %s", entry.Number, action)
 	if entry.Failed {
 		label = "FAIL " + label
 	}
-	r.tiles = append(r.tiles, term.Tile{Label: label, Frame: s})
+	group := slug(strings.TrimSpace(r.phase + " " + entry.Size))
+	if _, ok := r.tiles[group]; !ok {
+		r.groups = append(r.groups, group)
+	}
+	r.tiles[group] = append(r.tiles[group], term.Tile{Label: label, Frame: s})
 	return entry, errors.Join(err, r.write())
+}
+
+// relative names the files from the artifacts directory, so that a manifest
+// holds wherever its run is read.
+func (r *Recorder) relative(f term.Files) term.Files {
+	for _, path := range []*string{&f.JSON, &f.ANSI, &f.Text, &f.PNG} {
+		if rel, err := filepath.Rel(r.dir, *path); err == nil {
+			*path = rel
+		}
+	}
+	return f
+}
+
+// Phase names the part of the journey the following frames belong to. A
+// contact sheet holds the frames of one phase at one size.
+func (r *Recorder) Phase(name string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.phase = name
 }
 
 // Ring writes the frames that precede a failure.
@@ -114,15 +175,19 @@ func (r *Recorder) write() error {
 	return os.WriteFile(filepath.Join(r.dir, "manifest.json"), append(raw, '\n'), 0o644)
 }
 
-// Finish writes the contact sheet and the manifest.
+// Finish writes the contact sheets and the manifest.
 func (r *Recorder) Finish() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if len(r.tiles) > 0 {
-		r.manifest.Sheet = filepath.Join(r.dir, "sheet.png")
-		if err := term.WritePNG(r.manifest.Sheet, term.ContactSheet(r.tiles)); err != nil {
-			return err
+	r.manifest.Sheets = nil
+	for _, group := range r.groups {
+		for i, page := range term.ContactSheets(r.tiles[group]) {
+			name := fmt.Sprintf("sheet-%s-%d.png", group, i+1)
+			if err := term.WritePNG(filepath.Join(r.dir, name), page); err != nil {
+				return err
+			}
+			r.manifest.Sheets = append(r.manifest.Sheets, name)
 		}
 	}
-	return r.write()
+	return errors.Join(r.write(), r.fallbacks())
 }

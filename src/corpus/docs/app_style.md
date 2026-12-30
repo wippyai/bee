@@ -195,6 +195,10 @@ All three use `frame.empty(painter, y, title, action)` at the top of the
 work area: what is absent or wrong on the first row, the next useful action on
 the row below it.
 
+A view states that something is absent only after a read answered with
+nothing. Until then its list is unread: the view shows the loading row and
+leaves counts out of the header. A read that fails shows the error row.
+
 | State | First row | Second row |
 |---|---|---|
 | Loading | `Loading processes from this workspace` | `Esc close` |

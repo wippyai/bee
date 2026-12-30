@@ -3,8 +3,7 @@ local bounds = require("bounds")
 local hook_limits = require("hook_limits")
 local M = {}
 type Object = {[string]: unknown}
--- timeout is how long one delivery waits for the hook endpoint: a permission
--- waits for a person, any other event only for the host to record it.
+-- A permission waits for a person; other events wait for the host to record them.
 function M.timeout(event: unknown): string
     if event == "PermissionRequest" then return tostring(hook_limits.PERMISSION_SECONDS) .. "s" end
     return "10s"

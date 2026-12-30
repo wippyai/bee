@@ -25,7 +25,7 @@ const ShellPrompt = "e2e$"
 var StockApps = []App{
 	{Name: "Agents", Ready: []string{"SESSIONS", "No sessions yet"}, Footer: true},
 	{Name: "Needs you", Ready: []string{"NEEDS YOU", "No decisions needed"}, Footer: true},
-	{Name: "Library", Ready: []string{"LIBRARY", "Nothing installed yet"}, Footer: true},
+	{Name: "Library", Ready: []string{"LIBRARY", "1 installed", "◫ Bee"}, Footer: true},
 	{Name: "Terminal", Ready: []string{ShellPrompt}},
 	{Name: "Settings", Ready: []string{"BEE SETTINGS", "Theme "}, Footer: true},
 	{Name: "Processes", Ready: []string{"PROCESSES", "goroutines"}, Footer: true},

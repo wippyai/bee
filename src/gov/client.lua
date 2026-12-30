@@ -34,9 +34,12 @@ type HubReview = {
     diagnostics: {HubDiagnostic}, migrations: {HubMigration},
     pending_migrations: integer, capabilities: {string}, applications: {string},
 }
+type Read = "unknown" | "ready" | "error"
 type State = {
     workspace_id: string, owner_node: string?,
     available: {Available}, installs: {InstallItem},
+    -- An empty list states something only once its read is ready.
+    available_read: Read, installs_read: Read,
     selected_slot: string?, selected_available_key: string?,
     hub_review: HubReview?, hub_review_ready: boolean,
     technical: boolean, notice: string, fault: string,
@@ -46,6 +49,7 @@ function M.new(workspace_id: string): State
     return {
         workspace_id = workspace_id, owner_node = nil,
         available = {}, installs = {},
+        available_read = "unknown", installs_read = "unknown",
         selected_slot = nil, selected_available_key = nil,
         hub_review = nil, hub_review_ready = false,
         technical = false, notice = "", fault = "",
@@ -104,7 +108,7 @@ end
 -- Folds replies into local state.
 function M.apply_available(state: State, rep: Reply?): boolean
     local val = unwrap_reply(state, rep, "Malformed available versions reply")
-    if not val then return false end
+    if not val then state.available_read = "error"; return false end
     if bounds.id(val.owner_node) then state.owner_node = bounds.id(val.owner_node) end
     local out: {Available} = {}
     for _, raw in ipairs(bounds.array(val.versions, 512) or {}) do
@@ -122,7 +126,7 @@ function M.apply_available(state: State, rep: Reply?): boolean
             }
         end
     end
-    state.available = out
+    state.available, state.available_read = out, "ready"
     state.notice = ""
     return true
 end
@@ -153,14 +157,14 @@ end
 
 function M.apply_list(state: State, rep: Reply?): boolean
     local val = unwrap_reply(state, rep, "Malformed installs reply")
-    if not val then return false end
+    if not val then state.installs_read = "error"; return false end
     if bounds.id(val.owner_node) then state.owner_node = bounds.id(val.owner_node) end
     local out: {InstallItem} = {}
     for _, raw in ipairs(bounds.array(val.installs, 256) or {}) do
         local dec = decode_install(raw)
         if dec then out[#out + 1] = dec end
     end
-    state.installs = out
+    state.installs, state.installs_read = out, "ready"
     state.notice = ""
     return true
 end

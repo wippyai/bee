@@ -18,17 +18,15 @@ local function state(status: string, details: string?): transitions.State
     return {id = "test:service", status = status, details = details}
 end
 
-local function start(id: string)
-    assert(events.send("supervisor", "service.start", id))
-end
-
-local function ended(id: string)
+-- Starts the service and waits on supervisor updates for a status that follows
+-- its last attempt. Between attempts a service runs without error details.
+local function settled(id: string, status: string, retries: integer)
     local subscription = assert(events.subscribe("supervisor", "service.update"))
     local updates = subscription:channel()
-    start(id)
+    assert(events.send("supervisor", "service.start", id))
     while true do
         local current = system.supervisor.state(id)
-        if current and current.status == "exited" then break end
+        if current and current.status == status and current.retry_count == retries then break end
         local _, open = updates:receive()
         assert(open, "supervisor updates ended")
     end
@@ -122,6 +120,31 @@ local function define_tests()
             announced()
             subscription:close()
         end)
+        test.it("reads removals and failures in the order the supervisor reports them", function()
+            local subscription = assert(events.subscribe("bee.attention", "service.failed"))
+            local attention = subscription:channel()
+            local id, last = "test:removed-in-turn", "test:sent-last"
+            local function fails(service: string)
+                assert(events.send("supervisor", "service.update", service, {id = service, status = "failed",
+                    details = SENTINEL, started_at = 1, retry_count = 0}))
+            end
+            local installs = 8
+            for _ = 1, installs do
+                fails(id)
+                assert(events.send("supervisor", "service.remove", id))
+            end
+            fails(last)
+            local heard = 0
+            while true do
+                local event, open = attention:receive()
+                assert(open, "attention events ended")
+                local service = tostring(assert(bounds.object(event.data)).service)
+                if service == last then break end
+                if service == id then heard = heard + 1 end
+            end
+            subscription:close()
+            test.eq(heard, installs)
+        end)
         test.it("lists services to the holder of the Processes permission alone, though any function may be called", function()
             local reply, problem = funcs.new():with_scope(authority.scope({"bee.tests.diagnostics:caller_policy"}))
                 :call("bee.apps.processes:services", {})
@@ -133,8 +156,8 @@ local function define_tests()
         test.it("keeps a failed service's text for the person, announces it and leaves a finished one be", function()
             local subscription = assert(events.subscribe("bee.attention", "service.failed"))
             local attention = subscription:channel()
-            ended(FINISHING)
-            start(FAILING)
+            settled(FINISHING, "exited", 0)
+            settled(FAILING, "failed", 2)
             local announced = ""
             while announced ~= FAILING do
                 local event, open = attention:receive()
@@ -165,7 +188,7 @@ local function define_tests()
         test.it("names a failed service by its title without invisible formatting characters", function()
             local subscription = assert(events.subscribe("bee.attention", "service.failed"))
             local attention = subscription:channel()
-            start(TITLED)
+            settled(TITLED, "failed", 2)
             local announced = ""
             while announced ~= TITLED do
                 local event, open = attention:receive()

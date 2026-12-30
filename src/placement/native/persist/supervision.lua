@@ -30,6 +30,13 @@ function M.rows(db: sql.DB, kind: string, limit: integer): ({{[string]: unknown}
     -- Unproven attempts fill the batch after running ones.
     return read(db, NATIVE .. " OR " .. UNPROVEN, "execution_state = 'uncertain', updated_at", limit)
 end
+-- Whether an attempt is due.
+function M.due(db: sql.DB, kind: string, attempt_id: string): boolean
+    assert(kind == "native" or kind == "docker")
+    local rows, problem = db:query("SELECT 1 FROM bee_attempts WHERE attempt_id = ? AND (" .. (kind == "native" and NATIVE or DOCKER) .. ")", {attempt_id})
+    if problem or not rows then error("read supervision backlog: " .. tostring(problem)) end
+    return #rows > 0
+end
 -- Whether something is due.
 function M.pending(db: sql.DB, kind: string): boolean
     assert(kind == "native" or kind == "docker")

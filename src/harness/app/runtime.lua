@@ -132,7 +132,7 @@ local function failed(screen: Screen, ending: Ending, status: string, settle: ((
         end}
     end
     launch_screen.hold(screen, function(width: integer, height: integer, preferences: appearance.Preferences): frame_ui.View
-        return restore_view.failed(width, height, preferences, status, pending and "Cleanup pending; Esc closes without waiting" or "Esc or Ctrl+Q closes")
+        return restore_view.failed(width, height, preferences, status, pending and "Cleanup pending; Esc closes without waiting" or "Esc closes")
     end, waits)
     return asked and not pending
 end
@@ -171,7 +171,7 @@ local function start(screen: Screen, io: machine.IO, request: part_request.Reque
     end)
     local answer: Answer? = nil
     launch_screen.hold(screen, function(width: integer, height: integer, preferences: appearance.Preferences): frame_ui.View
-        return restore_view.draw(width, height, preferences, status, "Starting Agent", "Esc or Ctrl+Q closes")
+        return restore_view.draw(width, height, preferences, status, "Starting Agent", "Esc closes")
     end, {progress, {channel = completed, take = function(value: Answer): string? answer = value; return "answered" end}})
     process.unlisten(progress.channel)
     if not answer then withdraw(io, completed); return nil end
@@ -276,7 +276,7 @@ local function batch(screen: Screen, carrier: string)
     assert(process.monitor(carrier))
     local status, completed = "Running batch…", false
     launch_screen.hold(screen, function(width: integer, height: integer, preferences: appearance.Preferences): frame_ui.View
-        return restore_view.draw(width, height, preferences, status, "Batch Agent", "Esc or Ctrl+Q closes")
+        return restore_view.draw(width, height, preferences, status, "Batch Agent", "Esc closes")
     end, {{channel = screen.lifecycle, take = function(event: process.Event): string?
         if event.kind == process.event.EXIT and tostring(event.from) == carrier then
             completed = true

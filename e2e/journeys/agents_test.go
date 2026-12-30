@@ -60,7 +60,7 @@ func TestAgentWindow(t *testing.T) {
 			j.do(t, d, "close the view", key(d, "ctrl+w"), ui.NoWindows())
 
 			j.do(t, d, "the session stays listed", choose(t, d, "Agents"), ui.WindowShows("Agents", "1 session", "›"+title))
-			j.do(t, d, "X asks to close the session", key(d, "x"), ui.WindowShows("Agents", "Close "+driver.profile+"?"))
+			j.do(t, d, "X asks to close the session", key(d, "x"), ui.WindowShows("Agents", "Close "+driver.profile))
 			j.do(t, d, "confirm the close", key(d, "enter"), ui.WindowShows("Agents", "0 sessions"))
 			err := j.run.AwaitExit(deadline(t), running)
 			j.check(t, d, "the agent process has exited", d.Screen(), err)

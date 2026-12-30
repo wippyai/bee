@@ -1,0 +1,70 @@
+[
+  [
+    "`<app> has meta.application but meta.type bee.app; an application declares meta.type bee.application`",
+    "the application entry carries another meta.type; set `meta.type: bee.application`."
+  ],
+  [
+    "`workspace artifact declares no application; declare one process.lua entry with meta.type bee.application and meta.application`",
+    "add the application's process.lua entry."
+  ],
+  [
+    "`<app> meta.application.capabilities must be a list of at most 8 {capability, parameters, reason} objects`",
+    "write `capabilities` as a YAML list with at most eight items."
+  ],
+  [
+    "`<app> meta.application.capabilities[1]: unknown field target; it takes capability, parameters and reason`",
+    "remove every other field; the host decides where the generated policy goes."
+  ],
+  [
+    "`<app> meta.application.capabilities[1].capability: files.read is not a host capability; expected one of ...`",
+    "use an exact capability ID from this page."
+  ],
+  [
+    "`<app> meta.application.capabilities[1].reason must be one line of 1 to 512 characters saying why the app needs app.database`",
+    "add a one-line `reason`."
+  ],
+  [
+    "`<app> meta.application.capabilities[1].parameters.subpath must be a relative workspace path such as data/notes, or . for the whole workspace`",
+    "give the parameter in the form named after `must be`."
+  ],
+  [
+    "`<app> meta.application.capabilities[1].parameters.depth is not a parameter of workspace.files.read; it takes subpath`",
+    "remove the parameter or use one the message lists."
+  ],
+  [
+    "`<app> meta.application.capabilities[1].parameters.tools: app.notes:search is not a function.lua tool in package app.notes`",
+    "list only the package's own tool functions."
+  ],
+  [
+    "`<app> meta.application.capabilities[1].parameters.definitions: acme:worker is not a registry.entry with meta.type bee.launch_definition`",
+    "name launch definitions only."
+  ],
+  [
+    "`<app> meta.application.capabilities[1].parameters.operations: app.notes:run is not a function.lua in package app.notes with meta.hive open`",
+    "expose only the package's own functions whose `meta.hive` equals the requested mode."
+  ],
+  [
+    "`<app> meta.application.capabilities[2] repeats <app> meta.application.capabilities[1]`",
+    "list each capability and parameter set once."
+  ],
+  [
+    "`app.notes:database: an ns.requirement has no meta.capability; list {capability, parameters, reason} in the application's meta.application.capabilities`",
+    "move the request onto the application; keep `ns.requirement` for configuration and dependency bindings."
+  ],
+  [
+    "`installed capability grant record of <app> binds ns.requirement entries this host no longer reads; uninstall the application and install it again`",
+    "the installed version used requirement entries for its capabilities; uninstall it in Library, then install the new version."
+  ],
+  [
+    "`stored candidate requests capabilities through ns.requirement entries, which this host no longer reads; install the application again so the person reviews its meta.application.capabilities`",
+    "the node left that installed version out at startup and reported it; uninstall it in Library and install a version that lists its capabilities on the application."
+  ],
+  [
+    "Preflight `APPLICATION_DESCRIPTOR`: `the desktop cannot open this application: meta.application.lifetime must be view`",
+    "fix the named `meta.application` field and freeze a new version."
+  ],
+  [
+    "Preflight `MODULE_DENIED` naming `request capability process.exec ...`",
+    "list the named capability in `meta.application.capabilities`, or remove the module."
+  ]
+]

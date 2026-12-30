@@ -4,8 +4,10 @@
 package ui
 
 import (
+	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/wippyai/bee/e2e/term"
 )
@@ -25,6 +27,13 @@ type Bar struct {
 	// Desktop is the workspace button at the right, "Desktop 1 · folder".
 	Desktop string
 	Tabs    []Tab
+	// Alert is the attention badge: "! 2 Needs you", "! Install failed" or
+	// "✓ Installed".
+	Alert string
+	// Failure reports the notice of a service failure nobody has looked at.
+	Failure bool
+	// HiddenTabs reports tabs the bar holds beyond its width.
+	HiddenTabs bool
 }
 
 // beeWidth is the width of the " BEE ▾ " button.
@@ -69,9 +78,26 @@ func TopBar(s term.Snapshot) Bar {
 			break
 		}
 	}
-	if strings.Contains(cells(s, 0, beeWidth, end), "No applications open") || len(s.Cells) == 0 {
+	if len(s.Cells) == 0 {
 		return bar
 	}
+	// The badge and the failure notice stand before the desktop button, after
+	// the tabs.
+	strip := cells(s, 0, beeWidth, end)
+	if m := badge.FindStringIndex(strip); m != nil {
+		bar.Alert = strings.TrimSpace(strip[m[0]:m[1]])
+		end = min(end, beeWidth+utf8.RuneCountInString(strip[:m[0]]))
+	}
+	if i := strings.Index(strip, " ! Failure "); i >= 0 {
+		bar.Failure = true
+		end = min(end, beeWidth+utf8.RuneCountInString(strip[:i]))
+	}
+	// A bar without tabs says so.
+	switch strings.TrimSpace(cells(s, 0, beeWidth, end)) {
+	case "No applications open · F1 Start", "F1 Start":
+		return bar
+	}
+	bar.HiddenTabs = hidden.MatchString(cells(s, 0, beeWidth, end))
 	plain := s.Cells[0][end-1].Bg
 	for x := beeWidth; x < end; x++ {
 		if glyph(s, x, 0) == " " {
@@ -88,6 +114,11 @@ func TopBar(s term.Snapshot) Bar {
 	}
 	return bar
 }
+
+var (
+	badge  = regexp.MustCompile(` (?:! \d+ Needs you|! Install failed|✓ Installed) `)
+	hidden = regexp.MustCompile(`(?:^|\s)‹\d*(?:\s|$)|(?:^|\s)\d*›(?:\s|$)`)
+)
 
 // boxAt reports the rounded box whose top left corner is at (x, y): the column
 // of its top right corner on the same row.
@@ -288,4 +319,14 @@ func Flow(s term.Snapshot) string {
 		b.WriteString(cells(s, y, 0, s.Cols))
 	}
 	return b.String()
+}
+
+// Locate is the first cell of text inside the window.
+func (w Window) Locate(s term.Snapshot, text string) (term.Point, bool) {
+	for _, at := range s.Find(text) {
+		if w.Rect.Contains(at) {
+			return at, true
+		}
+	}
+	return term.Point{}, false
 }

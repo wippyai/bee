@@ -163,10 +163,26 @@ function M.finish_child(db: sql.DB, attempt_id: string, facts: store.Facts, deta
     if not present then return store.transition(db, attempt_id, {change = "finish", facts = facts, evidence = {kind = "child.exited", detail = detail}}) end
     return store.transition(db, attempt_id, {change = "leave", facts = facts, evidence = {kind = "child.left_group", detail = detail .. "; processes it started still run in group " .. tostring(pgid)}})
 end
+-- An exit recorded outside a pass can leave the supervising owner work, such as
+-- a window's exit to report, and the owner reads its backlog only when woken.
+function M.wake_for_backlog(attempt_id: string)
+    local db, open_error = store.open()
+    if not db then
+        logger:error("Supervision was not woken", {attempt_id = attempt_id, cause = tostring(open_error)})
+        return
+    end
+    local row = store.row(db, attempt_id)
+    local kind = row and (row.placement_kind == "docker" and "docker" or "native")
+    if kind and supervision.due(db, kind, attempt_id) then M.wake_supervision(db, attempt_id, kind) end
+    db:release()
+end
 local function proven_exit(attempt: types.Attempt, kind: string, detail: string): Reply
     M.retire_gateway(attempt, detail)
     local proven = transition(attempt.attempt_id, {change = "prove", evidence = {kind = kind, detail = detail}})
-    if proven.ok then return proven end
+    if proven.ok then
+        M.wake_for_backlog(attempt.attempt_id)
+        return proven
+    end
     -- Supervision may have settled it meanwhile.
     local current = load(attempt.attempt_id)
     return current and current.execution_state == "exited" and succeed(current) or proven
@@ -368,7 +384,9 @@ function M.settle_unobserved(attempt: types.Attempt): Reply
             db:release()
             return current and succeed(current) or fail("STORAGE", read_error or "attempt is not recorded")
         end
-        return transition(attempt.attempt_id, {change = "prove", evidence = {kind = "child.not_started", detail = "runtime monitor reports owner absent; no child was asked for"}})
+        local unstarted = transition(attempt.attempt_id, {change = "prove", evidence = {kind = "child.not_started", detail = "runtime monitor reports owner absent; no child was asked for"}})
+        if unstarted.ok then M.wake_for_backlog(attempt.attempt_id) end
+        return unstarted
     end
     local proof, proven, unobservable = M.exit_proof(row)
     if proof and proven then return proven_exit(attempt, proof, proven) end

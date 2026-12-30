@@ -183,6 +183,8 @@ entries:
   source: file://message_draft.lua
   modules:
   - tty
+  imports:
+    ui_text: bee.ui:text
 - name: session_view
   kind: library.lua
   source: file://session_view.lua

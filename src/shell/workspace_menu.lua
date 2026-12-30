@@ -5,6 +5,7 @@
 -- forget, M rename machine, / search. Contents are the nodes' answers and changes
 -- are requests.
 local tty = require("tty")
+local ui_text = require("ui_text")
 local appearance = require("appearance")
 type Workspace = {id: string, path: string, label: string}
 type Desktop = {id: string, title: string, workspace: string, shown: boolean}
@@ -507,7 +508,7 @@ function M.draw(canvas: tty.Canvas, width: integer, height: integer, preferences
             elseif row.desktop then
                 local folder = workspace_of(menu, row.desktop.workspace)
                 local apps = menu.counts[row.desktop.id] or 0
-                local count = apps == 1 and "1 app" or tostring(apps) .. " apps"
+                local count = ui_text.counted(apps, "app")
                 local here = shown(menu) and row.desktop.id == menu.current
                 local elsewhere = row.desktop.shown and not here
                 text = columns((here and "● " or "  ") .. row.desktop.title,

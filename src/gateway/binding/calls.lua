@@ -133,10 +133,9 @@ end
 function M.external_name(binding_id: string): string?
     local db = open()
     if not db then return nil end
-    local rows = external_store.by_binding(db, binding_id)
+    local name = external_store.client_name(db, binding_id)
     db:release()
-    local row = rows and #rows == 1 and bounds.object(rows[1])
-    return row and bounds.line(row.name, 80) or nil
+    return name
 end
 -- Bearer authentication, drain check, surface resolution and admission on one
 -- connection, released before external RPC.

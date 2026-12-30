@@ -1,6 +1,7 @@
 -- MIT. The inbox frame: request rows, the proposed effect with details behind a
 -- toggle, actions and status.
 local appearance = require("appearance")
+local ui_text = require("ui_text")
 local frame = require("frame")
 local model = require("model")
 local review_lines = require("review_lines")
@@ -57,7 +58,7 @@ local function draw_windows(width: integer, height: integer, preferences: appear
         end
         state.grant_line_count = #lines
         local visible = math.floor(math.max(1,height - 5))
-        frame.header(painter,"ACCESS HISTORY",tostring(#lines) .. " lines")
+        frame.header(painter,"ACCESS HISTORY",ui_text.counted(#lines, "line"))
         for slot = 1,visible do
             local line = lines[offset + slot]
             if line then frame.line(painter,2 + slot,line,painter.theme.text) end
@@ -65,9 +66,10 @@ local function draw_windows(width: integer, height: integer, preferences: appear
         frame.footer(painter,status,frame.hints({{key = "↑↓",verb = "scroll"},{key = "X",verb = "revoke"},{key = "Esc",verb = "grants"}}))
         return {rows = frame.rows(painter),hits = painter.hits,controls = frame.controls(painter),capacity = visible,offset = offset}
     end
-    frame.header(painter, "YOUR ACCESS", tostring(#state.grants) .. " permissions")
+    frame.header(painter, "YOUR ACCESS", state.grants_read and ui_text.counted(#state.grants, "permission") or "")
     local window = frame.window(#state.grants, height - 5, state.grant_selected, offset)
-    if #state.grants == 0 then frame.empty(painter, 3, "No saved permissions", "Approved access appears here. Esc returns to requests.") end
+    if not state.grants_read then frame.empty(painter, 3, "Reading your access…", "Esc returns to requests.")
+    elseif #state.grants == 0 then frame.empty(painter, 3, "No saved permissions", "Approved access appears here. Esc returns to requests.") end
     for slot = 1, window.capacity do
         local index = window.offset + slot
         local grant = state.grants[index]
@@ -77,7 +79,7 @@ local function draw_windows(width: integer, height: integer, preferences: appear
         local folder = review_lines.folder_text(grant)
         local who = state.requester_names and state.requester_names[grant.requester_id] or (grant.requester_id:match("^bs:") and "Agent session" or "App")
         local duration = grant.until_ms and (windows.permanent(grant.until_ms) and "until you revoke it" or "until " .. clock.local_time(clock.stamp(grant.until_ms))) or (grant.terms.kind == "until_revoked" and "until you remove access" or "while its session or connection is open")
-        local usage = grant.max_uses and (" · " .. tostring(grant.used) .. " of " .. tostring(grant.max_uses) .. " uses") or ""
+        local usage = grant.max_uses and (" · " .. tostring(grant.used) .. " of " .. ui_text.counted(grant.max_uses, "use")) or ""
         local label = (names[grant.domain] or "Permission") .. " for " .. who .. " · " .. grant.state .. " · " .. duration .. usage
         local access = grant.domain == "session_access" and review_lines.access_text(grant.scope.parameters, false, state.machines) or nil
         if folder then label = folder .. " · " .. grant.state .. " · until the agent ends; revoking stops it"
@@ -250,9 +252,11 @@ function M.draw(width: integer, height: integer, preferences: appearance.Prefere
     local capacity = math.floor((list_height + 1) / (card_height + 1))
     local window = frame.window(#rows, capacity, selected_index, offset)
     if #rows == 0 and list_last >= list_first then
-        local resyncing = next(state.resyncing) ~= nil
-        frame.empty(painter, list_first, resyncing and "Refreshing approvals…" or "No decisions needed",
-            list_last > list_first and (resyncing and "Rebuilding the current workspace snapshot" or "Bee notifies you when a request arrives. R refreshes.") or nil)
+        local title, action = "No decisions needed", "Bee notifies you when a request arrives. R refreshes."
+        if next(state.resyncing) ~= nil then title, action = "Refreshing approvals…", "Rebuilding the current workspace snapshot"
+        elseif next(state.unavailable) ~= nil then title, action = "Requests could not be read", "R refreshes."
+        elseif not state.listed then title, action = "Reading requests…", "R refreshes." end
+        frame.empty(painter, list_first, title, list_last > list_first and action or nil)
     end
     for slot = 1, window.capacity do
         local row = rows[window.offset + slot]

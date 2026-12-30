@@ -4,6 +4,7 @@ package journeys
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"testing"
 	"time"
@@ -14,8 +15,17 @@ import (
 	"github.com/wippyai/bee/e2e/ui"
 )
 
+// isolation are the changes a tier makes to the harness namespace.
+var isolation []bee.Option
+
 func TestMain(m *testing.M) {
 	stub.Dispatch()
+	if binary := os.Getenv("BEE"); binary != "" {
+		if err := bee.Isolate(binary, isolation...); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+	}
 	os.Exit(m.Run())
 }
 
@@ -41,14 +51,14 @@ func start(t *testing.T, name string) *journey {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("run directory: %s", run.Dir)
+	t.Logf("run directory: %s", bee.HostPath(run.Dir))
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), stepBound)
 		defer cancel()
 		if err := run.Close(ctx); err != nil {
 			t.Error(err)
 		}
-		t.Logf("contact sheet: %s/sheet.png", run.Artifacts)
+		t.Logf("contact sheets: %s", bee.HostPath(run.Artifacts))
 	})
 	return &journey{run: run}
 }
@@ -78,7 +88,7 @@ func (j *journey) check(t *testing.T, d *bee.Display, action string, frame term.
 		if ringErr := j.run.Record.Ring(t.Name()+" "+action, d.History()); ringErr != nil {
 			t.Log(ringErr)
 		}
-		t.Fatalf("step %q failed, last frame %s\n%v", action, entry.Files.PNG, err)
+		t.Fatalf("step %q failed, last frame %s\n%v", action, bee.HostPath(entry.Files.PNG), err)
 	}
 	return frame
 }

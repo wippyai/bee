@@ -117,3 +117,102 @@ func Labels(entries []MenuEntry) []string {
 	}
 	return labels
 }
+
+// Prose is the window's text with wrapped rows joined by one blank, for
+// sentences the window wraps.
+func (w Window) Prose(s term.Snapshot) string {
+	return strings.Join(strings.Fields(w.Body(s)), " ")
+}
+
+// WindowReads holds when the window titled title says every one of sentences,
+// however it wraps them.
+func WindowReads(title string, sentences ...string) term.Predicate {
+	return term.Predicate{Name: fmt.Sprintf("window %q reading %q", title, sentences), Check: func(s term.Snapshot) (bool, string) {
+		w, ok := Find(s, title)
+		if !ok {
+			return false, titles(s)
+		}
+		prose := w.Prose(s)
+		for _, sentence := range sentences {
+			if !strings.Contains(prose, sentence) {
+				return false, fmt.Sprintf("window %q does not read %q: %s", title, sentence, prose)
+			}
+		}
+		return true, "read"
+	}}
+}
+
+// StartOffers holds when the open Start menu has an entry labelled label.
+func StartOffers(label string, offered bool) term.Predicate {
+	return term.Predicate{Name: fmt.Sprintf("Start offering %q: %t", label, offered), Check: func(s term.Snapshot) (bool, string) {
+		entries, open := StartMenu(s)
+		labels := Labels(entries)
+		return open && len(entries) > 0 && slices.Contains(labels, label) == offered, fmt.Sprintf("open=%t entries=%q", open, labels)
+	}}
+}
+
+// RowShows holds when a row of the window titled title holds every one of
+// parts.
+func RowShows(title string, parts ...string) term.Predicate {
+	return term.Predicate{Name: fmt.Sprintf("a row of %q with %q", title, parts), Check: func(s term.Snapshot) (bool, string) {
+		w, ok := Find(s, title)
+		if !ok {
+			return false, titles(s)
+		}
+		body := w.Body(s)
+		for _, line := range strings.Split(body, "\n") {
+			if !slices.ContainsFunc(parts, func(part string) bool { return !strings.Contains(line, part) }) {
+				return true, "shown"
+			}
+		}
+		return false, fmt.Sprintf("window %q has no such row: %s", title, strings.Join(strings.Fields(body), " "))
+	}}
+}
+
+// Printed is the window's rows joined without breaks, for text a program
+// printed that the terminal wraps at the frame.
+func (w Window) Printed(s term.Snapshot) string {
+	var b strings.Builder
+	for y := w.Rect.Y + 1; y < w.Rect.Y+w.Rect.H-1; y++ {
+		b.WriteString(cells(s, y, w.Rect.X+1, w.Rect.X+w.Rect.W-1))
+	}
+	return b.String()
+}
+
+// WindowPrints holds when the program in the window titled title has printed
+// every one of texts.
+func WindowPrints(title string, texts ...string) term.Predicate {
+	return term.Predicate{Name: fmt.Sprintf("window %q printing %q", title, texts), Check: func(s term.Snapshot) (bool, string) {
+		w, ok := Find(s, title)
+		if !ok {
+			return false, titles(s)
+		}
+		printed := w.Printed(s)
+		for _, text := range texts {
+			if !strings.Contains(printed, text) {
+				return false, fmt.Sprintf("window %q has not printed %q", title, text)
+			}
+		}
+		return true, "printed"
+	}}
+}
+
+// FocusedPrints holds when the focused window's program has printed every one
+// of texts.
+func FocusedPrints(texts ...string) term.Predicate {
+	return term.Predicate{Name: fmt.Sprintf("the focused window printing %q", texts), Check: func(s term.Snapshot) (bool, string) {
+		for _, w := range Windows(s) {
+			if !w.Focused {
+				continue
+			}
+			printed := w.Printed(s)
+			for _, text := range texts {
+				if !strings.Contains(printed, text) {
+					return false, fmt.Sprintf("window %q has not printed %q", w.Title, text)
+				}
+			}
+			return true, "printed"
+		}
+		return false, "no focused window: " + titles(s)
+	}}
+}

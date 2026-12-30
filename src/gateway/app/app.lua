@@ -30,7 +30,8 @@ local function main(options: unknown)
     local preferences = appearance.chosen(options)
     local changed = assert(cdc.stream("bee:changes", {tables = {"bee_gateway_external_clients", "bee_gateway_bindings"}}))
     local commits = assert(changed:channel())
-    local clients: {view.Client} = {}
+    -- nil until the list answers.
+    local clients: {view.Client}? = nil
     local selected = 1
     local status = ""
     local records: string? = nil
@@ -60,9 +61,9 @@ local function main(options: unknown)
             next_clients[#next_clients + 1] = {client_id = id, name = name, thread_id = thread, status = state, expires_at = expiry}
         end
         clients = next_clients
-        selected = math.floor(math.max(1, math.min(selected, #clients)))
+        selected = math.floor(math.max(1, math.min(selected, #next_clients)))
         expiry_due = nil
-        for _, item in ipairs(clients) do
+        for _, item in ipairs(next_clients) do
             local at = item.status ~= "revoked" and item.status ~= "expired" and time.parse(EXPIRY_FORMAT, item.expires_at) or nil
             if at then
                 local ms = math.floor(at:unix_nano() / 1000000)
@@ -70,8 +71,9 @@ local function main(options: unknown)
             end
         end
     end
+    local function count(): integer return clients and #clients or 0 end
     local function act(kind: string, gesture: "enter" | "space" | "click" | "shortcut"?)
-        local chosen = clients[selected]
+        local chosen = clients and clients[selected]
         if kind == "connect" then
             confirmation.cancel(review)
             connecting = true; records = nil; offset = 0
@@ -108,10 +110,10 @@ local function main(options: unknown)
     local output = assert(tty.surface())
     client.ready(launch)
     load()
-    if #clients == 0 then load_guide() end
+    if count() == 0 then load_guide() end
     while true do
         local width, height = tty.screen_size()
-        local drawn = view.draw(width, height, preferences, clients, selected, status, records, (connecting or #clients == 0) and (guide or "## How to connect\n\nConnection guide is unavailable. R refresh to try again.") or nil, offset)
+        local drawn = view.draw(width, height, preferences, clients, selected, status, records, (connecting or count() == 0) and (guide or "## How to connect\n\nConnection guide is unavailable. R refresh to try again.") or nil, offset)
         offset = drawn.offset
         frame.render(drawn, menu, preferences)
         assert(output:present(drawn.rows, {cursor = {x = 1, y = 1, visible = false}}))
@@ -134,19 +136,19 @@ local function main(options: unknown)
         elseif event.channel == commits or (expiry and event.channel == expiry:channel()) then load()
         else
             local data = frame.route(menu, event.value, false)
-            local reading = not records and (connecting or #clients == 0)
+            local reading = not records and (connecting or count() == 0)
             local function scroll(amount: integer)
                 offset = math.floor(math.max(0, math.min(math.max(0, drawn.total - drawn.capacity), offset + amount)))
             end
             if type(data) == "table" and data.type == "key" and data.action == "press" then
                 if data.key_type == "esc" or data.key_type == "escape" then
-                    if confirmation.active(review) then confirmation.cancel(review); status = "" elseif records then records = nil elseif connecting and #clients > 0 then connecting = false; offset = 0 else break end
+                    if confirmation.active(review) then confirmation.cancel(review); status = "" elseif records then records = nil elseif connecting and count() > 0 then connecting = false; offset = 0 else break end
                 elseif data.key_type == "up" and reading then scroll(-1)
                 elseif data.key_type == "down" and reading then scroll(1)
                 elseif data.key_type == "pgup" and reading then scroll(-drawn.capacity)
                 elseif data.key_type == "pgdown" and reading then scroll(drawn.capacity)
                 elseif data.key_type == "up" then selected = math.floor(math.max(1, selected - 1)); confirmation.cancel(review)
-                elseif data.key_type == "down" then selected = math.floor(math.min(#clients, selected + 1)); confirmation.cancel(review)
+                elseif data.key_type == "down" then selected = math.floor(math.min(count(), selected + 1)); confirmation.cancel(review)
                 elseif data.key_type == "enter" then act(confirmation.active(review) and "revoke" or (reading and "refresh" or "read"), "enter")
                 elseif type(data.key) == "string" and data.key:lower() == "h" then act("connect")
                 elseif type(data.key) == "string" and data.key:lower() == "x" and not reading then act("revoke")

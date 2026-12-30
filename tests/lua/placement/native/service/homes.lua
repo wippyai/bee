@@ -13,6 +13,7 @@ function M.project_attempt_login(_: string, _: unknown, _: string?, _: {[string]
 end
 M.attempt_key = real.attempt_key
 M.session_key = real.session_key
+M.retained = real.retained
 function M.reset()
     M.publications = 0
     M.creations = 0

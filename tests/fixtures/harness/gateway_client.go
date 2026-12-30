@@ -311,57 +311,9 @@ func mcpConfig(literal string) (string, string, bool) {
 	return url, authorization, true
 }
 
-// codexConfig reads the bee server from a Codex config.toml the way Codex
-// does: its url and the environment variable that holds the bearer token.
-func codexConfig(path string) (string, string, bool) {
-	content, err := os.ReadFile(path)
-	if err != nil {
-		return "", "", false
-	}
-	url, variable, section := "", "", ""
-	for _, line := range strings.Split(string(content), "\n") {
-		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, "[") {
-			section = line
-			continue
-		}
-		if section != "[mcp_servers.bee]" {
-			continue
-		}
-		name, value, found := strings.Cut(line, "=")
-		if !found {
-			continue
-		}
-		unquoted, unquoteErr := strconv.Unquote(strings.TrimSpace(value))
-		if unquoteErr != nil {
-			continue
-		}
-		switch strings.TrimSpace(name) {
-		case "url":
-			url = unquoted
-		case "bearer_token_env_var":
-			variable = unquoted
-		}
-	}
-	token := os.Getenv(variable)
-	if url == "" || variable == "" || token == "" {
-		return "", "", false
-	}
-	return url, "Bearer " + token, true
-}
-
 func runGateway(mcpLiteral string) int {
 	url, authorization, ok := mcpConfig(mcpLiteral)
 	if !ok {
-		return 0
-	}
-	return runGatewayAt(url, authorization)
-}
-
-func runCodexGateway(configPath string) int {
-	url, authorization, ok := codexConfig(configPath)
-	if !ok {
-		writeReport("gateway", object{"codex_config": "unreadable"})
 		return 0
 	}
 	return runGatewayAt(url, authorization)
@@ -1233,8 +1185,6 @@ func main() {
 		status = runHooks(os.Args[2])
 	case "gateway":
 		status = runGateway(os.Args[2])
-	case "codex":
-		status = runCodexGateway(os.Args[2])
 	case "hookpost":
 		status = runHookPost(os.Args[2:])
 	case "hook-post":

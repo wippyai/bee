@@ -81,7 +81,7 @@ function M.check_grants(row: store.Row, request: types.Spec): (Reply?, string?)
     if not db then return fail("STORAGE", open_error or "open placement store"), "grant" end
     for _, held in ipairs(spec_codec.held(request)) do
         local _, refused = attempt_grants.check(db, request.attempt_id, held.grant_id)
-        if refused then db:release(); return fail("DENIED", "folder " .. held.place.name .. ": " .. refused), "grant" end
+        if refused then db:release(); return fail("DENIED", "folder " .. assert(held.place.folder).path .. ": " .. refused), "grant" end
     end
     db:release()
     if #request.secrets > 0 then
@@ -124,9 +124,9 @@ function M.authorize_materialization(attempt: types.Attempt, row: store.Row, req
     end
     return materialization_key, nil
 end
-local function configured_home(request: types.Spec): (string?, string?)
+local function configured_home(request: types.Spec, container: boolean?): (string?, string?)
     local path: string? = nil
-    if request.launch.home_ref and request.session_ref then
+    if homes.retained(request, container == true) and request.session_ref then
         local key, err = homes.session_key(request.owner_id, request.session_ref)
         if not key then return nil, err end
         path = "/" .. homes.SESSIONS .. "/" .. key .. "/home"

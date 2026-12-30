@@ -75,6 +75,7 @@ entries:
   source: file://workspace_menu.lua
   modules: [tty]
   imports:
+    ui_text: bee.ui:text
     appearance: bee.ui:appearance
 - name: failures
   kind: library.lua

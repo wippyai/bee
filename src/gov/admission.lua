@@ -861,7 +861,7 @@ function M.admission(art: artifact.Artifact, profile: Profile, opts: {
                 }
             end
         end
-        local rendered = capability_model.render(vocabulary, prop.capabilities) or {}
+        local rendered = capability_model.render(vocabulary, prop.capabilities, tool_aliases) or {}
         for _, line in ipairs(rendered) do cap_lines[#cap_lines + 1] = line end
         for _, req in ipairs(cap_reqs) do
             local tmpl = assert(capability_model.template(vocabulary, req.capability))

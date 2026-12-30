@@ -224,9 +224,12 @@ function M.request_access(binding: Binding, request: unknown): Reply
     local rows, read_error = binding_store.authority(tx, binding.binding_id)
     local authority_failure = part_listener.check_authority(tx, rows, read_error, binding, now_ms(), "binding no longer admits calls")
     tx:rollback()
+    -- An agent session is named by the inbox; an external client only here.
+    local client_name, name_error = external_store.client_name(db, binding.binding_id)
     db:release()
     if authority_failure then return authority_failure end
-    return access.request(binding, current.configuration, current.digest, request)
+    if name_error then return fail("STORAGE", name_error) end
+    return access.request(binding, current.configuration, current.digest, request, client_name)
 end
 -- The decision and, once granted, the traits.
 function M.access_status(binding: Binding, approval_id: string): Reply

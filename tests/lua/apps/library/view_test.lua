@@ -33,10 +33,19 @@ local function plain(rows: {string}): {string}
     return result
 end
 
+-- Every read of the Library answered with nothing.
+local function answer(state: model.State)
+    test.is_true(governed.apply_list(state.governed, reply({owner_node = NODE, installs = {}})))
+    test.is_true(governed.apply_available(state.governed, reply({owner_node = NODE, versions = {}})))
+    hub.apply_history(state.hub, hub_reply({page = 1, total = 0, page_size = 25, operations = {}}))
+    hub.apply_installed(state.hub, hub_reply({roots = {}, modules = {}}))
+    hub.apply_catalog(state.hub, hub_reply({total = 0, items = {}}))
+end
+
 local function fresh(): model.State
     local state = model.new(WORKSPACE)
     state.machines = {["node-laptop"] = "laptop"}
-    test.is_true(governed.apply_list(state.governed, reply({owner_node = NODE, installs = {}})))
+    answer(state)
     return state
 end
 
@@ -69,6 +78,29 @@ end
 
 local function define_tests()
     test.describe("Library frame", function()
+        test.it("states that a list is empty only once its reads answered", function()
+            local state = model.new(WORKSPACE)
+            local claims = {installed = "Nothing installed yet", shared = "Nothing is shared with this bee", history = "No history yet"}
+            local reading = {installed = "Reading what is installed", shared = "Reading what is shared", history = "Reading history"}
+            for _, tab in ipairs({"installed", "shared", "history"}) do
+                model.show_tab(state, assert(view.tab_of("tab_" .. tab)))
+                local text = table.concat(plain(view.draw(100, 24, appearance.defaults(), state, ui()).rows), "\n")
+                test.contains(text, reading[tab])
+                test.is_nil((text:find(claims[tab], 1, true)))
+                test.is_nil((text:find("0 installed", 1, true)))
+                test.is_nil((text:find("0 shared", 1, true)))
+            end
+            answer(state)
+            for _, tab in ipairs({"installed", "shared", "history"}) do
+                model.show_tab(state, assert(view.tab_of("tab_" .. tab)))
+                test.contains(table.concat(plain(view.draw(100, 24, appearance.defaults(), state, ui()).rows), "\n"), claims[tab])
+            end
+            hub.apply_history(state.hub, {ok = false, code = "UNAVAILABLE", message = "no history", value = nil, replayed = false})
+            local failed = table.concat(plain(view.draw(100, 24, appearance.defaults(), state, ui()).rows), "\n")
+            test.contains(failed, "This list could not be read")
+            test.is_nil((failed:find(claims.history, 1, true)))
+        end)
+
         test.it("shows an app refusal and its complete next step without Technical", function()
             local state = fresh()
             local remedy = string.rep("repair the reference ", 10) .. "use-owner-operation"

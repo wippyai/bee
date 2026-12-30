@@ -91,6 +91,8 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
     local filtered, show_closed = false, false
     local catalog_open, searching, show_unavailable = false, false, false
     local catalog: agents.Listing = {items = {}, unavailable = 0, notes = {}}
+    -- A list states that it is empty only once its read answered.
+    local sessions_listed, catalog_listed = false, false
     local listed = catalog
     local query = ""
     local sort: agents.Order = "name"
@@ -170,6 +172,7 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
             local show, unread = showing(rows, names)
             return function(): string?
                 show()
+                sessions_listed = sessions_listed or failure == nil
                 local current = conversation
                 if current and current.node then
                     current.peer_scope = nil
@@ -183,7 +186,7 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
     local function catalog_read(_serial: integer): Show
         local found, failure = agents.list(sessions.client(), true)
         return function(): string?
-            if found then catalog = found end
+            if found then catalog, catalog_listed = found, true end
             if catalog_open then show_catalog() end
             return failure
         end
@@ -478,9 +481,9 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
             client.review(launch, conversation.review)
             return session_view.draw(width, height, preferences, conversation, draft, line, directory, sidebar_mark, waits)
         elseif not catalog_open and details then return directory_view.details(width, height, preferences, details.entry, details.access, details.profile, waits[details.entry.session])
-        elseif not catalog_open then return directory_view.draw(width, height, preferences, directory, selected, line, filtered, workspace_names, show_closed, waits)
+        elseif not catalog_open then return directory_view.draw(width, height, preferences, (sessions_listed or #directory > 0) and directory or nil, selected, line, filtered, workspace_names, show_closed, waits)
         elseif launching then return restore_view.draw(width, height, preferences, status, "Starting Agent", "Esc back") end
-        return view.draw(width, height, preferences, listed, selected, status, opening, show_unavailable, query, sort, searching)
+        return view.draw(width, height, preferences, catalog_listed and listed or nil, selected, status, opening, show_unavailable, query, sort, searching)
     end
     local function allowance_input(form: allowance_form.State, data: tty.TTYEvent)
         local action = allowance_form.input(form, data, shown)

@@ -18,7 +18,7 @@ M.Snapshot = Snapshot
 
 local function os_processes(): {[string]: Object}
     local executor = assert(exec.get("bee.tests.support.hygiene:executor"))
-    local child = assert(executor:exec("python3 lua/support/hygiene/process_guard.py snapshot"))
+    local child = assert(executor:exec("lua/support/hygiene/process-guard snapshot"))
     local stdout = assert(child:stdout_stream())
     assert(child:start())
     local output = ""

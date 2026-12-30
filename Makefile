@@ -48,7 +48,7 @@ INSTALL_DIR ?= $(HOME)/.local/bin
 MANIFEST := wippy.build.json
 
 export GOWORK := off
-export GOTOOLCHAIN := go$(shell python3 -c 'import json; print(json.load(open("wippy.build.json"))["runtime"]["go"])')
+export GOTOOLCHAIN := go$(shell sed -n 's/^ *"go": *"\([^"]*\)".*/\1/p' wippy.build.json)
 export TMPDIR := $(abspath .wippy/tmp)
 $(shell mkdir -p .wippy/tmp)
 
@@ -65,7 +65,7 @@ $(shell ($(BEETOOL_BUILD)) && $(BEETOOL) local-manifest $(RUNTIME_SOURCE) .)
 endif
 
 CACHE_ROOT := $(if $(XDG_CACHE_HOME),$(XDG_CACHE_HOME),$(HOME)/.cache)
-LUA_CACHE ?= $(CACHE_ROOT)/bee-lua/$(shell python3 build/tools.py --manifest $(MANIFEST) --builder $(BUILDER_VERSION) --key)
+LUA_CACHE ?= $(CACHE_ROOT)/bee-lua/$(shell ($(BEETOOL_BUILD)) && $(BEETOOL) toolchain --manifest $(MANIFEST) --builder $(BUILDER_VERSION) --key)
 RELEASE_LUA_CACHE ?= $(abspath .wippy/release-lua-cache)
 LINT_FLAGS := --memory-limit 1G --set lua.cache.dir=$(LUA_CACHE) --set lua.cache.max_bytes=4294967296
 
@@ -81,13 +81,13 @@ LINT_FLAGS := --memory-limit 1G --set lua.cache.dir=$(LUA_CACHE) --set lua.cache
 # --- tools ---
 
 tools: $(BEETOOL)
-	python3 build/tools.py --manifest $(MANIFEST) --builder $(BUILDER_VERSION) --bin $(BIN)
+	$(BEETOOL) toolchain --manifest $(MANIFEST) --builder $(BUILDER_VERSION) --bin $(BIN)
 
 $(BEETOOL): $(BEETOOL_SOURCES)
-	$(BEETOOL_BUILD)
+	@$(BEETOOL_BUILD)
 
-tools-key:
-	@python3 build/tools.py --manifest $(MANIFEST) --builder $(BUILDER_VERSION) --key
+tools-key: $(BEETOOL)
+	@$(BEETOOL) toolchain --manifest $(MANIFEST) --builder $(BUILDER_VERSION) --key
 
 builder-version:
 	@printf '%s\n' '$(BUILDER_VERSION)'
@@ -96,11 +96,11 @@ $(BUILDER) $(WIPPY): | tools
 
 # --- build ---
 
-# tests/runner/compose.py writes the copy of src the suites load; it never
+# beetool compose writes the copy of src the suites load; it never
 # changes src or a pack. Test-only seams come from the bee.process:seams
 # requirement, which tests/lua binds to bee.tests.support:seam.
-compose: binary-identity
-	python3 -m tests.runner.compose
+compose: binary-identity $(BEETOOL)
+	$(BEETOOL) compose
 
 binary-identity: tools $(BEETOOL)
 	$(BEETOOL) binary-identity --manifest $(MANIFEST) --toolchain $(WIPPY) --version $(VERSION) $(if $(REVISION),--revision $(REVISION))
@@ -132,8 +132,8 @@ install: build
 	install -m 755 dist/bee $(INSTALL_DIR)/bee
 
 # One preparation path supplies CI consumers and the version-stamped release.
-release-prepare: tools
-	LUA_CACHE=$(LUA_CACHE) RELEASE_LUA_CACHE=$(RELEASE_LUA_CACHE) VERSION=$(VERSION) MANIFEST=$(MANIFEST) python3 build/prepare.py
+release-prepare: tools $(BEETOOL)
+	LUA_CACHE=$(LUA_CACHE) RELEASE_LUA_CACHE=$(RELEASE_LUA_CACHE) VERSION=$(VERSION) MANIFEST=$(MANIFEST) $(BEETOOL) prepare
 
 release-compile: ci-tools $(BEETOOL)
 	BEE_RELEASE_SOURCE=$(abspath .wippy/release-module) .wippy/bin/bee-release-builder build $(PACKED_MANIFEST) -o dist/bee
@@ -141,8 +141,8 @@ release-compile: ci-tools $(BEETOOL)
 
 TARGET ?= linux/amd64
 
-ci-tools: tools
-	python3 build/release_builder.py
+ci-tools: tools $(BEETOOL)
+	$(BEETOOL) release-builder
 
 # --- pins and publish ---
 
@@ -322,50 +322,50 @@ e2e-live:
 
 # --- CI ---
 
-ci-tools-outputs:
-	@python3 build/ci.py tools-outputs --target $(TARGET)
+ci-tools-outputs: $(BEETOOL)
+	@$(BEETOOL) ci tools-outputs --target $(TARGET)
 
-ci-profile: tools
-	LUA_CACHE=$(LUA_CACHE) RELEASE_LUA_CACHE=$(RELEASE_LUA_CACHE) VERSION=$(VERSION) MANIFEST=$(MANIFEST) python3 build/prepare.py --profile $(PROFILE) --revision prepared
+ci-profile: tools $(BEETOOL)
+	LUA_CACHE=$(LUA_CACHE) RELEASE_LUA_CACHE=$(RELEASE_LUA_CACHE) VERSION=$(VERSION) MANIFEST=$(MANIFEST) $(BEETOOL) prepare --profile $(PROFILE) --revision prepared
 
-ci-assemble: tools
-	python3 build/ci.py record-inputs
-	LUA_CACHE=$(LUA_CACHE) python3 build/ci.py merge-profiles
-	LUA_CACHE=$(LUA_CACHE) RELEASE_LUA_CACHE=$(LUA_CACHE) VERSION=$(VERSION) MANIFEST=$(MANIFEST) python3 build/prepare.py --assemble --revision prepared
-	LUA_CACHE=$(LUA_CACHE) python3 build/ci.py export
+ci-assemble: tools $(BEETOOL)
+	$(BEETOOL) ci record-inputs
+	LUA_CACHE=$(LUA_CACHE) $(BEETOOL) ci merge-profiles
+	LUA_CACHE=$(LUA_CACHE) RELEASE_LUA_CACHE=$(LUA_CACHE) VERSION=$(VERSION) MANIFEST=$(MANIFEST) $(BEETOOL) prepare --assemble --revision prepared
+	LUA_CACHE=$(LUA_CACHE) $(BEETOOL) ci export
 
-ci-import:
-	python3 build/ci.py import
+ci-import: $(BEETOOL)
+	$(BEETOOL) ci import
 
 ci-lint: hygiene agent-corpus-check test-tools test-python
 
 ci-stamp: $(BEETOOL)
 	$(BEETOOL) release-version $(VERSION)
 	+$(MAKE) release-prepare RELEASE_LUA_CACHE=$(LUA_CACHE) VERSION=$(VERSION)
-	LUA_CACHE=$(LUA_CACHE) python3 build/ci.py export
+	LUA_CACHE=$(LUA_CACHE) $(BEETOOL) ci export
 
-ci-require:
-	python3 build/ci.py require-ci
+ci-require: $(BEETOOL)
+	$(BEETOOL) ci require-ci
 
-ci-warm:
-	python3 build/ci.py warm --target $(TARGET)
+ci-warm: $(BEETOOL)
+	$(BEETOOL) ci warm --target $(TARGET)
 
-ci-plan:
-	python3 build/ci.py plan-warm
+ci-plan: $(BEETOOL)
+	$(BEETOOL) ci plan-warm
 
-ci-gate:
-	python3 build/ci.py gate
+ci-gate: $(BEETOOL)
+	$(BEETOOL) ci gate
 
 # --- release ---
 
-release-rosetta:
-	python3 build/ci.py rosetta
+release-rosetta: $(BEETOOL)
+	$(BEETOOL) ci rosetta
 
-release-verify:
-	python3 build/ci.py verify-release
+release-verify: $(BEETOOL)
+	$(BEETOOL) ci verify-release
 
-release-publish:
-	python3 build/ci.py publish --version $(VERSION)
+release-publish: $(BEETOOL)
+	$(BEETOOL) ci publish --version $(VERSION)
 
-release-package:
-	python3 build/ci.py package --target $(TARGET) --version $(VERSION)
+release-package: $(BEETOOL)
+	$(BEETOOL) ci package --target $(TARGET) --version $(VERSION)

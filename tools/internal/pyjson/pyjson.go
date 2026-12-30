@@ -161,6 +161,8 @@ type Format struct {
 	Indent   int
 	SortKeys bool
 	Unicode  bool
+	// Compact leaves no space after a separator.
+	Compact bool
 }
 
 // Dump encodes a value built of *Object, []any, []string, string, bool,
@@ -205,7 +207,10 @@ func (f Format) write(out *strings.Builder, value any, depth int) {
 		}
 		f.sequence(out, depth, '{', '}', len(keys), func(i int) {
 			f.quote(out, keys[i])
-			out.WriteString(": ")
+			out.WriteByte(':')
+			if !f.Compact {
+				out.WriteByte(' ')
+			}
 			f.write(out, v.values[keys[i]], depth+1)
 		})
 	default:
@@ -218,7 +223,7 @@ func (f Format) sequence(out *strings.Builder, depth int, open, close byte, coun
 	for i := range count {
 		if i > 0 {
 			out.WriteByte(',')
-			if f.Indent == 0 {
+			if f.Indent == 0 && !f.Compact {
 				out.WriteByte(' ')
 			}
 		}

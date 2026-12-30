@@ -88,7 +88,7 @@ func TestArchiveIdentityUsesUnknownWithoutBorrowingToolOrParentRevisions(t *test
 }
 
 func TestGeneratesCompletePackIdentityFromVerifiedResolvedVersions(t *testing.T) {
-	entry, err := generate(manifest(), provenance(goMod), []byte(goMod), "0.2.0-alpha.1", "revision")
+	entry, err := Generate(manifest(), provenance(goMod), []byte(goMod), "0.2.0-alpha.1", "revision")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +110,7 @@ func TestGeneratesCompletePackIdentityFromVerifiedResolvedVersions(t *testing.T)
 func TestAcceptsNormalizedSingleRequireDirectives(t *testing.T) {
 	mod := strings.ReplaceAll(strings.ReplaceAll(goMod, "require (\n", ""), ")\n", "")
 	mod = strings.ReplaceAll(mod, " github.com", "require github.com")
-	entry, err := generate(manifest(), provenance(mod), []byte(mod), "0.2.0-dev", "revision")
+	entry, err := Generate(manifest(), provenance(mod), []byte(mod), "0.2.0-dev", "revision")
 	if err != nil || nativeVersion(t, entry) != "v1.2.3" {
 		t.Fatal(err)
 	}
@@ -124,7 +124,7 @@ func TestRefusesStalePinsAndTamperedResolutions(t *testing.T) {
 	artifacts, _ := member(tampered, "artifacts")
 	artifacts.(*pyjson.Object).Set("go.mod", strings.Repeat("0", 64))
 	for _, record := range []*pyjson.Object{stale, tampered} {
-		if _, err := generate(manifest(), record, []byte(goMod), "0.2.0-alpha.1", "revision"); err == nil {
+		if _, err := Generate(manifest(), record, []byte(goMod), "0.2.0-alpha.1", "revision"); err == nil {
 			t.Error("accepted", pyjson.Dump(record, pyjson.Format{}))
 		}
 	}
@@ -132,7 +132,7 @@ func TestRefusesStalePinsAndTamperedResolutions(t *testing.T) {
 
 func TestRefusesAVerifiedResolutionThatSelectsAnotherRuntimeCommit(t *testing.T) {
 	mod := strings.ReplaceAll(goMod, "2bb9e144ab06", "aaaaaaaaaaaa")
-	_, err := generate(manifest(), provenance(mod), []byte(mod), "0.2.0-dev", "revision")
+	_, err := Generate(manifest(), provenance(mod), []byte(mod), "0.2.0-dev", "revision")
 	if err == nil || !strings.Contains(err.Error(), "pinned commit") {
 		t.Fatal(err)
 	}
@@ -141,7 +141,7 @@ func TestRefusesAVerifiedResolutionThatSelectsAnotherRuntimeCommit(t *testing.T)
 func TestRefusesModuleReplacementsAndMissingNativeModules(t *testing.T) {
 	for _, mod := range []string{goMod + "replace github.com/wippyai/bee/native => ../native\n",
 		strings.ReplaceAll(goMod, " github.com/wippyai/bee/native v1.2.3\n", "")} {
-		if _, err := generate(manifest(), provenance(mod), []byte(mod), "0.2.0-alpha.1", "revision"); err == nil {
+		if _, err := Generate(manifest(), provenance(mod), []byte(mod), "0.2.0-alpha.1", "revision"); err == nil {
 			t.Error("accepted", mod)
 		}
 	}

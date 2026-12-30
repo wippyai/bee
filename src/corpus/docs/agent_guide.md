@@ -76,7 +76,7 @@ checkout.
 
 Suites are `function.lua` entries with `meta: {type: test, suite: bee}` in
 `tests/lua/<component>/_index.yaml`. `make test` first composes a copy of
-`src` with test-only seams (`tests/runner/compose.py`), starts from fresh run state
+`src` with test-only seams (`make compose`), starts from fresh run state
 and runs under a clean environment: fixture executables from
 `tests/fixtures/harness/bin` stand in for the agent CLIs, and the suites never
 reach the person's home, PATH or provider credentials. `make check` runs lint,

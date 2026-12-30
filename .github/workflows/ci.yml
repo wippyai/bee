@@ -185,6 +185,10 @@ jobs:
     timeout-minutes: 2
     steps:
     - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+    - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+      with:
+        go-version-file: tools/go.mod
+        cache: false
     - run: make ci-gate
       env:
         CHECK_RESULTS: ${{ toJSON(needs) }}
@@ -237,6 +241,10 @@ jobs:
       required: ${{ steps.plan.outputs.required }}
     steps:
     - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+    - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+      with:
+        go-version-file: tools/go.mod
+        cache: false
     - id: plan
       env:
         GH_TOKEN: ${{ github.token }}

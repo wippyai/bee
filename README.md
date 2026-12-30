@@ -303,7 +303,7 @@ CI lint stage runs this same check through `make ci-lint`.
 The Lua suites live in `tests/lua/`, the packaged harness in `tests/runner/`,
 and all Python unit tests in `tests/python/`. `make test-python` discovers every
 Python unit test, including build and release contracts. Runner measurements
-live in `tests/runner/data/`. `python3 -m tests.runner.compose` creates a
+live in `tests/runner/data/`. `make compose` creates a
 copy of the application with test-only seams. Each shard has its own state,
 fixture executables, databases, home and gateway port. The harness pulls
 required digest-pinned Docker images before starting suite deadlines and

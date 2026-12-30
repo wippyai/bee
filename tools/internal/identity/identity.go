@@ -10,7 +10,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -76,8 +75,8 @@ func text(value any, path ...string) (string, error) {
 	return s, nil
 }
 
-// generate builds the binary identity entry from verified resolved versions.
-func generate(manifest, provenance *pyjson.Object, goMod []byte, version, revision string) (*pyjson.Object, error) {
+// Generate builds the binary identity entry from verified resolved versions.
+func Generate(manifest, provenance *pyjson.Object, goMod []byte, version, revision string) (*pyjson.Object, error) {
 	if !semver.Valid(version) {
 		return nil, errors.New("pack version must be a semantic version")
 	}
@@ -174,13 +173,7 @@ func generate(manifest, provenance *pyjson.Object, goMod []byte, version, revisi
 }
 
 func readObject(path string) (*pyjson.Object, error) {
-	var data []byte
-	var err error
-	if path == "-" {
-		data, err = io.ReadAll(os.Stdin)
-	} else {
-		data, err = os.ReadFile(path)
-	}
+	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
@@ -196,26 +189,23 @@ func readObject(path string) (*pyjson.Object, error) {
 }
 
 // Command writes src/env/identity/_index.yaml under the working directory.
-// With --check it verifies the toolchain against the manifest and writes
-// nothing.
 func Command(args []string) error {
 	root, err := os.Getwd()
 	if err != nil {
 		return err
 	}
 	flags := flag.NewFlagSet("binary-identity", flag.ContinueOnError)
-	manifestPath := flags.String("manifest", filepath.Join(root, "wippy.build.json"), "build manifest, - for standard input")
+	manifestPath := flags.String("manifest", filepath.Join(root, "wippy.build.json"), "build manifest")
 	toolchain := flags.String("toolchain", filepath.Join(root, ".wippy/bin/wippy"), "pinned toolchain executable")
 	version := flags.String("version", "", "pack version")
 	revision := flags.String("revision", "", "source revision")
-	check := flags.Bool("check", false, "verify only")
 	if err := flags.Parse(args); err != nil {
 		return &cli.Exit{Code: 2}
 	}
 	given := false
 	flags.Visit(func(f *flag.Flag) { given = given || f.Name == "version" })
 	if !given || flags.NArg() > 0 {
-		return cli.Usage("usage: binary-identity [--manifest FILE] [--toolchain FILE] --version VERSION [--revision REVISION] [--check]")
+		return cli.Usage("usage: binary-identity [--manifest FILE] [--toolchain FILE] --version VERSION [--revision REVISION]")
 	}
 	manifest, err := readObject(*manifestPath)
 	if err != nil {
@@ -234,8 +224,8 @@ func Command(args []string) error {
 			return err
 		}
 	}
-	entry, err := generate(manifest, provenance, goMod, *version, *revision)
-	if err != nil || *check {
+	entry, err := Generate(manifest, provenance, goMod, *version, *revision)
+	if err != nil {
 		return err
 	}
 	return write(root, entry, *version, *revision)

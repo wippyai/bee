@@ -23,6 +23,7 @@ import (
 	"github.com/wippyai/bee/tools/internal/cli"
 	"github.com/wippyai/bee/tools/internal/pyjson"
 	"github.com/wippyai/bee/tools/internal/pytext"
+	"github.com/wippyai/bee/tools/internal/yamlload"
 )
 
 //go:embed text
@@ -224,7 +225,7 @@ func capabilityPage(root string) (page string, err error) {
 	if err != nil {
 		return "", err
 	}
-	document, err := loadYAML(source)
+	document, err := yamlload.Load(source)
 	if err != nil {
 		return "", err
 	}
@@ -326,7 +327,7 @@ func starterPage(root string) (page string, err error) {
 		if err != nil {
 			return "", err
 		}
-		document, err := loadYAML(source)
+		document, err := yamlload.Load(source)
 		if err != nil {
 			return "", fmt.Errorf("%s: %w", index, err)
 		}

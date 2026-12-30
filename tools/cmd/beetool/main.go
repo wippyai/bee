@@ -10,7 +10,9 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/wippyai/bee/tools/internal/ci"
 	"github.com/wippyai/bee/tools/internal/cli"
+	"github.com/wippyai/bee/tools/internal/composition"
 	"github.com/wippyai/bee/tools/internal/corpus"
 	"github.com/wippyai/bee/tools/internal/hygiene"
 	"github.com/wippyai/bee/tools/internal/identity"
@@ -20,6 +22,11 @@ import (
 )
 
 var commands = map[string]cli.Command{
+	"ci":              ci.Command,
+	"compose":         composition.Command,
+	"prepare":         ci.Prepare,
+	"release-builder": ci.ReleaseBuilder,
+	"toolchain":       ci.Toolchain,
 	"corpus":          corpus.Command,
 	"hygiene":         hygiene.Command,
 	"local-manifest":  pin.Local,

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 
-package corpus
+// Package yamlload reads YAML documents as ordered values, and edits them as
+// nodes that keep every scalar as written.
+package yamlload
 
 import (
 	"encoding/json"
@@ -28,8 +30,8 @@ var (
 	nulls  = []string{"", "~", "null", "Null", "NULL"}
 )
 
-// loadYAML reads one document as ordered values.
-func loadYAML(data []byte) (any, error) {
+// Load reads one document as ordered values.
+func Load(data []byte) (any, error) {
 	var document yaml.Node
 	if err := yaml.Unmarshal(data, &document); err != nil {
 		return nil, err

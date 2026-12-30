@@ -12,8 +12,17 @@ import (
 )
 
 // ruler is one line longer than any pane, whose rows join into the line only
-// when the terminal that wraps it is as wide as the pane.
-var ruler = strings.Repeat("abcdefghijklmnopqrstuvwxyz", 10)
+// when the terminal that wraps it is as wide as the pane. Its numbering makes
+// every stretch of it unique.
+var ruler = numbered(64)
+
+func numbered(count int) string {
+	var b strings.Builder
+	for i := range count {
+		fmt.Fprintf(&b, "%03d;", i)
+	}
+	return b.String()
+}
 
 func focusedPrinted(s term.Snapshot) string {
 	for _, w := range ui.Windows(s) {

@@ -34,9 +34,6 @@ func ReleaseVersion(args []string) error {
 	if line == nil {
 		return errors.New("wippy.yaml declares no version")
 	}
-	if err := os.WriteFile(applicationFile, []byte(text[:line[0]]+"version: "+version+text[line[1]:]), 0o644); err != nil {
-		return err
-	}
 	manifest, _, err := readManifest(manifestFile)
 	if err != nil {
 		return err
@@ -59,6 +56,10 @@ func ReleaseVersion(args []string) error {
 		return errors.New("wippy.build.json has no single bee/bee pack")
 	}
 	bee[0].Set("version", version)
+	// Both files are valid before either changes.
+	if err := os.WriteFile(applicationFile, []byte(text[:line[0]]+"version: "+version+text[line[1]:]), 0o644); err != nil {
+		return err
+	}
 	if err := rewrite(manifestFile, manifest, "\n"); err != nil {
 		return err
 	}

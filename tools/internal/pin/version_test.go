@@ -38,3 +38,21 @@ func TestReleaseVersionRefusals(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+func TestARefusedReleaseVersionWritesNothing(t *testing.T) {
+	for _, files := range []map[string]string{
+		{applicationFile: "version: 0.2.0-dev\n", manifestFile: `{"application":{"packs":[]}}`},
+		{applicationFile: "version: 0.2.0-dev\n", manifestFile: `{"application":`},
+		{applicationFile: "name: bee\n", manifestFile: `{"application":{"packs":[{"module":"bee/bee"}]}}`},
+	} {
+		inTree(t, files)
+		if ReleaseVersion([]string{"1.0.0"}) == nil {
+			t.Fatal("accepted", files)
+		}
+		for name, want := range files {
+			if got := content(t, name); got != want {
+				t.Errorf("%s changes: %q", name, got)
+			}
+		}
+	}
+}

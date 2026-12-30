@@ -41,6 +41,7 @@ entries:
     workspace_menu: bee.shell:workspace_menu
     membership: bee.shell:membership
     render: bee.shell:render
+    pane: bee.ui:pane
     part_handover: bee.shell.display:handover
     jobs: bee.shell.display:jobs
 - name: actions

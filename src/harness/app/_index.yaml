@@ -325,6 +325,7 @@ entries:
     bounds: bee.drivers.values:bounds
     client: bee.app:client
     frame: bee.ui:frame
+    pane: bee.ui:pane
 - name: spawn_form
   kind: library.lua
   source: file://spawn_form.lua

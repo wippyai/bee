@@ -225,7 +225,7 @@ function M.copied(state: State, id: string?, outcome: copy.Outcome)
 end
 
 function M.begin_copy(state: State, mode: string, id: string)
-    local body, content = copy.body(display_state.scene(state), id), state.contents[id]
+    local body, content = copy.body(display_state.scene(state), id), display_state.shown(state)[id]
     if not body or not content then state.status = "Text selection unavailable: the window shows no text"; return end
     M.copied(state, id, copy.begin(state.clip, mode, id, body, content.rows))
 end

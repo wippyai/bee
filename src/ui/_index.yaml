@@ -12,6 +12,9 @@ entries:
 - name: appearance
   kind: library.lua
   source: file://appearance.lua
+- name: pane
+  kind: library.lua
+  source: file://pane.lua
 - name: popup
   kind: library.lua
   source: file://popup.lua

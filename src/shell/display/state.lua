@@ -13,6 +13,7 @@ local copy = require("copy")
 local workspace_menu = require("workspace_menu")
 local membership = require("membership")
 local render = require("render")
+local pane = require("pane")
 local failures = require("failures")
 local part_handover = require("part_handover")
 local jobs = require("jobs")
@@ -210,7 +211,8 @@ function M.refresh(state: State, id: string)
     local revision = state.revisions[id]
     local snapshot = revision and view:snapshot(revision) or view:snapshot()
     if snapshot then
-        state.contents[id] = {rows = snapshot.rows, cursor = snapshot.cursor}
+        state.contents[id] = {rows = snapshot.rows, cursor = snapshot.cursor,
+            frame_width = snapshot.frame_width, frame_height = snapshot.frame_height}
         state.revisions[id] = snapshot.revision
     end
 end
@@ -224,17 +226,38 @@ function M.window_sizes(width: integer, height: integer): client.WindowSizes
     return {window = {width = window.width, height = window.height}, pane = {width = pane.width, height = pane.height}}
 end
 
+-- The size of a window's content, which its app draws for.
+local function content_size(current: model.Scene, win: model.Window): (integer, integer)
+    local body = layout.interior(win, layout.rectangle(current, win, nil, nil))
+    return math.max(1, body.width), math.max(1, body.height)
+end
+
+-- What each window shows: its app's frame when that fits the window, else
+-- empty content.
+function M.shown(state: State): {[string]: render.Content}
+    local current = M.scene(state)
+    local shown: {[string]: render.Content} = {}
+    for _, win in ipairs(model.visible(current)) do
+        local content = state.contents[win.id]
+        if content then
+            local width, height = content_size(current, win)
+            shown[win.id] = pane.fits(content, width, height) and content or {rows = {}}
+        end
+    end
+    return shown
+end
+
 -- The showing display sizes each app.
 function M.fit(state: State)
     local current = M.scene(state)
     for _, win in ipairs(model.visible(current)) do
         local view = state.views[win.id]
         if view and win.mode ~= "collapsed" then
-            local body = layout.interior(win, layout.rectangle(current, win, nil, nil))
-            local size = tostring(body.width) .. "x" .. tostring(body.height)
+            local width, height = content_size(current, win)
+            local size = tostring(width) .. "x" .. tostring(height)
             if state.sizes[win.id] ~= size then
                 state.sizes[win.id] = size
-                view:resize(math.max(1, body.width), math.max(1, body.height))
+                view:resize(width, height)
             end
         end
     end

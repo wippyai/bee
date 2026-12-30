@@ -3,6 +3,7 @@ local tty = require("tty")
 local process = require("process")
 local channel = require("channel")
 local presentation = require("presentation")
+local pane = require("pane")
 local bounds = require("bounds")
 local client = require("client")
 local frame = require("frame")
@@ -34,7 +35,14 @@ function M.run(launch: client.Launch, session: string, input: tty.EventChannel,
     while true do
         local snapshot, snapshot_error = view:snapshot()
         if snapshot_error then err = tostring(snapshot_error); break end
-        if snapshot then assert(output:present(snapshot.rows, {cursor = snapshot.cursor})) end
+        if snapshot then
+            if pane.fits(snapshot, width, height) then
+                assert(output:present(snapshot.rows, {cursor = snapshot.cursor,
+                    width = snapshot.frame_width, height = snapshot.frame_height}))
+            else
+                assert(output:present({}, {width = width, height = height, cursor = {x = 1, y = 1, visible = false}}))
+            end
+        end
         local event = channel.select({input:case_receive(), lifecycle:case_receive(), closes:case_receive(), updates:case_receive(), reviews:case_receive()})
         if not event.ok then break end
         if event.channel == reviews then
@@ -53,7 +61,8 @@ function M.run(launch: client.Launch, session: string, input: tty.EventChannel,
             if data then
                 if data.type == "close" then closing = true; break
                 elseif data.type == "resize" or data.type == "start" then
-                    assert(view:resize(data.width, data.height))
+                    width, height = data.width, data.height
+                    assert(view:resize(width, height))
                 else
                     local sent, send_error = view:send(data)
                     if not sent then err = tostring(send_error or "terminal input failed"); break end

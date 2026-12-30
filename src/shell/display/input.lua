@@ -153,7 +153,7 @@ local function on_mouse(state: State, event: tty.MouseEvent)
                 if edge ~= "" then state.capture = {id = win.id, x = x, y = y, bounds = rect, edge = edge} end
             end
             if not state.capture and win.mode ~= "collapsed" and layout.contains(body, x, y) then
-                local content = state.contents[win.id]
+                local content = display_state.shown(state)[win.id]
                 if state.views[win.id] then actions.copied(state, win.id, copy.pointer(state.clip, win.id, body, content and content.rows or {}, event, display_state.drags(state, win.id))) end
             end
             return

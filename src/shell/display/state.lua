@@ -91,6 +91,7 @@ function M.new(target: string, saved: Saved?, launch: Launch?, surface: tty.Surf
             if view then
                 state.views[item.id] = view
                 state.updates[item.id] = assert(view:updates())
+                state.contents[item.id] = {rows = {}}
                 M.refresh(state, item.id)
             else
                 state.status = "A window was lost across the upgrade: " .. tostring(err)
@@ -205,15 +206,29 @@ function M.forget(state: State, id: string)
     end
 end
 
+-- The size of a window's content, which its app draws for.
+local function content_size(current: model.Scene, win: model.Window): (integer, integer)
+    local body = layout.interior(win, layout.rectangle(current, win, nil, nil))
+    return math.max(1, body.width), math.max(1, body.height)
+end
+
+-- contents holds the last frame each window accepted. A rejected frame keeps
+-- its revision unread, so a later pane size can accept it.
 function M.refresh(state: State, id: string)
     local view = state.views[id]
     if not view then return end
     local revision = state.revisions[id]
     local snapshot = revision and view:snapshot(revision) or view:snapshot()
-    if snapshot then
-        state.contents[id] = {rows = snapshot.rows, cursor = snapshot.cursor,
-            frame_width = snapshot.frame_width, frame_height = snapshot.frame_height}
-        state.revisions[id] = snapshot.revision
+    if not snapshot then return end
+    local current = M.scene(state)
+    for _, win in ipairs(current.windows) do
+        if win.id == id then
+            local width, height = content_size(current, win)
+            if pane.fits(snapshot, width, height) then
+                state.contents[id] = {rows = snapshot.rows, cursor = snapshot.cursor}
+                state.revisions[id] = snapshot.revision
+            end
+        end
     end
 end
 
@@ -224,27 +239,6 @@ function M.window_sizes(width: integer, height: integer): client.WindowSizes
     local window = layout.interior(scene.windows[1], scene.windows[1].bounds)
     local pane = layout.interior(full.windows[1], full.windows[1].bounds)
     return {window = {width = window.width, height = window.height}, pane = {width = pane.width, height = pane.height}}
-end
-
--- The size of a window's content, which its app draws for.
-local function content_size(current: model.Scene, win: model.Window): (integer, integer)
-    local body = layout.interior(win, layout.rectangle(current, win, nil, nil))
-    return math.max(1, body.width), math.max(1, body.height)
-end
-
--- What each window shows: its app's frame when that fits the window, else
--- empty content.
-function M.shown(state: State): {[string]: render.Content}
-    local current = M.scene(state)
-    local shown: {[string]: render.Content} = {}
-    for _, win in ipairs(model.visible(current)) do
-        local content = state.contents[win.id]
-        if content then
-            local width, height = content_size(current, win)
-            shown[win.id] = pane.fits(content, width, height) and content or {rows = {}}
-        end
-    end
-    return shown
 end
 
 -- The showing display sizes each app.
@@ -259,6 +253,7 @@ function M.fit(state: State)
                 state.sizes[win.id] = size
                 view:resize(width, height)
             end
+            M.refresh(state, win.id)
         end
     end
 end
@@ -269,7 +264,7 @@ function M.adopt(state: State, id: string, title: string, view: tty.Viewport)
     state.views[id] = view
     state.updates[id] = assert(view:updates())
     state.sizes[id] = nil
-    state.contents[id] = nil
+    state.contents[id] = {rows = {}}
     state.revisions[id] = nil
     local current = M.scene(state)
     local found = false

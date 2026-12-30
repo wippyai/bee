@@ -32,16 +32,17 @@ function M.run(launch: client.Launch, session: string, input: tty.EventChannel,
     local width, height = tty.screen_size()
     assert(view:resize(width, height))
     local closing = false
+    -- The surface holds the last frame this pane accepted.
+    local accepted = false
     while true do
         local snapshot, snapshot_error = view:snapshot()
         if snapshot_error then err = tostring(snapshot_error); break end
-        if snapshot then
-            if pane.fits(snapshot, width, height) then
-                assert(output:present(snapshot.rows, {cursor = snapshot.cursor,
-                    width = snapshot.frame_width, height = snapshot.frame_height}))
-            else
-                assert(output:present({}, {width = width, height = height, cursor = {x = 1, y = 1, visible = false}}))
-            end
+        if snapshot and pane.fits(snapshot, width, height) then
+            accepted = true
+            assert(output:present(snapshot.rows, {cursor = snapshot.cursor,
+                width = snapshot.frame_width, height = snapshot.frame_height}))
+        elseif not accepted then
+            assert(output:present({}, {width = width, height = height, cursor = {x = 1, y = 1, visible = false}}))
         end
         local event = channel.select({input:case_receive(), lifecycle:case_receive(), closes:case_receive(), updates:case_receive(), reviews:case_receive()})
         if not event.ok then break end

@@ -43,8 +43,7 @@ local function paint(state: State)
     local current = display_state.scene(state)
     local reviews: {[string]: client.Review} = {}
     for _, instance in ipairs(state.running) do if instance.review then reviews[instance.id] = instance.review end end
-    local shown = display_state.shown(state)
-    local drawn = render.draw(current, display_state.order(state), shown, state.capture, state.preview, state.status,
+    local drawn = render.draw(current, display_state.order(state), state.contents, state.capture, state.preview, state.status,
         display_state.desktop_label(state), state.preferences,
         {reviews = reviews, alert = display_state.current_alert(state), alert_popup = state.alert_popup, start = state.start,
             catalog = state.catalog, destinations = menu.destinations(state.desktops, state.desktop), editor = state.editor,
@@ -55,9 +54,7 @@ local function paint(state: State)
     assert(state.surface:present(drawn.rows, {width = state.width, height = state.height, cursor = drawn.cursor}))
     state.presented_focus = current.focus
     state.presented_revisions = {}
-    for id, revision in pairs(state.revisions) do
-        if shown[id] == state.contents[id] then state.presented_revisions[id] = revision end
-    end
+    for id, revision in pairs(state.revisions) do state.presented_revisions[id] = revision end
 end
 
 -- Until Ctrl+Q; saved is a predecessor's handover.

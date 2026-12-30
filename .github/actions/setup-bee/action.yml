@@ -49,6 +49,9 @@ runs:
     shell: bash
     env:
       TARGET: ${{ inputs.target }}
+      # This step compiles the tooling before the Go caches are restored.
+      GOMODCACHE: ${{ runner.temp }}/bee-key-go/mod
+      GOCACHE: ${{ runner.temp }}/bee-key-go/build
     run: make --no-print-directory ci-tools-outputs >> "$GITHUB_OUTPUT"
   - id: tools
     uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809

@@ -34,8 +34,8 @@ var keyed = []string{"tests/lua", "tests/.wippy.yaml", "tests/wippy.lock",
 	"Makefile", "wippy.yaml", "wippy.lock", ".wippy.yaml"}
 
 // toolchainSources are the files that define the host tools, beside the pins:
-// with them and the native module sums they fingerprint the platform cache.
-var toolchainSources = []string{"tools/internal/ci/toolchain.go", "tools/internal/ci/builder.go", "native/go.sum"}
+// with them and the module sums they fingerprint the platform cache.
+var toolchainSources = []string{"tools/internal/ci/toolchain.go", "tools/internal/ci/builder.go", "tools/go.sum", "native/go.sum"}
 
 var target = regexp.MustCompile(`^(linux|darwin)/(amd64|arm64)$`)
 
@@ -45,13 +45,15 @@ type CI struct {
 	Stdout io.Writer
 	// Run returns the trimmed standard output of a command.
 	Run func(name string, args ...string) (string, error)
+	// execute runs a command in a directory with the streams of this process.
+	execute func(dir string, env []string, name string, args ...string) error
 	// key replaces the application fingerprint.
 	key func() (string, error)
 }
 
 // New runs CI steps of the repository at root.
 func New(root string) *CI {
-	c := &CI{Root: root, Stdout: os.Stdout}
+	c := &CI{Root: root, Stdout: os.Stdout, execute: execute}
 	c.Run = c.output
 	return c
 }
@@ -563,11 +565,16 @@ func (c *CI) warm(release string) error {
 		goos, goarch, _ := strings.Cut(selected, "/")
 		env := append(os.Environ(), "GOOS="+goos, "GOARCH="+goarch, "CGO_ENABLED=1")
 		args := append([]string{"build", "-mod=readonly", "-trimpath", "-buildvcs=false", "-tags", strings.Join(tags, ",")}, packages...)
-		if err := execute(directory, env, "go", args...); err != nil {
+		if err := c.execute(directory, env, "go", args...); err != nil {
 			return err
 		}
 	}
-	return nil
+	if strings.HasPrefix(release, "darwin/") {
+		return nil
+	}
+	// The boot and suite jobs compile the runner with cgo, as the Makefile does.
+	env := append(os.Environ(), "GOWORK=off", "CGO_ENABLED=1")
+	return c.execute(c.path("tools"), env, "go", "build", "-o", os.DevNull, "./cmd/beetest")
 }
 
 // checksum writes the SHA-256 of source to path, naming the file it is published as.

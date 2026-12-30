@@ -299,8 +299,8 @@ CI lint stage runs this same check through `make ci-lint`.
 The Lua suites live in `tests/lua/`, and the runner that shards them in
 `tools/internal/runner/`; `make test-tools` runs the tooling's own tests,
 including the build and release contracts. Runner measurements live in
-`tests/runner/data/`. The mock servers of the drivers suites are Python scripts
-run by the system `python3`. `make compose` creates a
+`tests/runner/data/`. The drivers suites' mock server and two harness fixtures are
+Python scripts run by the system `python3`. `make compose` creates a
 copy of the application with test-only seams. Each shard has its own state,
 fixture executables, databases, home and gateway port. The harness pulls
 required digest-pinned Docker images before starting suite deadlines and

@@ -88,7 +88,7 @@ dependencies from `tests/requirements.txt` before using the build scripts;
 `make test-python` discovers all Python unit tests in `tests/python/`. Documentation changes run
 `make lint`, which checks the corpus manifest; regenerate its byte counts and
 digests with
-`python3 tools/corpus.py`.
+`make agent-corpus-local`.
 
 Keep binaries, registry stores, credentials, fixture data and temporary
 databases out of the pack. A new test entry belongs in the suite folder of the

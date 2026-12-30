@@ -20,7 +20,7 @@ import (
 )
 
 var commands = map[string]cli.Command{
-	"corpus": corpus.Command,
+	"corpus":          corpus.Command,
 	"hygiene":         hygiene.Command,
 	"local-manifest":  pin.Local,
 	"locked":          lock.Command,

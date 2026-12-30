@@ -125,7 +125,7 @@
     {
       "bytes": 9691,
       "id": "docs/agent_guide",
-      "sha256": "841eabd42065c2de8e59a74401ab404a3dde3ed23f4208840911cc623090434b",
+      "sha256": "6cbed21a8b04c5c41736e48c471ef8eef82a4b1f57e111a3996597ec3a88cb7f",
       "source": "generated: src/corpus/docs/agent_guide.md",
       "title": "Working on Bee",
       "topic": "platform"
@@ -365,7 +365,7 @@
     {
       "bytes": 2366,
       "id": "component/docs",
-      "sha256": "29c85d152de6dc7774bad41a30ad2c2e8c3f270cb163044aec2d41557172a7dd",
+      "sha256": "2bcf11805743ca87a9ab573420dff33863bad958cc7dd16977b75ff01580ca42",
       "source": "generated: src/docs",
       "title": "bee.docs",
       "topic": "component"

@@ -4,10 +4,10 @@ go 1.27.5
 
 require (
 	github.com/fsnotify/fsnotify v1.10.1
-	github.com/rqlite/go-sqlite3 v1.63.0
+	github.com/rqlite/go-sqlite3 v1.64.0
 	github.com/stretchr/testify v1.12.1
 	github.com/wippyai/go-lua v1.9.1
-	github.com/wippyai/runtime v0.1.14-0.20261230143316-cd0b5fca4e43
+	github.com/wippyai/runtime v0.1.14-0.20261230222648-41c15fc282dd
 	golang.org/x/sys v0.51.0
 )
 

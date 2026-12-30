@@ -3,10 +3,10 @@ module github.com/wippyai/bee/tools
 go 1.27.5
 
 require (
-	github.com/rqlite/go-sqlite3 v1.63.0
+	github.com/rqlite/go-sqlite3 v1.64.0
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
 	github.com/wippyai/go-lua v1.9.1
-	github.com/wippyai/runtime v0.1.14-0.20261230143316-cd0b5fca4e43
+	github.com/wippyai/runtime v0.1.14-0.20261230222648-41c15fc282dd
 	github.com/wippyai/wapp v0.1.3-0.20261003195239-f1e565edf8ff
 	go.yaml.in/yaml/v3 v3.0.6
 )

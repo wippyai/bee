@@ -10,7 +10,7 @@ func TestDumpMatchesTheCommittedLayouts(t *testing.T) {
 		t.Fatal(err)
 	}
 	for format, want := range map[Format]string{
-		{}: `{"b": [1, 2.5, 1000.0, true, null, "\u00e9\u007f<&>\ud83d\ude00\t"], "a": {"z": 1, "y": 2}, "c": [], "b2": "x"}`,
+		{}:                              `{"b": [1, 2.5, 1000.0, true, null, "\u00e9\u007f<&>\ud83d\ude00\t"], "a": {"z": 1, "y": 2}, "c": [], "b2": "x"}`,
 		{SortKeys: true, Unicode: true}: `{"a": {"y": 2, "z": 1}, "b": [1, 2.5, 1000.0, true, null, "é` + "\x7f" + `<&>😀\t"], "b2": "x", "c": []}`,
 	} {
 		if got := Dump(value, format); got != want {

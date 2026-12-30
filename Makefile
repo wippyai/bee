@@ -157,9 +157,9 @@ runtime-pin: $(BEETOOL)
 
 # native-pin moves the release build's native module to one pushed Bee commit
 # that holds the native packages the manifest names.
-native-pin:
+native-pin: $(BEETOOL)
 	@test -n "$(NATIVE_VERSION)" || { echo "set NATIVE_VERSION=<pushed bee commit>"; exit 2; }
-	python3 build/native_pin.py $(NATIVE_VERSION)
+	$(BEETOOL) native-pin $(NATIVE_VERSION)
 
 hub-publish:
 	python3 build/hub_publish.py --version "$(VERSION)" --wippy "$(abspath $(WIPPY))"

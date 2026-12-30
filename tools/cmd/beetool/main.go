@@ -16,6 +16,7 @@ import (
 )
 
 var commands = map[string]cli.Command{
+	"native-pin":    pin.Native,
 	"runtime-pin":   pin.Runtime,
 	"verify-target": release.VerifyTarget,
 }

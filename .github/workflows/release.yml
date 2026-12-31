@@ -111,7 +111,8 @@ jobs:
           dist/bee-${{ matrix.goos }}-${{ matrix.goarch }}.wapp.sha256
           dist/bee-*.wapp
           dist/bee-*.wapp.sha256
-    timeout-minutes: 8
+    # The Linux build also runs the end-to-end journeys, about seven minutes.
+    timeout-minutes: 20
   release:
     name: Verify release artifacts
     needs:

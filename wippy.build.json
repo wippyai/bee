@@ -31,9 +31,9 @@
       },
       {
         "module": "bee/drivers",
-        "version": "0.1.32",
-        "path": ".wippy/vendor/bee/drivers-0.1.32.wapp",
-        "sha256": "717e075b9c7dfad9ee06c00a35a75bcb4a6df1b222b13b06746985c3c1c3c9da"
+        "version": "0.1.33",
+        "path": ".wippy/vendor/bee/drivers-0.1.33.wapp",
+        "sha256": "5f85c0f88e3fb5fc2680578354ba7c4d7933a512246313ed80fb85f066cd135a"
       },
       {
         "module": "wippy/bootloader",

@@ -24,6 +24,9 @@ jobs:
       env:
         GH_TOKEN: ${{ github.token }}
         CI_PROOF_BRANCH: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && github.ref_name || 'main' }}
+        # This step compiles the tooling before the Go caches are restored.
+        GOMODCACHE: ${{ runner.temp }}/bee-require-go/mod
+        GOCACHE: ${{ runner.temp }}/bee-require-go/build
       run: make ci-require
     - id: setup
       uses: ./.github/actions/setup-bee

@@ -54,3 +54,37 @@ func TestWarmingCompilesTheSuiteRunnerWhereSuitesRun(t *testing.T) {
 		t.Error("the platform cache key misses the modules of the suite runner")
 	}
 }
+
+// A job that restores the Go caches through setup-bee compiles nothing into them
+// beforehand: an earlier make step writes to Go caches of its own.
+func TestStepsBeforeTheCacheRestoreBuildOutsideTheRestoredGoCaches(t *testing.T) {
+	for _, workflow := range []string{".github/workflows/ci.yml", ".github/workflows/release.yml"} {
+		jobs := field(document(t, workflow), "jobs").(object)
+		for _, name := range jobs.Keys() {
+			job, _ := jobs.Get(name)
+			steps, _ := field(job, "steps").([]any)
+			var early []any
+			restores := false
+			for _, step := range steps {
+				if strings.HasSuffix(textField(step, "uses"), "/setup-bee") {
+					restores = true
+					break
+				}
+				early = append(early, step)
+			}
+			if !restores {
+				continue
+			}
+			for _, step := range early {
+				if !strings.Contains(textField(step, "run"), "make ") {
+					continue
+				}
+				for _, cache := range []string{"GOMODCACHE", "GOCACHE"} {
+					if path := textField(step, "env", cache); !strings.HasPrefix(path, "${{ runner.temp }}/") {
+						t.Error(workflow, name, "runs make before the cache restore sharing", cache, path)
+					}
+				}
+			}
+		}
+	}
+}

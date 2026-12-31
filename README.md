@@ -335,7 +335,7 @@ Linux with git, sqlite3 and unprivileged user namespaces.
 make e2e-self               # vet and test the harness itself, without a binary
 make e2e BEE=dist/bee       # run the journeys on a binary
 make e2e-hub BEE=dist/bee   # the journeys that install from the Wippy Hub
-make e2e-upgrade BEE=dist/bee BEE_OLD=/path/to/previous/bee
+make e2e-upgrade BEE=dist/bee BEE_OLD=/path/to/older/bee BEE_PREV=/path/to/previous/bee
 make e2e-docker BEE=dist/bee
 make e2e-live BEE=dist/bee BEE_E2E_LIVE=/path/to/live.toml
 make e2e-live-stub BEE=dist/bee   # the live journey against the agy stub
@@ -346,7 +346,7 @@ The release workflow runs `make e2e`. The other tiers run by hand:
 | Tier | Needs |
 |---|---|
 | `e2e-hub` | network access to the Wippy Hub |
-| `e2e-upgrade` | the previous release binary in `BEE_OLD` |
+| `e2e-upgrade` | a release of an older state format in `BEE_OLD`; the previous release of the same format in `BEE_PREV`, without which its journey is left out |
 | `e2e-docker` | a Docker daemon, the base image of the coding recipe already pulled; it removes what it creates |
 | `e2e-live` | the agy CLI and a signed-in account under `~/.agy-profiles`; it spends model turns |
 

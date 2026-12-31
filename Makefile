@@ -15,7 +15,8 @@
 #                  e2e/journeys, with frames under e2e/.runs
 #   make e2e-hub BEE=<binary>  the journeys that reach the Wippy Hub
 #   make e2e-upgrade BEE=<binary> BEE_OLD=<previous release>  state of the old
-#                  release is refused with its remedy
+#                  release is refused with its remedy; with BEE_PREV=<previous
+#                  release of the same state format> its state also carries on
 #   make e2e-docker BEE=<binary>  agents in containers; needs a Docker daemon
 #                  holding the base image of the product's coding recipe
 #   make e2e-live BEE=<binary> BEE_E2E_LIVE=<config>  the goal journey with the
@@ -286,7 +287,7 @@ test-shard: test-prepare $(BEETEST)
 # binary in isolated run directories with stub agent CLIs and need git, sqlite3
 # and unprivileged user namespaces on the host.
 e2e-self:
-	cd e2e && for tags in hub upgrade docker live; do go vet -tags $$tags ./... || exit 1; done && env -u BEE go test -count=1 ./...
+	cd e2e && for tags in hub upgrade upgrade,previous docker live; do go vet -tags $$tags ./... || exit 1; done && env -u BEE go test -count=1 ./...
 
 e2e:
 	@test -n "$(BEE)" || { echo "set BEE=<bee binary>"; exit 2; }
@@ -297,11 +298,12 @@ e2e-hub:
 	@test -n "$(BEE)" || { echo "set BEE=<bee binary>"; exit 2; }
 	cd e2e && BEE=$(abspath $(BEE)) go test -tags hub -count=1 -v -run '^TestHub' ./journeys
 
-# BEE_OLD is the binary of the previous release, which creates the state the
-# binary under test refuses.
+# BEE_OLD is the binary of a release whose state format the binary under test
+# refuses. BEE_PREV, when set, is the previous release of the same format, whose
+# state the binary under test carries on with.
 e2e-upgrade:
-	@test -n "$(BEE)" -a -n "$(BEE_OLD)" || { echo "set BEE=<bee binary> BEE_OLD=<previous release binary>"; exit 2; }
-	cd e2e && BEE=$(abspath $(BEE)) BEE_OLD=$(abspath $(BEE_OLD)) go test -tags upgrade -count=1 -v -run '^TestUpgrade' ./journeys
+	@test -n "$(BEE)" -a -n "$(BEE_OLD)" || { echo "set BEE=<bee binary> BEE_OLD=<older format release binary> [BEE_PREV=<same format release binary>]"; exit 2; }
+	cd e2e && BEE=$(abspath $(BEE)) BEE_OLD=$(abspath $(BEE_OLD)) BEE_PREV=$(abspath $(BEE_PREV)) go test -tags 'upgrade$(if $(BEE_PREV), previous)' -count=1 -v -run '^TestUpgrade' ./journeys
 
 # Needs a Docker daemon the person may use, the coding recipe's base image on
 # the host and the bee-coding network or permission to create it. It removes the

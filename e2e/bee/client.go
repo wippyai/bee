@@ -95,6 +95,11 @@ var (
 // Client is an outside MCP client of the node, speaking JSON-RPC to
 // `bee mcp serve` as the configuration `bee mcp connect` prints does.
 type Client struct {
+	run  *Run
+	name string
+	// args and token are what the printed configuration gives a client.
+	args  []string
+	token string
 	cmd   *exec.Cmd
 	in    io.WriteCloser
 	mu    sync.Mutex
@@ -143,10 +148,21 @@ func (p *Pairing) Client(ctx context.Context) (*Client, error) {
 	if !ok || server.Command != "bee" {
 		return nil, errors.New("the .mcp.json configuration names no bee server")
 	}
-	c := &Client{wait: map[int]chan reply{}, ended: make(chan struct{})}
-	c.cmd = exec.Command(p.run.Binary, server.Args...)
-	c.cmd.Dir = p.run.Project
-	c.cmd.Env = append(p.run.Env(), "BEE_MCP_TOKEN="+token[1])
+	return p.run.connect(ctx, p.name, server.Args, token[1])
+}
+
+// Reconnect starts the server again with the configuration and token the client
+// holds, as a client does after Bee restarts or is replaced.
+func (c *Client) Reconnect(ctx context.Context) (*Client, error) {
+	c.Close()
+	return c.run.connect(ctx, c.name, c.args, c.token)
+}
+
+func (r *Run) connect(ctx context.Context, name string, args []string, token string) (*Client, error) {
+	c := &Client{run: r, name: name, args: args, token: token, wait: map[int]chan reply{}, ended: make(chan struct{})}
+	c.cmd = exec.Command(r.Binary, args...)
+	c.cmd.Dir = r.Project
+	c.cmd.Env = append(r.Env(), "BEE_MCP_TOKEN="+token)
 	c.cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	in, err := c.cmd.StdinPipe()
 	if err != nil {
@@ -160,10 +176,10 @@ func (p *Pairing) Client(ctx context.Context) (*Client, error) {
 		return nil, err
 	}
 	c.in = in
-	p.run.clients = append(p.run.clients, c)
+	r.clients = append(r.clients, c)
 	go c.read(out)
 	_, err = c.request(ctx, "initialize", map[string]any{"protocolVersion": "2025-06-18", "capabilities": map[string]any{},
-		"clientInfo": map[string]any{"name": p.name, "version": "1"}})
+		"clientInfo": map[string]any{"name": name, "version": "1"}})
 	if err != nil {
 		return nil, err
 	}

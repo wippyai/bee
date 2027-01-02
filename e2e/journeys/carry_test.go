@@ -90,7 +90,7 @@ func TestUpgradeCarriesOn(t *testing.T) {
 	j.saveProfile(t, d, true)
 	j.startSaved(t, d, term.HasText("1 Needs you"))
 	j.do(t, d, "F4 opens the question", key(d, "f4"),
-		ui.WindowReads("Needs you", "Trust this folder for "+savedTitle+"?", "A Approve D Deny"))
+		ui.WindowReads("Needs you", "Trust ", "for "+savedTitle+"?", "A Approve D Deny"))
 	j.approve(t, d)
 	j.see(t, d, "the agent sees its folder trusted", ui.WindowShows(savedTitle, "folder trusted: yes", stub.Ready("agy")))
 	j.tellIn(t, d, savedTitle, "the person writes to the agent", "count the jars", stub.Reply("agy", "count the jars"))

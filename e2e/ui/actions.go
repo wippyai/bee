@@ -109,9 +109,9 @@ func Choose(ctx context.Context, t *term.Terminal, path ...string) (term.Mark, e
 	return mark, nil
 }
 
-// DesktopMenuEntry is the cell of the entry label in the context menu a right
-// click on the background opens.
-func DesktopMenuEntry(s term.Snapshot, label string) (term.Point, bool) {
+// ContextMenuEntry is the cell of the entry label in the context menu a right
+// click opens.
+func ContextMenuEntry(s term.Snapshot, label string) (term.Point, bool) {
 	for _, at := range s.Find(label) {
 		if at.Y > 0 && glyph(s, at.X-2, at.Y) == "│" {
 			return at, true

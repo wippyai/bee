@@ -44,7 +44,7 @@ func (j *journey) onDesktopMenu(t *testing.T, d *bee.Display) term.Snapshot {
 func (j *journey) openFailures(t *testing.T, d *bee.Display) term.Snapshot {
 	t.Helper()
 	menu := j.onDesktopMenu(t, d)
-	at, offered := ui.DesktopMenuEntry(menu, ui.FailuresTitle)
+	at, offered := ui.ContextMenuEntry(menu, ui.FailuresTitle)
 	if !offered {
 		t.Fatal("the desktop menu does not offer Recent failures")
 	}
@@ -88,6 +88,26 @@ func focusedTab(title string) term.Predicate {
 	}}
 }
 
+// snap moves the window titled title through the menu of its tab.
+func (j *journey) snap(t *testing.T, d *bee.Display, title, entry string) {
+	t.Helper()
+	tabs := ui.TopBar(d.Screen()).Tabs
+	i := slices.IndexFunc(tabs, func(tab ui.Tab) bool { return tab.Title == title })
+	if i < 0 {
+		t.Fatalf("no tab %q", title)
+	}
+	menu := j.do(t, d, "the menu of "+title, func() (term.Mark, error) { return d.Click(tabs[i].At, term.Right) }, term.HasText(entry))
+	at, offered := ui.ContextMenuEntry(menu, entry)
+	if !offered {
+		t.Fatalf("the window menu does not offer %q", entry)
+	}
+	j.do(t, d, entry, func() (term.Mark, error) { return d.Click(at, term.Left) },
+		term.Where(title+" at its half", func(s term.Snapshot) bool {
+			w, ok := ui.Find(s, title)
+			return ok && (entry == "Snap left" && w.Rect.X == 0 || entry == "Snap right" && w.Rect.X+w.Rect.W == s.Cols)
+		}))
+}
+
 // A kept failure opens as a window from the top-bar notice, the desktop menu
 // and Processes, and stands beside a Terminal window like any other.
 func TestRecentFailuresWindow(t *testing.T) {
@@ -112,13 +132,14 @@ func TestRecentFailuresWindow(t *testing.T) {
 
 	j.run.Record.Phase("beside a terminal")
 	j.do(t, d, "open Terminal", choose(t, d, "Terminal"), ui.WindowShows("Terminal", ui.ShellPrompt))
+	j.snap(t, d, ui.FailuresTitle, "Snap left")
+	j.snap(t, d, "Terminal", "Snap right")
 	both := j.see(t, d, "Terminal holds the focus", focusedTab("Terminal"))
-	j.expect(t, "the failures window stays beside it", both, func() error {
-		if _, ok := ui.Find(both, ui.FailuresTitle); !ok {
-			return errors.New("the failures window is gone")
-		}
-		return nil
-	}())
+	var beside error
+	if _, ok := ui.Find(both, ui.FailuresTitle); !ok {
+		beside = errors.New("the failures window is gone")
+	}
+	j.expect(t, "the failures window stands beside it", both, beside)
 	j.do(t, d, "Terminal takes a command", func() (term.Mark, error) { return d.Type("echo beside-$((6*7))\r") },
 		ui.WindowShows("Terminal", "beside-42"))
 	j.do(t, d, "Alt+Tab reaches the failures window", key(d, "alt+tab"), focusedTab(ui.FailuresTitle))

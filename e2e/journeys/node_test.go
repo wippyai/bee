@@ -29,13 +29,17 @@ func TestHeadlessNode(t *testing.T) {
 	j.do(t, d, "close Start", key(d, "esc"), ui.StartClosed())
 	menu := j.onDesktopMenu(t, d)
 	var offered error
-	if _, found := ui.DesktopMenuEntry(menu, ui.FailuresTitle); found {
+	if _, found := ui.ContextMenuEntry(menu, ui.FailuresTitle); found {
 		offered = errors.New("a client display offers Recent failures on its desktop menu")
 	}
 	j.expect(t, "the desktop menu offers no Recent failures", menu, offered)
 	j.do(t, d, "close the menu", key(d, "esc"), term.Where("no menu", func(s term.Snapshot) bool { return !s.Contains("Restore windows") }))
 	j.openApp(t, d, "Processes", "PROCESSES", "shown on the node's own display")
-	asked := j.do(t, d, "F opens nothing", key(d, "f"), ui.WindowShows("Processes", "shown on the node's own display"))
+	if _, err := d.Key("f"); err != nil {
+		t.Fatal(err)
+	}
+	// Processes takes its keys in order: the pause follows the answer to F.
+	asked := j.do(t, d, "F opens nothing", key(d, "p"), ui.WindowShows("Processes", "Paused", "shown on the node's own display"))
 	var opened error
 	if _, found := ui.Find(asked, ui.FailuresTitle); found || asked.Contains("Recent failures (") {
 		opened = errors.New("a client display shows failures")

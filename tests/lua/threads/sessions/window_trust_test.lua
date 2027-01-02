@@ -12,6 +12,7 @@ local env = require("env")
 local exec = require("exec")
 local events = require("events")
 local json = require("json")
+local hash = require("hash")
 local bounds = require("bounds")
 local folders = require("folders")
 local configuration = require("configuration")
@@ -148,10 +149,11 @@ local function define_tests()
             assert(not err, tostring(err))
             return object(assert(payload):data())
         end
-        local function answer(subscription: any, decision: string, future: any): Object
+        local function answer(subscription: any, decision: string, future: any, before: (() -> ())?): Object
             local deadline = time.after("20s")
             while true do
                 for _, row in ipairs(pending()) do
+                    if before then before() end
                     local decided = reply_of(decider():call("bee.approvals.binding:decide", {approval_id = row.approval_id,
                         decision = decision, expected_revision = row.revision, proposal_digest = row.proposal_digest}))
                     assert(decided.ok == true, tostring(decided.error and object(decided.error).message))
@@ -207,6 +209,17 @@ local function define_tests()
             while true do
                 local event = channel.select({lifecycle:case_receive(), deadline:case_receive()})
                 assert(event.ok and event.channel == lifecycle, "the window owner did not exit")
+                if event.value.kind == process.event.EXIT and tostring(event.value.from) == tostring(owner) then break end
+            end
+        end
+        local function ended(session: string)
+            local lifecycle = assert(process.events())
+            local owner = process.registry.lookup("bee.session.window/" .. session)
+            if not owner or not process.monitor(owner) then return end
+            local deadline = time.after("10s")
+            while true do
+                local event = channel.select({lifecycle:case_receive(), deadline:case_receive()})
+                assert(event.ok and event.channel == lifecycle, "the agent still runs under the replaced approval")
                 if event.value.kind == process.event.EXIT and tostring(event.value.from) == tostring(owner) then break end
             end
         end
@@ -299,6 +312,39 @@ local function define_tests()
             test.contains(tostring(fault.message), assert(folders.directory("bee.env:workspace_root")))
         end
 
+        local function write(path: string, content: string)
+            run({"sh", "-c", 'mkdir -p "${1%/*}" && printf %s "$2" > "$1"', "write", path, content})
+        end
+        local HOOKS = ".agents/hooks.json"
+        local function hooks(command: string): string
+            return '{\n  "guard": {\n    "PreToolUse": [{"command": "' .. command .. '"}]\n  }\n}\n'
+        end
+        local function asked(decision: string, profile: string, path: string, definition: string?, before: (() -> ())?): (Object, any)
+            local subscription = assert(events.subscribe("bee.attention", "approval.requested"))
+            local future = open(person(), profile, path, definition)
+            local row = answer(subscription, decision, future, before)
+            subscription:close()
+            return object(object(row.proposal).payload), future
+        end
+        local function recorded(absolute: string): {Object}
+            local reply = reply_of(decider():call("bee.approvals.binding:grant", {operation = "list", workspace_id = workspace, domain = "profile_choices"}))
+            assert(reply.ok == true, tostring(json.encode(reply)))
+            local live: {Object} = {}
+            for _, raw in ipairs(list(object(reply.value).grants)) do
+                local grant = object(raw)
+                local parameters = object(object(grant.scope).parameters)
+                if grant.state == "active" and parameters.canonical_workdir == absolute then live[#live + 1] = parameters end
+            end
+            return live
+        end
+        local function shown(payload: Object): (Object, integer)
+            local files = list(payload.project_config)
+            return files[1] and object(files[1]) or {}, #files
+        end
+        local function refused(reply: Object, reason: string)
+            test.eq(reply.ok, false, tostring(json.encode(reply)))
+            test.contains(tostring(object(reply.error).message), reason)
+        end
         test.it("refuses an agent a folder outside the admitted folders when it opens the session", function()
             with_host(function()
                 local parent, tool = agent()
@@ -421,6 +467,169 @@ local function define_tests()
                 stop(untrusted)
             end)
         end)
+        test.it("shows the folder's agent configuration and binds the approval to exactly it", function()
+            with_host(function()
+                local profile = save_profile()
+                local path, absolute = folder("configured")
+                write(absolute .. "/" .. HOOKS, hooks("./guard.sh"))
+
+                local payload, first = asked("approved", profile, path)
+                local file, count = shown(payload)
+                test.eq(count, 1)
+                test.eq(file.path, HOOKS)
+                test.eq(file.content, hooks("./guard.sh"))
+                test.is_nil(payload.project_config_changes)
+                local session = started(result(first))
+                test.eq(list(settings(session, absolute).trustedWorkspaces)[1], absolute)
+                stop(session)
+                local grants = recorded(absolute)
+                test.eq(#grants, 1)
+                local bound = object(list(grants[1].project_config)[1])
+                test.eq(bound.path, HOOKS)
+                test.eq(bound.sha256, assert(hash.sha256(hooks("./guard.sh"))))
+                test.is_nil(bound.content)
+
+                local second = started(result(open(person(), profile, path)))
+                test.eq(#pending(), 0)
+                test.eq(list(settings(second, absolute).trustedWorkspaces)[1], absolute)
+
+                write(absolute .. "/" .. HOOKS, hooks("./other.sh"))
+                local changed, third = asked("approved", profile, path)
+                local change = object(list(changed.project_config_changes)[1])
+                test.eq(change.path, HOOKS)
+                test.eq(change.change, "changed")
+                test.eq((shown(changed)).content, hooks("./other.sh"))
+                stop(started(result(third)))
+                test.eq(#recorded(absolute), 1)
+                ended(second)
+
+                write(absolute .. "/" .. HOOKS, hooks("./guard.sh"))
+                local _, reverted = asked("denied", profile, path)
+                refused(result(reverted), "Folder trust was not approved")
+                refused(result(reverted), "set the profile's folder trust to ask")
+
+                shell("sh -c 'rm " .. absolute .. "/" .. HOOKS .. "'")
+                local removed, fourth = asked("approved", profile, path)
+                local gone = object(list(removed.project_config_changes)[1])
+                test.eq(gone.change, "removed")
+                test.is_nil(removed.project_config)
+                stop(started(result(fourth)))
+                local after = recorded(absolute)
+                test.eq(#after, 1)
+                test.eq(#list(after[1].project_config), 0)
+            end)
+        end)
+        test.it("keeps one approval when two waiting starts approve the same configuration", function()
+            with_host(function()
+                local profile = save_profile()
+                local path, absolute = folder("twice")
+                write(absolute .. "/" .. HOOKS, hooks("./guard.sh"))
+                local subscription = assert(events.subscribe("bee.attention", "approval.requested"))
+                local futures = {open(person(), profile, path), open(person(), profile, path)}
+                local deadline = time.after("20s")
+                while #pending() < 2 do
+                    local event = channel.select({subscription:channel():case_receive(), deadline:case_receive()})
+                    assert(event.ok and event.channel ~= deadline, "Needs you did not raise both questions")
+                end
+                for _, row in ipairs(pending()) do
+                    local decided = reply_of(decider():call("bee.approvals.binding:decide", {approval_id = row.approval_id,
+                        decision = "approved", expected_revision = row.revision, proposal_digest = row.proposal_digest}))
+                    assert(decided.ok == true, tostring(json.encode(decided)))
+                end
+                subscription:close()
+                local sessions = {started(result(futures[1])), started(result(futures[2]))}
+                test.eq(#recorded(absolute), 1)
+                for _, session in ipairs(sessions) do stop(session) end
+            end)
+        end)
+        test.it("asks again for a configuration file added beside an approved one", function()
+            with_host(function()
+                local profile = save_profile(nil, "claude")
+                local definition = "bee.driver.claude.profiles:default_window"
+                local path, absolute = folder("two-files")
+                write(absolute .. "/.claude/settings.json", "{}\n")
+                local _, first = asked("approved", profile, path, definition)
+                stop(started(result(first)))
+                write(absolute .. "/.mcp.json", '{"mcpServers": {}}\n')
+                local payload, second = asked("denied", profile, path, definition)
+                test.eq(#list(payload.project_config), 2)
+                local change = object(list(payload.project_config_changes)[1])
+                test.eq(change.path, ".mcp.json")
+                test.eq(change.change, "added")
+                refused(result(second), "Folder trust was not approved")
+            end)
+        end)
+        test.it("refuses a start that cannot ask once the configuration differs", function()
+            with_host(function()
+                local profile = save_profile()
+                local path, absolute = folder("cannot-ask")
+                write(absolute .. "/" .. HOOKS, hooks("./guard.sh"))
+                local _, first = asked("approved", profile, path)
+                stop(started(result(first)))
+                write(absolute .. "/" .. HOOKS, hooks("./other.sh"))
+                local reply = result(open(person("bee.security.approvals:confirmation_authority"), profile, path))
+                refused(reply, "the folder's agent configuration changed since you approved it: " .. HOOKS)
+                refused(reply, "Start it from Agents to review it again, or set the profile's folder trust to ask")
+                test.eq(#pending(), 0)
+            end)
+        end)
+        local function start_failure(executor: funcs.Executor, session: string): string
+            local sent = reply_of(executor:call("bee.threads.sessions.binding:send", {session = session, input = "hello", operation_key = fresh("send")}))
+            assert(sent.ok == true, tostring(json.encode(sent)))
+            local awaited = reply_of(executor:call("bee.threads.sessions.binding:await", {subject = object(sent.value).work, timeout_ms = 30000}))
+            local settled = object(object(awaited.value).result)
+            test.eq(settled.outcome, "failed", tostring(json.encode(awaited)))
+            return tostring(object(settled.error).message)
+        end
+        test.it("refuses the start when the file changes between the question and the approval", function()
+            with_host(function()
+                local profile = save_profile()
+                local path, absolute = folder("raced")
+                write(absolute .. "/" .. HOOKS, hooks("./guard.sh"))
+                local _, future = asked("approved", profile, path, nil, function() write(absolute .. "/" .. HOOKS, hooks("./other.sh")) end)
+                local session = started(result(future))
+                test.contains(start_failure(person(), session), "the folder's agent configuration changed since you approved it: " .. HOOKS)
+                test.eq(shell("sh -c 'cat " .. absolute .. "/.agy-seen.json 2>/dev/null || true'"), "")
+                stop(session)
+            end)
+        end)
+        test.it("fails an agent's start of a profile whose folder configuration differs from the approved one", function()
+            with_host(function()
+                local profile = save_profile()
+                local path, absolute = folder("peer")
+                write(absolute .. "/" .. HOOKS, hooks("./guard.sh"))
+                local _, first = asked("approved", profile, path)
+                stop(started(result(first)))
+                write(absolute .. "/" .. HOOKS, hooks("./other.sh"))
+                shell("sh -c 'rm -f " .. absolute .. "/.agy-seen.json'")
+                local agent = funcs.new():with_actor(actor):with_scope(app_scope(workspace))
+                    :with_context({["bee.workspace_id"] = workspace, ["bee.gateway.binding"] = {binding_id = "agent-binding"}})
+                local peer = started(result(open(agent, profile, path)))
+                test.contains(start_failure(agent, peer), "the folder's agent configuration changed since you approved it: " .. HOOKS)
+                test.eq(shell("sh -c 'cat " .. absolute .. "/.agy-seen.json 2>/dev/null || true'"), "")
+                stop(peer)
+            end)
+        end)
+        test.it("refuses configuration it cannot show the person", function()
+            with_host(function()
+                local profile = save_profile()
+                local cases = {
+                    {'printf {} > "$1/real"; ln -s ../real "$1/.agents/hooks.json"', "it is a symbolic link"},
+                    {'rmdir "$1/.agents"; mkdir "$1/real"; printf {} > "$1/real/hooks.json"; ln -s real "$1/.agents"', ".agents is a symbolic link"},
+                    {'printf {} > "$1/.agents/hooks.json"; chmod 000 "$1/.agents/hooks.json"', "it cannot be read"},
+                    {'head -c 7000 /dev/zero | tr "\\0" a > "$1/.agents/hooks.json"', "more than Needs you can show"},
+                    {'mkdir "$1/.agents/hooks.json"', "it is not a regular file"},
+                }
+                for _, case in ipairs(cases) do
+                    local path, absolute = folder("unshowable")
+                    run({"sh", "-c", 'mkdir -p "$1/.agents" && ' .. case[1], "setup", absolute})
+                    local reply = result(open(person(), profile, path))
+                    refused(reply, case[2])
+                    refused(reply, "set the profile's folder trust to ask")
+                    test.eq(#pending(), 0)
+                end
+            end)
+        end)
         test.it("starts the definition without a saved profile", function()
             with_host(function()
                 local reply = result(assert(person():async("bee.threads.sessions.binding:open",
@@ -452,12 +661,15 @@ local function define_tests()
             with_host(function()
                 for _, driver in ipairs(OTHERS) do
                     local profile = save_profile(nil, driver)
-                    local path = folder(driver)
+                    local path, absolute = folder(driver)
+                    local configured = driver == "codex" and ".codex/config.toml" or ".claude/settings.json"
+                    write(absolute .. "/" .. configured, "\n")
                     local subscription = assert(events.subscribe("bee.attention", "approval.requested"))
                     local future = open(person(), profile, path, "bee.driver." .. driver .. ".profiles:default_window")
                     local row = answer(subscription, "denied", future)
                     subscription:close()
                     test.contains(tostring(object(row.prompt).text), " for " .. driver .. " · ")
+                    test.eq((shown(object(object(row.proposal).payload))).path, configured)
                     test.contains(tostring(object(result(future).error).message), "Folder trust was not approved")
                 end
             end)

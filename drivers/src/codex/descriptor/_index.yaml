@@ -534,7 +534,7 @@ entries:
             - approved-workdir
           default: ask
           label: Folder trust
-          description: Trust only the canonical launch workdir in the isolated agent home
+          description: 'ask: the agent asks in its own window at every start and Bee remembers nothing. approved-workdir: approved once in Needs you.'
           group: access/trust
           security_class: person-only
           section: advanced

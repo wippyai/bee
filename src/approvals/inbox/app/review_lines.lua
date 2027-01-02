@@ -5,6 +5,7 @@ local bounds = require("bounds")
 local titles = require("titles")
 local glyphs = require("glyphs")
 local wire = require("wire")
+local text_values = require("text_values")
 local broad_authority = require("broad")
 local own_data = require("own_data")
 local M = {}
@@ -18,7 +19,7 @@ function M.payload_lines(value: unknown): {string}
     local lines: {string} = {}
     local payload = view.proposal.payload
     local keys: {string} = {}
-    for key in pairs(payload) do if key ~= "broad" and key ~= "databases" then keys[#keys + 1] = tostring(key) end end
+    for key in pairs(payload) do if key ~= "broad" and key ~= "databases" and key ~= "project_config" and key ~= "project_config_changes" then keys[#keys + 1] = tostring(key) end end
     table.sort(keys)
     for _, key in ipairs(keys) do
         if #lines >= M.MAX_PAYLOAD_LINES then break end
@@ -87,6 +88,65 @@ local function fact(text: string): string
 end
 -- Where lines show: list row (facts only), card or details (every part).
 type Place = "row" | "card" | "details"
+local FOLDER_TRUST = "bee.harness.profiles:folder_trust"
+-- A card line; a quoted one is a line of a file and stays marked where it wraps.
+type ConfigRow = {text: string, quoted: boolean}
+-- The folder's own agent configuration a folder trust approval activates, whole,
+-- or nil when the request carries none.
+function M.folder_config(value: unknown): {ConfigRow}?
+    local view = wire.decode_view(value)
+    if not view or view.proposal.ref ~= FOLDER_TRUST then return nil end
+    local payload = view.proposal.payload
+    if payload.project_config == nil and payload.project_config_changes == nil then return nil end
+    local files = bounds.array(payload.project_config == nil and {} or payload.project_config, 64)
+    local changes = bounds.array(payload.project_config_changes == nil and {} or payload.project_config_changes, 64)
+    local rows: {ConfigRow} = {}
+    local function say(line: string) rows[#rows + 1] = {text = line, quoted = false} end
+    if not files or not changes then
+        say("Review unavailable: the folder's agent configuration is malformed. Deny this request.")
+        return rows
+    end
+    if #changes > 0 then
+        local named: {string} = {}
+        for _, raw in ipairs(changes) do
+            local change = bounds.object(raw)
+            named[#named + 1] = text_values.spelled(tostring(change and change.path)) .. " (" .. text_values.spelled(tostring(change and change.change)) .. ")"
+        end
+        say("Changed since you approved this folder: " .. table.concat(named, ", "))
+        say("Approving replaces your earlier approval and stops agents still running under it.")
+    end
+    if #files == 0 then
+        say("The folder now holds no agent configuration of its own.")
+        return rows
+    end
+    say("This folder's own agent configuration becomes active.")
+    say("Commands it declares run automatically, with the agent's access.")
+    for _, raw in ipairs(files) do
+        local file = bounds.object(raw)
+        local path, content = file and text_values.spelled(tostring(file.path)), file and file.content
+        if not path or type(content) ~= "string" then
+            say("Review unavailable: a configuration file is malformed. Deny this request.")
+        else
+            say("File " .. path .. ":")
+            for line in (content:sub(-1) == "\n" and content or content .. "\n"):gmatch("([^\n]*)\n") do
+                rows[#rows + 1] = {text = text_values.spelled(line), quoted = true}
+            end
+            say("End of " .. path)
+        end
+    end
+    say("Bee checks these files each time the agent starts. Scripts those commands call are not checked.")
+    say("A change made while the agent runs is checked at its next start.")
+    return rows
+end
+-- The files a folder trust request names, for lists and history.
+local function folder_files(payload: Object): {string}
+    local lines: {string} = {}
+    for _, raw in ipairs(bounds.array(payload.project_config, 64) or {}) do
+        local file = bounds.object(raw)
+        if file then lines[#lines + 1] = "Folder's agent configuration: " .. wire.text(file.path, wire.LINE_LIMIT) end
+    end
+    return lines
+end
 -- Broad authority comes first.
 local function broad_lines(broad: {broad_authority.Item}, rest: {string}, place: Place): {string}
     if #broad == 0 then return rest end
@@ -103,6 +163,7 @@ function M.permission_lines(value: unknown, place: Place): {string}
     local view = wire.decode_view(value)
     if not view then return {} end
     local payload = view.proposal.payload
+    if view.proposal.ref == FOLDER_TRUST then return place == "card" and {} or folder_files(payload) end
     local lines: {string} = {}
     local function append(rows: {string}, prefix: string)
         for _, value in ipairs(rows) do

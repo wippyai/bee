@@ -1,7 +1,6 @@
 -- MIT.
 local test = require("test")
 local funcs = require("funcs")
-local security = require("security")
 local bounds = require("bounds")
 local principals = require("principals")
 local registry = require("registry")
@@ -15,6 +14,7 @@ local homes = require("homes")
 local quote = require("quote")
 local native_fixture = require("native_fixture")
 local trust = require("trust")
+local hash = require("hash")
 local descriptors = require("descriptors")
 local resources = require("resources")
 local grants = require("grants")
@@ -142,6 +142,37 @@ function M.define()
             native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "cleanup", {attempt_id = prepared.attempt_id}))
         end
     end)
+    test.it("refuses a recorded approval once the folder's agent configuration differs from it", function()
+        local profile = native_fixture.fresh("legacy-consent-profile")
+        local root = assert(resources.directory(native_fixture.ROOT))
+        local folder = native_fixture.fresh("legacy-consent")
+        native_fixture.shell(quote.line({"mkdir", "-p", root .. "/" .. folder .. "/.git", root .. "/" .. folder .. "/.codex"}))
+        native_fixture.shell(quote.line({"touch", root .. "/" .. folder .. "/.codex/config.toml"}))
+        local db = assert(store.open())
+        local base = assert(authority.save(db, native_fixture.OWNER, profile, profile, 1,
+            {driver_binding_ref = "bee.drivers.codex.binding:binding", provider = {options = {folder_trust = "approved-workdir"}}}, "person"))
+        assert(not grants.create(db, {grant_id = native_fixture.fresh("legacy-consent-grant"), domain = "profile_choices",
+            owner_node = base.owner_node, workspace_id = base.workspace_id, requester_id = base.requester_id,
+            granted_by = base.granted_by, subject = base.subject,
+            scope = {type = "exact", parameters = {profile_id = profile, parent_grant_id = base.grant_id, canonical_workdir = root .. "/" .. folder,
+                configuration = {driver_binding_ref = "bee.drivers.codex.binding:binding", provider = {options = {folder_trust = "approved-workdir"}}}}},
+            terms = {kind = "until_revoked", time_basis = "absolute"}, provenance = {kind = "decision"},
+            metadata = {profile_id = profile, folder_profile_grant = base.grant_id}, state = "active", revision = 1, used = 0, created_at = base.created_at}))
+        db:release()
+        local request = native_fixture.retained_launch(native_fixture.OWNER, profile, "legacy-consent")
+        request.policy_ref = "bee.tests.placement.native:trust_launch_policy"
+        request.preferences = {options = {folder_trust = "approved-workdir"}, mcp_tools = {}, instructions = "", authority_grant_id = base.grant_id}
+        local granted = principals.objects(request.resources); request.resources = granted
+        for _, resource in ipairs(granted) do if resource.name == "project" then resource.subpath = folder end end
+        local launch = assert(bounds.object(request.launch))
+        launch.provider_home = {provider = "codex", private = true, variable = "CODEX_HOME", directory = ".codex", files = {}}
+        launch.argv = {"-c", "exit 0"}
+        local prepared = native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "prepare", request))
+        local started = native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "start", {attempt_id = prepared.attempt_id}))
+        test.contains(tostring(started.start_failure),
+            "the folder's agent configuration changed since you approved it: .codex/config.toml. Start it from Agents to review it again, or set the profile's folder trust to ask")
+        native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "cleanup", {attempt_id = prepared.attempt_id}))
+    end)
     test.it("resolves symlinks and refuses trust outside the approved workdir and repository scope", function()
         local root = assert(resources.directory(native_fixture.ROOT)) .. "/" .. native_fixture.fresh("trust")
         native_fixture.shell(quote.line({"mkdir", "-p", root .. "/approved/.git", root .. "/outside", root .. "/repo/.git", root .. "/repo/child"}))
@@ -154,9 +185,72 @@ function M.define()
         local widened, widening_error = trust.admit(root .. "/repo/child", {root .. "/repo/child"}, executor, true)
         test.is_nil(widened); test.not_nil(widening_error)
         test.eq(assert(trust.admit(root .. "/repo", {root .. "/repo"}, executor, true)), root .. "/repo")
-        native_fixture.shell(quote.line({"touch", root .. "/approved/.mcp.json"}))
-        local configured, config_error = trust.admit(root .. "/approved", {root .. "/approved"}, executor, true, {".mcp.json"})
-        test.is_nil(configured); test.not_nil(config_error)
+    end)
+    test.it("reports the project configuration a folder activates and how it differs from an approved set", function()
+        local root = assert(resources.directory(native_fixture.ROOT)) .. "/" .. native_fixture.fresh("project-config")
+        local further = root .. "-further"
+        local executor = "bee.placement.native.env:placement_executor"
+        local names = {".claude/settings.json", ".mcp.json"}
+        local function sh(script: string) native_fixture.shell(quote.line({"sh", "-c", script, "project-config", root, further})) end
+        local function read(approved: {trust.Approved}, extra: {string}?): trust.ProjectConfig
+            return assert(trust.project_config(executor, root, names, extra, approved))
+        end
+        local function refused(reason: string)
+            local report, err = trust.project_config(executor, root, names, nil, {})
+            test.is_nil(report)
+            test.contains(tostring(err), reason)
+            test.contains(tostring(err), "set the profile's folder trust to ask")
+            sh('chmod -R u+rwX "$1"; rm -rf "$1/.claude" "$1/.mcp.json" "$1/real"')
+        end
+        sh('mkdir -p "$1/.claude" "$2"')
+        local none = read({})
+        test.eq(#none.files, 0)
+        test.eq(#none.changes, 0)
+
+        sh('printf "{\\n  \\"a\\": 1\\n}\\n" > "$1/.claude/settings.json"')
+        local one = read({})
+        test.eq(#one.files, 1)
+        test.eq(one.files[1].path, ".claude/settings.json")
+        test.eq(one.files[1].content, '{\n  "a": 1\n}\n')
+        test.eq(one.files[1].sha256, assert(hash.sha256('{\n  "a": 1\n}\n')))
+        test.eq(one.changes[1].change, "added")
+        local approved: {trust.Approved} = {{path = one.files[1].path, sha256 = one.files[1].sha256}}
+        test.eq(#read(approved).changes, 0)
+
+        sh('printf x >> "$1/.claude/settings.json"; printf {} > "$1/.mcp.json"')
+        local changed = read(approved)
+        test.eq(#changed.changes, 2)
+        test.eq(changed.changes[1].change, "changed")
+        test.eq(changed.changes[2].path, ".mcp.json")
+        test.eq(changed.changes[2].change, "added")
+        sh('rm "$1/.claude/settings.json" "$1/.mcp.json"')
+        test.eq(read(approved).changes[1].change, "removed")
+        test.contains(trust.refusal(read(approved).changes[1]), "changed since you approved it: .claude/settings.json")
+
+        sh('printf {} > "$2/.mcp.json"')
+        local outside = read({}, {further})
+        test.eq(outside.files[1].root, further)
+        test.eq(outside.changes[1].root, further)
+        test.contains(trust.refusal(outside.changes[1]), further .. "/.mcp.json")
+
+        sh('mkdir -p "$1/.claude" "$1/real"; printf {} > "$1/real/s"; ln -s ../real/s "$1/.claude/settings.json"')
+        refused(".claude/settings.json: it is a symbolic link")
+        sh('ln -s nowhere "$1/.mcp.json"')
+        refused(".mcp.json: it is a symbolic link")
+        sh('mkdir -p "$1/real"; printf {} > "$1/real/settings.json"; ln -s real "$1/.claude"')
+        refused(".claude/settings.json: .claude is a symbolic link")
+        sh('mkdir -p "$1/.claude/settings.json"')
+        refused(".claude/settings.json: it is not a regular file")
+        sh('printf {} > "$1/.mcp.json"; chmod 000 "$1/.mcp.json"')
+        refused(".mcp.json: it cannot be read")
+        sh('mkdir -p "$1/.claude"; chmod 000 "$1/.claude"')
+        refused(".claude/settings.json: it cannot be read")
+        sh('printf "\\377" > "$1/.mcp.json"')
+        refused(".mcp.json: it is not UTF-8 text")
+        sh('head -c 7000 /dev/zero | tr "\\0" a > "$1/.mcp.json"')
+        refused("more than Needs you can show")
+        sh('mkdir -p "$1/.claude"; head -c 3500 /dev/zero | tr "\\0" a > "$1/.mcp.json"; cp "$1/.mcp.json" "$1/.claude/settings.json"')
+        refused("more than Needs you can show")
     end)
     test.it("renders trust using only declared isolated destinations", function()
         local workdir = "/approved/folder"
@@ -568,7 +662,6 @@ trust_level = "trusted"
         finish(second)
         test.is_nil(document(settings(other_settings)).trustedWorkspaces)
     end)
-    local PROJECT_HOOKS = "Folder trust would activate project configuration outside the host ceiling: "
     local function project_file(folder_path: string, relative: string)
         native_fixture.shell(quote.line({"mkdir", "-p", folder_path .. "/" .. assert(relative:match("^(.*)/"))}))
         native_fixture.shell(quote.line({"touch", folder_path .. "/" .. relative}))
@@ -579,7 +672,7 @@ trust_level = "trusted"
         seed(case, source)
         project_file(assert(bounds.text(case.path, 4096)), ".agents/hooks.json")
         local started = attempt(case, {"-c", "true"}, {folder_trust = "ask"})
-        test.not_nil((tostring(started.start_failure):find(PROJECT_HOOKS .. ".agents/hooks.json", 1, true)), tostring(started.start_failure))
+        test.contains(tostring(started.start_failure), "the folder's agent configuration changed since you approved it: .agents/hooks.json")
         test.eq(settings(case), source)
     end)
     local function with_extra_root(root: string, body: () -> ())
@@ -611,25 +704,10 @@ trust_level = "trusted"
                 cleanup(assert(bounds.id(clean.attempt_id)))
                 project_file(root, row.file)
                 local refused = attempt(case, {"-c", "true", row.sandbox}, {folder_trust = "ask"})
-                test.not_nil((tostring(refused.start_failure):find(PROJECT_HOOKS .. root .. "/" .. row.file, 1, true)), tostring(refused.start_failure))
+                test.contains(tostring(refused.start_failure), "A further writable folder holds agent configuration that cannot be approved: " .. root .. "/" .. row.file)
             end)
         end)
     end
-    test.it("refuses a person's window start in a folder with project configuration for agy as for codex", function()
-        for _, row in ipairs({{driver = "codex", file = ".codex/config.toml"}, {driver = "agy", file = ".agents/hooks.json"}}) do
-            local folder = native_fixture.fresh("project-config-" .. row.driver)
-            local path = assert(resources.directory(native_fixture.ROOT)) .. "/" .. folder
-            native_fixture.shell(quote.line({"mkdir", "-p", path .. "/.git"}))
-            project_file(path, row.file)
-            local person = funcs.new():with_actor(security.new_actor("folder-person", {definition_id = "bee.harness.app:app"}))
-                :with_scope(security.new_scope({assert(security.policy("bee.harness.launch:folder_consent_policy")),
-                    assert(security.policy("bee.security.approvals:approval_decide_policy"))}))
-            local raw, err = person:call("bee.tests.placement.native:folder_consent_probe",
-                {driver = row.driver, workspace_id = string.rep("a", 32), root_ref = native_fixture.ROOT, folder = folder})
-            test.is_nil(err)
-            test.eq(assert(bounds.object(raw)).refused, PROJECT_HOOKS .. row.file)
-        end
-    end)
     test.it("removes agy trust when the person revokes the folder consent", function()
         local case = folder_case("agy", "agy-revoked", true)
         local attempt_id = start(case, listed(case) .. " && exec sleep 30", {folder_trust = "ask"})

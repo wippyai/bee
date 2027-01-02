@@ -82,6 +82,13 @@ local function rebuilt(state: State)
     state.errors = {}
 end
 
+-- What each folder trust value does, said at the choice.
+local FOLDER_TRUST_ASK = " · the agent asks at every start, Bee remembers nothing"
+local FOLDER_TRUST_APPROVE = " · approve once in Needs you"
+local function trust_note(option: string, value: unknown): string
+    if option ~= "folder_trust" then return "" end
+    return value == "approved-workdir" and FOLDER_TRUST_APPROVE or FOLDER_TRUST_ASK
+end
 function M.rows(state: State): {Row}
     local form, draft = state.form, state.form.draft
     local rows: {Row} = {}
@@ -249,7 +256,8 @@ function M.rows(state: State): {Row}
                     end
                     local row: Row
                     if option.kind == "enum" then
-                        row = choice("option." .. option.name, declared.label .. ": " .. (option.value == nil and unset or tostring(option.value)) .. (note or ""),
+                        local does = declared.trusts and trust_note(option.name, option.value) or ""
+                        row = choice("option." .. option.name, declared.label .. ": " .. (option.value == nil and unset or tostring(option.value)) .. does .. (note or ""),
                             function(direction: integer): string? return refusal(editor.cycle_option(draft, option.name, direction)) end)
                     else
                         row = text("option." .. option.name, declared.label, option.value == nil and "" or tostring(option.value), option.max_bytes or 8192,

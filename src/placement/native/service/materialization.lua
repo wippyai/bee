@@ -373,6 +373,8 @@ function M.prepare(db: sql.DB, request: types.Spec, attempt_id: string, generati
         return refused(prepare_error or "workdir preparation failed")
     end
     local authority = request.authority_grant_id
+    -- Compares the folder's project configuration with the approved set.
+    local unapproved: (() -> string?)? = nil
     local consent: grants.Grant? = nil
     if authority and isolated and not guest_home then
         local parent, parent_error = grants.read(db, authority)
@@ -405,8 +407,19 @@ function M.prepare(db: sql.DB, request: types.Spec, attempt_id: string, generati
         if not executor then return refused(executor_error or "Folder trust executor unavailable") end
         local roots, roots_error = launch_environment.admitted_roots(request, executor, false)
         if not roots then return refused(roots_error or "Folder trust roots unavailable") end
-        local physical, trust_error = trust.admit(work_dir, roots, executor, mapping.repository_root == true, bounds.ids(mapping.project_config, true), extra_roots)
+        local physical, trust_error = trust.admit(work_dir, roots, executor, mapping.repository_root == true)
         if not physical then return refused(trust_error or "Folder trust scope refused") end
+        local granted = consent
+        local function check(): string?
+            local config, config_error = trust.project_config(executor, physical, bounds.ids(mapping.project_config, true), extra_roots,
+                profile_grants.approved_config(granted))
+            if not config then return config_error end
+            local change = config.changes[1]
+            return change and trust.refusal(change) or nil
+        end
+        local differs = check()
+        if differs then return refused(differs) end
+        unapproved = check
         trust_mapping, trusted_path, work_dir = mapping, physical, physical
         local flag = bounds.line(mapping.flag, 128)
         if flag then
@@ -446,6 +459,8 @@ function M.prepare(db: sql.DB, request: types.Spec, attempt_id: string, generati
             if not untrusted then return nil, untrusted_error or "Trust configuration refused", false end
             local lifetime_error = trust_lifetime.bind(db, attempt_id, consent, selected_home_path, mapping, untrusted)
             if lifetime_error then return nil, lifetime_error, false end
+            local differs = unapproved and unapproved()
+            if differs then return nil, differs, false end
             return trust_lifetime.publish(db, attempt_id, content, created_parents)
         end
         return homes.publish_configuration(selected_home_path, path, content, created_parents, true)

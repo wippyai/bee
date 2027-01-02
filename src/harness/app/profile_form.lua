@@ -21,7 +21,7 @@ local M = {}
 type Object = {[string]: unknown}
 -- A definition for a new profile, or a saved profile with its own.
 type Subject = {definition_ref: string?, title: string, saved_profile_id: string?, saved_profile_revision: integer?}
-type Option = {label: string, section: string, order: integer, group: string?, default: unknown, default_source: string?, value_schema: Object?}
+type Option = {label: string, section: string, order: integer, group: string?, default: unknown, default_source: string?, value_schema: Object?, trusts: boolean?}
 type TraitRow = {id: string, title: string, gated: boolean}
 -- The proposed name among the driver's taken ones, and the title it derives from.
 type Naming = {title: string?, taken: {string}, proposed: string}
@@ -236,7 +236,8 @@ function M.load(workspace: string, choice: Subject, duplicate: boolean, initial:
         local field = row.declaration
         if field.path then
             local label = bounds.line(field.label, 80) or name
-            metadata[name] = {label = label, section = bounds.member(field.section, {"basic", "advanced"}) or "advanced", order = bounds.count(field.order) or 0,
+            local trust = bounds.object(field.trust)
+            metadata[name] = {label = label, trusts = trust ~= nil and trust.unsupported ~= true, section = bounds.member(field.section, {"basic", "advanced"}) or "advanced", order = bounds.count(field.order) or 0,
                 group = bounds.line(field.group, 80), default = row.default, default_source = row.default_source, value_schema = bounds.object(field.value_schema)}
             if row.locked_reason then unsupported[#unsupported + 1] = label .. ": " .. row.locked_reason
             elseif row.allowed and name ~= "system_prompt_append" then

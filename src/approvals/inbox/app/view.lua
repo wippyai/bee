@@ -41,6 +41,27 @@ local function prompt_lines(prompt: string, width: integer, prefix: string?): {s
     until rest == ""
     return lines
 end
+local QUOTE = "│ "
+-- A file's lines cut by cells, each row marked, so wrapped content never reads
+-- as the card's own words.
+local function config_lines(rows: {review_lines.ConfigRow}, width: integer): {string}
+    local lines: {string} = {}
+    local room = math.floor(math.max(2, width - 2 - tty.text.width(QUOTE)))
+    for _, row in ipairs(rows) do
+        if not row.quoted then
+            for _, wrapped in ipairs(prompt_lines(row.text, width, "")) do lines[#lines + 1] = wrapped end
+        else
+            local rest = row.text
+            repeat
+                local part = tty.text.cut(rest, 0, room)
+                if part == "" and rest ~= "" then part = rest end
+                lines[#lines + 1] = QUOTE .. part
+                rest = rest:sub(#part + 1)
+            until rest == ""
+        end
+    end
+    return lines
+end
 local function state_label(row: model.Row, displays: {[string]: model.Display}?): string
     local history = model.history(row.view, displays)
     if history then return history end
@@ -122,6 +143,9 @@ local function draw_prompt(width: integer, height: integer, preferences: appeara
     for _, item in ipairs(group) do
         local card = review_lines.card(item, state.machines)
         local source: {string} = {}
+        -- Where the folder's configuration sits among the lines.
+        local config_at: integer? = nil
+        local config: {review_lines.ConfigRow}? = nil
         if card then
             for _, line in ipairs(card_lines(card)) do source[#source + 1] = line end
             source[#source + 1] = "From: " .. model.requester_name(item, state.requester_names, state.displays)
@@ -133,6 +157,7 @@ local function draw_prompt(width: integer, height: integer, preferences: appeara
             local summary = model.summary(item, 0, state.displays)
             source[#source + 1] = "Access: " .. (facts.access
                 or (summary.effect ~= "operation" and summary.effect ~= "attempt" and summary.effect or "This action"))
+            config, config_at = review_lines.folder_config(item), #source
             if facts.reason then source[#source + 1] = "Reason: " .. facts.reason end
             if facts.exposure and facts.exposure ~= "" then source[#source + 1] = facts.exposure end
             local command = item.proposal.payload.command
@@ -151,13 +176,16 @@ local function draw_prompt(width: integer, height: integer, preferences: appeara
         end
         local result = type(item.effect_result) == "table" and item.effect_result or (item.effect and item.effect.receipt)
         if type(result) == "table" and type(result.error) == "string" then source[#source + 1] = model.decision_line(item, state.displays, state) .. ": " .. wire.text(result.error, 2048) end
-        for _, line in ipairs(source) do
-            for _, wrapped in ipairs(prompt_lines(line, width, "")) do
-                if tty.text.width(wrapped) > width - 2 then readable = false end
-                lines[#lines + 1] = wrapped
+        local function add(wrapped: string)
+            if tty.text.width(wrapped) > width - 2 then readable = false end
+            lines[#lines + 1] = wrapped
+        end
+        for index, line in ipairs(source) do
+            for _, wrapped in ipairs(prompt_lines(line, width, "")) do add(wrapped) end
+            if config and index == config_at then
+                for _, wrapped in ipairs(config_lines(config, width)) do add(wrapped) end
             end
         end
-        lines[#lines + 1] = ""
     end
     local visible = math.floor(math.max(0, height - 6))
     local top = math.floor(math.max(0, math.min(offset, math.max(0, #lines - visible))))
@@ -192,6 +220,8 @@ function M.quick_decidable(row: model.Row?, displays: {[string]: model.Display}?
     if not row or row.state ~= "pending" then return false end
     if model.answered_where_asked(row.view, displays) then return false end
     if row.view.proposal.ref == model.ACTIVATION then return false end
+    -- A folder's own configuration is read on the card.
+    if review_lines.folder_config(row.view) then return false end
     -- Rows cut long lines, so broad authority is decided on the card.
     local broad = broad_authority.items(row.view.proposal.payload.broad)
     return broad ~= nil and #broad == 0
@@ -222,6 +252,7 @@ function M.draw(width: integer, height: integer, preferences: appearance.Prefere
         for _, value in ipairs(review_lines.payload_lines(open)) do lines[#lines + 1] = value end
         local wrapped: {string} = {}
         for _, value in ipairs(lines) do for _, row in ipairs(prompt_lines(value, width, "")) do wrapped[#wrapped + 1] = row end end
+        for _, row in ipairs(config_lines(review_lines.folder_config(open) or {}, width)) do wrapped[#wrapped + 1] = row end
         local visible = math.floor(math.max(1, height - 5))
         local top = math.floor(math.max(0, math.min(offset, math.max(0, #wrapped - visible))))
         for slot = 1, visible do if wrapped[top + slot] then frame.line(painter, slot + 2, wrapped[top + slot], painter.theme.text) end end

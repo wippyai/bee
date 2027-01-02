@@ -125,6 +125,10 @@ func newAgy(args []string, out io.Writer) *agy {
 		}
 	}
 	fmt.Fprintf(out, "folder trusted: %s\nbee tools allowed: %d\nstatus line: %t\n", trusted, allowed, a.status != "")
+	// The CLI loads a folder's project hooks once the folder is trusted.
+	if _, err := os.Stat(filepath.Join(a.cwd, ".agents", "hooks.json")); err == nil && trusted == "yes" {
+		fmt.Fprintln(out, "project hooks: .agents/hooks.json")
+	}
 	return a
 }
 

@@ -4,12 +4,13 @@ entries:
 - name: trust
   kind: library.lua
   source: file://trust.lua
-  modules: [exec, json, toml]
+  modules: [exec, hash, json, toml]
   imports:
     bounds: bee.drivers.values:bounds
     canonical: bee.drivers.values:canonical
     paths: bee.placement.profiles:paths
     quote: bee.drivers.binding:quote
+    utf8_text: bee.values:text
 - name: kernel
   kind: registry.entry
   meta:

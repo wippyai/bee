@@ -1564,26 +1564,13 @@ entries:
   modules: [process]
   meta: {type: test, suite: bee}
   imports: {test: 'wippy.test:test', completion: 'bee.tests.placement.native:completion'}
-- name: folder_consent_probe
-  kind: function.lua
-  source: file://folder_consent_probe.lua
-  method: probe
-  meta: {type: test_support}
-  security:
-    policies:
-    - bee.node.security:folder_read_policy
-    - bee.harness.launch:folder_consent_policy
-  imports:
-    bounds: bee.drivers.values:bounds
-    descriptors: bee.drivers.descriptor:descriptor
-    folder_consent: bee.harness.launch:folder_consent
-    resolution: bee.harness.launch:resolve
 - name: native_trust_cases
   kind: library.lua
   meta:
     type: test_support
   source: file://native_trust_cases.lua
   modules:
+  - hash
   - funcs
   - security
   - json

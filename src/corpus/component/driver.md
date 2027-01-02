@@ -49,12 +49,29 @@ carry `id`, `group`, `security_class`, `value_schema`, `default`, `support`, and
 constraints and imported configuration. The editor shows the effective default
 source, locks and typed structured controls.
 
-`folder_trust` defaults to `ask` and requires person consent. Claude and Codex
-materialize trust only in an isolated home; Muse adds `--trust-workspace` for the
+`folder_trust` defaults to `ask` and requires person consent. With `ask` the CLI
+asks in its own window at every start: Bee authors the CLI's settings anew for
+each launch and remembers nothing the CLI recorded. With `approved-workdir` the
+person approves the folder once in Needs you. Agy, Claude and Codex then receive
+the trust only in an isolated home; Muse receives `--trust-workspace` for the
 admitted run. Native placement resolves symlinks and rejects repository-root
-widening and project configuration outside the host ceiling. Agy, Grok and
-OpenCode declare trust unsupported. Docker trust is unavailable until its guest
-workdir can be bound to the approved canonical scope.
+widening. Grok, OpenCode and Pi offer no folder trust. Docker trust is
+unavailable until its guest workdir can be bound to the approved canonical scope.
+
+A folder can hold the CLI's own project configuration, which the driver names in
+`project_config`. Needs you shows each such file whole, and the grant records its
+path and SHA-256. Bee asks again when the present files differ from the recorded
+set, and the new approval revokes the earlier one, which stops agents running
+under it. A start that cannot ask is refused. Placement compares the files with
+the grant again before it writes the CLI's trust setting. A file that is a
+symbolic link or lies behind one, is not a regular file, cannot be read, is not
+UTF-8 text, or that takes the files together past 6144 bytes is refused. A file
+in a further writable root is refused: no approval covers it.
+
+The check covers the named files at agent start. Scripts their commands call are
+the folder's own files and are not part of it. A file created or changed while
+the agent runs is checked at the next start, and the CLI reads the files itself
+after Bee's comparison.
 
 The Harness catalog discovers `contract.binding` entries with `meta.type: harness.driver`.
 Each declares `driver_id`, `profiles_ref` and the four `bee.drivers:driver`

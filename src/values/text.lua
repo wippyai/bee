@@ -59,16 +59,32 @@ local INVISIBLE: {{integer}} = {{0x00AD, 0x00AD}, {0x034F, 0x034F}, {0x061C, 0x0
     {0x180B, 0x180F}, {0x200B, 0x200F}, {0x2028, 0x202E}, {0x2060, 0x206F}, {0x3164, 0x3164}, {0xFE00, 0xFE0F},
     {0xFEFF, 0xFEFF}, {0xFFA0, 0xFFA0}, {0xFFF0, 0xFFFB}, {0x1BCA0, 0x1BCA3}, {0x1D173, 0x1D17A}, {0xE0000, 0xE0FFF}}
 
-local function hidden(sequence: string): boolean
+local function codepoint(sequence: string): integer
     local lead = sequence:byte(1)
     local code = lead >= 0xF0 and lead - 0xF0 or lead >= 0xE0 and lead - 0xE0 or lead - 0xC0
     for index = 2, #sequence do code = code * 64 + sequence:byte(index) - 0x80 end
+    return code
+end
+local function hidden(sequence: string): boolean
+    local code = codepoint(sequence)
     for _, range in ipairs(INVISIBLE) do
         if code >= range[1] and code <= range[2] then return true end
     end
     return false
 end
 
+-- One line of a file as a person reads it before approving it: tabs widened,
+-- control and invisible characters spelled out.
+function M.spelled(line: string): string
+    local printable = line:gsub("\t", "    "):gsub("[%z\1-\31\127]", function(byte: string): string
+        return string.format("\\x%02X", byte:byte())
+    end)
+    return (printable:gsub("[\194-\244][\128-\191]+", function(sequence: string): string
+        local code = codepoint(sequence)
+        if code >= 0xA0 and not hidden(sequence) then return sequence end
+        return string.format("<U+%04X>", code)
+    end))
+end
 function M.visible(value: string): string
     return (value:gsub("[\194-\244][\128-\191]+", function(sequence: string): string
         return hidden(sequence) and "" or sequence

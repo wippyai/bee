@@ -105,6 +105,7 @@ entries:
   imports:
     glyphs: bee.ui:glyphs
     bounds: bee.drivers.values:bounds
+    text_values: bee.values:text
     wire: bee.approvals.inbox.app:wire
     titles: bee.app:titles
     broad: bee.approvals.types:broad

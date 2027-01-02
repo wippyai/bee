@@ -25,7 +25,7 @@ entries:
   source: file://window_trust_test.lua
   method: run
   meta: {type: test, suite: bee, timeout: 420s}
-  modules: [funcs, security, registry, process, channel, time, system, uuid, env, exec, events, json]
+  modules: [funcs, security, registry, process, channel, time, system, uuid, env, exec, events, json, hash]
   security:
     policies: [bee.tests.harness:apply_test_policy, bee.placement.native.security:placement_exec_policy, bee.node.security:workspace_folder_read_policy]
   imports:

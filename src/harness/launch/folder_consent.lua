@@ -43,7 +43,7 @@ function M.run(plan: resolution.Plan, workspace: string, root_ref: string, subpa
     if not native_executor then return executor_error end
     local project_config = bounds.ids(mapping.project_config, true)
     local physical, physical_error = trust.admit(root .. (subpath ~= "" and ("/" .. subpath) or ""), {root}, native_executor,
-        mapping.repository_root == true, project_config)
+        mapping.repository_root == true)
     if not physical then return physical_error end
     local reply, save_error = funcs.call("bee.harness.binding:call", {operation = "get", workspace_id = workspace, profile_id = plan.saved_profile_id})
     local answer = bounds.object(reply)
@@ -61,15 +61,29 @@ function M.run(plan: resolution.Plan, workspace: string, root_ref: string, subpa
     local existing, existing_error = profile_grants.folder(db, parent, physical, plan.choice.binding.binding_id)
     db:release()
     if existing_error then return existing_error end
-    if existing then return nil end
-    if not asks then return "Folder trust needs your approval, which this start cannot ask for" end
+    local config, config_error = trust.project_config(native_executor, physical, project_config, nil, profile_grants.approved_config(existing))
+    if not config then return config_error end
+    if existing and #config.changes == 0 then return nil end
+    if not asks then
+        if existing then return trust.refusal(config.changes[1]) end
+        return "Folder trust needs your approval, which this start cannot ask for. Start it from Agents to review it, or set the profile's folder trust to ask"
+    end
     local target: Object = {parent_grant_id = parent_id, canonical_workdir = physical, driver_binding_ref = plan.choice.binding.binding_id, folder_trust = "approved-workdir",
         access_summary = "Start the agent in this folder without its trust question"}
+    -- The card shows this content, and the approval grants exactly it.
+    local files: {Object} = {}
+    for _, file in ipairs(config.files) do files[#files + 1] = {path = file.path, content = file.content} end
+    if #files > 0 then target.project_config = files end
+    if existing then
+        local differences: {Object} = {}
+        for _, change in ipairs(config.changes) do differences[#differences + 1] = {path = change.path, change = change.change} end
+        target.project_config_changes = differences
+    end
     local view, wait_error = ask.person(invoke, ask.changes, {contract_version = 2, workspace_id = workspace,
         idempotency_key = "folder-consent:" .. assert(uuid.v7()), request_kind = "permission", policy = "configuration-setup",
         presentation = "inbox", proposal = {kind = "operation", ref = profile_grants.FOLDER_TRUST, revision = "1", payload = target},
         prompt = {text = M.prompt(plan.choice.binding.driver_id, saved_name, physical)}})
     if not view then return wait_error end
-    return view.decision ~= "approved" and "Folder trust was not approved" or nil
+    return view.decision ~= "approved" and "Folder trust was not approved. Start it again to be asked, or set the profile's folder trust to ask" or nil
 end
 return M

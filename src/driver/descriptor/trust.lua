@@ -5,57 +5,146 @@ local canonical = require("canonical")
 local paths = require("paths")
 local exec = require("exec")
 local quote = require("quote")
+local hash = require("hash")
+local utf8_text = require("utf8_text")
 local M = {}
 type Object = {[string]: unknown}
-local PROJECT_CONFIG = "Folder trust would activate project configuration outside the host ceiling: "
--- The first project file root holds, or "".
-local function project_file(executor_ref: string, root: string, project_config: {string}): (string?, string?)
+local ASK = "set the profile's folder trust to ask"
+-- The most project configuration a person can be shown for one approval,
+-- measured as the request records it.
+M.MAX_PROJECT_CONFIG_BYTES = 6144
+type ConfigFile = {root: string?, path: string, sha256: string, content: string}
+type Approved = {root: string?, path: string, sha256: string}
+type ConfigChange = {root: string?, path: string, change: "added" | "changed" | "removed"}
+type ProjectConfig = {files: {ConfigFile}, changes: {ConfigChange}}
+local function output_of(executor_ref: string, argv: {string}, limit: integer): (string?, string?)
     local executor, executor_error = exec.get(executor_ref)
     if not executor then return nil, tostring(executor_error) end
-    local argv = {"sh", "-c", 'root="$1"; shift; for path do if [ -e "$root/$path" ]; then printf "%s" "$path"; exit 0; fi; done', "bee-trust-config", root}
-    for _, path in ipairs(project_config) do argv[#argv + 1] = path end
     local proc, command_error = executor:exec(quote.line(argv))
     if not proc then executor:release(); return nil, tostring(command_error) end
     local output = proc:stdout_stream()
     local started, start_error = proc:start()
     if not started then executor:release(); return nil, tostring(start_error) end
-    local found, read_error = output:read(8194)
+    local chunks: {string} = {}
+    local size = 0
+    local failed: string? = nil
+    while size <= limit do
+        local chunk, read_error = output:read(limit + 1)
+        if read_error and tostring(read_error) ~= "EOF" then failed = tostring(read_error); break end
+        if type(chunk) ~= "string" or chunk == "" then break end
+        chunks[#chunks + 1] = chunk
+        size = size + #chunk
+    end
     output:close()
     local code, wait_error = proc:wait()
     executor:release()
-    if read_error and tostring(read_error) ~= "EOF" then return nil, "Cannot inspect project configuration trust" end
-    if found == nil then found = "" end
-    if code ~= 0 or wait_error or type(found) ~= "string" then return nil, "Cannot inspect project configuration trust" end
-    return found, nil
+    if failed or code ~= 0 or wait_error then return nil, failed or tostring(wait_error or code) end
+    return table.concat(chunks), nil
 end
--- Further writable roots passed to the driver.
-function M.admit(workdir: string, roots: {string}, executor_ref: string, repository_root: boolean, project_config: {string}?, extra_roots: {string}?): (string?, string?)
+-- Prints nothing for an absent file, else one letter: L a symbolic link on the
+-- path, N not a regular file, U unreadable, F followed by the content.
+local PROBE = [[root=$1 name=$2 limit=$3
+IFS=/; set -f
+p=$root link=
+for part in $name; do
+  if [ -d "$p" ] && [ ! -x "$p" ]; then printf U; exit 0; fi
+  p=$p/$part
+  if [ -z "$link" ] && [ -L "$p" ]; then link=${p#"$root/"}; fi
+done
+[ -e "$p" ] || [ -L "$p" ] || exit 0
+if [ -n "$link" ]; then printf 'L%s' "$link"; exit 0; fi
+[ -f "$p" ] || { printf N; exit 0; }
+[ -r "$p" ] || { printf U; exit 0; }
+printf F; exec head -c "$limit" -- "$p"]]
+local function label(item: {root: string?, path: string}): string
+    local root = item.root
+    return root and (root .. "/" .. item.path) or item.path
+end
+local function unshowable(name: string, reason: string): string
+    return "Folder trust cannot cover " .. name .. ": " .. reason .. ". Replace it with a regular readable text file, or " .. ASK
+end
+local function too_large(): string
+    return "The folder's agent configuration is more than Needs you can show for approval (" .. tostring(M.MAX_PROJECT_CONFIG_BYTES)
+        .. " bytes). Make it smaller, or " .. ASK
+end
+local function read_config(executor_ref: string, root: string, path: string, named: string): (string?, string?)
+    local limit = M.MAX_PROJECT_CONFIG_BYTES + 1
+    local output, err = output_of(executor_ref, {"sh", "-c", PROBE, "bee-trust-config", root, path, tostring(limit)}, limit + 4096)
+    if not output then return nil, "Cannot inspect " .. named .. " for folder trust: " .. tostring(err) .. ". Try again, or " .. ASK end
+    if output == "" then return nil, nil end
+    local kind, rest = output:sub(1, 1), output:sub(2)
+    if kind == "F" then
+        if #rest > M.MAX_PROJECT_CONFIG_BYTES then return nil, too_large() end
+        if rest:find("\0", 1, true) or utf8_text.valid(rest) ~= rest then return nil, unshowable(named, "it is not UTF-8 text") end
+        return rest, nil
+    end
+    if kind == "L" then return nil, unshowable(named, (rest == path and "it" or rest) .. " is a symbolic link") end
+    if kind == "N" then return nil, unshowable(named, "it is not a regular file") end
+    return nil, unshowable(named, "it cannot be read")
+end
+-- How the present files differ from the approved set.
+local function changes(approved: {Approved}, files: {ConfigFile}): {ConfigChange}
+    local before: {[string]: string} = {}
+    for _, item in ipairs(approved) do before[label(item)] = item.sha256 end
+    local result: {ConfigChange} = {}
+    local present: {[string]: boolean} = {}
+    for _, file in ipairs(files) do
+        local name = label(file)
+        present[name] = true
+        if before[name] ~= file.sha256 then
+            result[#result + 1] = {root = file.root, path = file.path, change = before[name] and "changed" or "added"}
+        end
+    end
+    for _, item in ipairs(approved) do
+        if not present[label(item)] then result[#result + 1] = {root = item.root, path = item.path, change = "removed"} end
+    end
+    return result
+end
+-- The project configuration trust in folder and the further writable roots
+-- activates, and its differences from the approved set; none means equal.
+function M.project_config(executor_ref: string, folder: string, names: {string}?, extra_roots: {string}?, approved: {Approved}): (ProjectConfig?, string?)
+    local files: {ConfigFile} = {}
+    local size = 0
+    local function inspect(root: string, further: string?): string?
+        for _, path in ipairs(names or {}) do
+            local named = label({root = further, path = path})
+            local content, err = read_config(executor_ref, root, path, named)
+            if err then return err end
+            if content then
+                local encoded = canonical.encode(content)
+                local digest = hash.sha256(content)
+                if not encoded or not digest then return "Cannot measure " .. named .. " for folder trust. Try again, or " .. ASK end
+                size = size + #encoded
+                if size > M.MAX_PROJECT_CONFIG_BYTES then return too_large() end
+                files[#files + 1] = {root = further, path = path, sha256 = digest, content = content}
+            end
+        end
+        return nil
+    end
+    local err = inspect(folder, nil)
+    for _, root in ipairs(extra_roots or {}) do err = err or inspect(root, root) end
+    if err then return nil, err end
+    return {files = files, changes = changes(approved, files)}, nil
+end
+-- Why a start is refused for one difference from the approved set.
+function M.refusal(change: ConfigChange): string
+    if change.root then
+        return "A further writable folder holds agent configuration that cannot be approved: " .. label(change)
+            .. ". Remove that file, or " .. ASK
+    end
+    return "the folder's agent configuration changed since you approved it: " .. change.path
+        .. ". Start it from Agents to review it again, or " .. ASK
+end
+function M.admit(workdir: string, roots: {string}, executor_ref: string, repository_root: boolean): (string?, string?)
     local physical, err = paths.admit(workdir, roots, executor_ref)
     if not physical then return nil, err end
     if repository_root then
-        local executor, executor_error = exec.get(executor_ref)
-        if not executor then return nil, tostring(executor_error) end
         local command = 'p="$1"; while :; do if [ -e "$p/.git" ]; then printf "%s" "$p"; exit 0; fi; [ "$p" = / ] && exit 0; p=${p%/*}; [ -n "$p" ] || p=/; done'
-        local proc, command_error = executor:exec(quote.line({"sh", "-c", command, "bee-trust-root", physical}))
-        if not proc then executor:release(); return nil, tostring(command_error) end
-        local output = proc:stdout_stream()
-        local started, start_error = proc:start()
-        if not started then executor:release(); return nil, tostring(start_error) end
-        local root = output:read(8194)
-        output:close()
-        local code, wait_error = proc:wait()
-        executor:release()
-        if code ~= 0 or wait_error or type(root) ~= "string" then return nil, "Cannot establish folder trust scope" end
-        if root ~= "" and root ~= physical then return nil, "CLI folder trust would widen to repository root outside approved workdir: " .. root end
-    end
-    if project_config and #project_config > 0 then
-        local found, inspect_error = project_file(executor_ref, physical, project_config)
-        if not found then return nil, inspect_error end
-        if found ~= "" then return nil, PROJECT_CONFIG .. found end
-        for _, root in ipairs(extra_roots or {}) do
-            found, inspect_error = project_file(executor_ref, root, project_config)
-            if not found then return nil, inspect_error end
-            if found ~= "" then return nil, PROJECT_CONFIG .. root .. "/" .. found end
+        local root = output_of(executor_ref, {"sh", "-c", command, "bee-trust-root", physical}, 8192)
+        if not root then return nil, "Cannot establish folder trust scope. Try again, or " .. ASK end
+        if root ~= "" and root ~= physical then
+            return nil, "CLI folder trust would widen to repository root outside approved workdir: " .. root
+                .. ". Start the agent in that folder, or " .. ASK
         end
     end
     return physical, nil

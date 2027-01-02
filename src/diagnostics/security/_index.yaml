@@ -4,7 +4,7 @@ entries:
 - name: ring
   kind: security.policy
   meta:
-    comment: The record and read functions open the folder of raw failure causes; no other policy opens it
+    comment: The record, read and count functions open the folder of raw failure causes; no other policy opens it
   policy:
     actions: [fs.get]
     resources: [bee:diagnostics_files]

@@ -35,8 +35,7 @@ local function placed(catalog: {Descriptor}?, location: string): {{menu: Placeme
     return groups
 end
 
--- failures offers Recent failures on the node's own shell.
-function M.items(catalog: {Descriptor}?, failures: boolean?): {Item}
+function M.items(catalog: {Descriptor}?): {Item}
     local items: {Item} = {}
     local seen: {[string]: boolean} = {}
     for _, group in ipairs(placed(catalog, "start")) do
@@ -47,7 +46,6 @@ function M.items(catalog: {Descriptor}?, failures: boolean?): {Item}
             end
         end
     end
-    if failures then items[#items + 1] = {label = "Recent failures", action = "failures", enabled = true, group = true} end
     items[#items + 1] = {label = "Bees", shortcut = "F3", action = "workspaces", enabled = true, group = true}
     items[#items + 1] = {label = "Exit", shortcut = "Ctrl+Q", action = "quit", enabled = true, group = true}
     return items
@@ -66,10 +64,12 @@ function M.destinations(desktops: {{id: string, title: string}}, current: string
     end
     return found
 end
+-- failures offers Recent failures on the desktop menu of the node's own shell.
 function M.entries(state: State, scene: model.Scene, catalog: {Descriptor}?, destinations: {Destination}?, failures: boolean?): {Item}
     if state.kind == "window" then
         local moves: {Item} = {}
-        for _, destination in ipairs(destinations or {}) do
+        -- The shell's own window stays on the display that draws it.
+        for _, destination in ipairs(state.target ~= model.FAILURES and destinations or {}) do
             moves[#moves + 1] = {label = destination.title, action = "move:" .. destination.id, enabled = true}
         end
         for _, win in ipairs(scene.windows) do
@@ -102,13 +102,14 @@ function M.entries(state: State, scene: model.Scene, catalog: {Descriptor}?, des
         for _, group in ipairs(placed(catalog, "desktop")) do
             for _, item in ipairs(group.items) do items[#items + 1] = item end
         end
+        if failures then items[#items + 1] = {label = "Recent failures", action = "failures", enabled = true} end
         items[#items + 1] = {label = "New desktop", action = "new_desktop", enabled = true, group = #items > 0}
         items[#items + 1] = {label = "Bees…", shortcut = "F3", action = "workspaces", enabled = true}
         items[#items + 1] = {label = "Restore windows", action = "restore_all", enabled = #scene.windows > 0, group = true}
         items[#items + 1] = {label = "Reload desktop", shortcut = "F12", action = "rejoin", enabled = true}
         return items
     end
-    local items = M.items(catalog, failures)
+    local items = M.items(catalog)
     for _, index in ipairs(state.path or {}) do
         local item = items[index]
         if item and item.children then items = item.children else break end

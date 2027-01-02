@@ -5,6 +5,7 @@ package ui
 
 import (
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -290,26 +291,52 @@ func Dialogs(s term.Snapshot) []Dialog {
 	return found
 }
 
-// Failures is the Recent failures panel.
+// FailuresTitle is the title of the shell's window of kept failures.
+const FailuresTitle = "Recent failures"
+
+// Failures is what the Recent failures window shows.
 type Failures struct {
 	Count int
 	Lines []string
 }
 
-// RecentFailures reads the panel when it covers the desktop.
+var kept = regexp.MustCompile(`^RECENT FAILURES\s+(\d+) kept$`)
+
+// RecentFailures reads the Recent failures window once it holds the node's
+// answer.
 func RecentFailures(s term.Snapshot) (Failures, bool) {
 	var f Failures
-	head := strings.TrimSpace(s.Row(1))
-	if !strings.HasPrefix(head, "RECENT FAILURES") {
+	w, ok := Find(s, FailuresTitle)
+	if !ok {
 		return f, false
 	}
-	f.Count, _ = strconv.Atoi(strings.TrimSpace(strings.TrimPrefix(head, "RECENT FAILURES")))
-	for y := 2; y < s.Rows; y++ {
-		if line := strings.TrimSpace(s.Row(y)); line != "" {
+	rows := strings.Split(w.Body(s), "\n")
+	head := kept.FindStringSubmatch(strings.TrimSpace(rows[0]))
+	if head == nil {
+		return f, false
+	}
+	f.Count, _ = strconv.Atoi(head[1])
+	// The last row is the footer.
+	for _, row := range rows[1 : len(rows)-1] {
+		if line := strings.TrimSpace(row); line != "" {
 			f.Lines = append(f.Lines, line)
 		}
 	}
 	return f, true
+}
+
+// Background is a cell of the desktop that no window covers.
+func Background(s term.Snapshot) (term.Point, bool) {
+	windows := Windows(s)
+	for y := s.Rows - 1; y > 0; y-- {
+		for x := s.Cols - 1; x >= 0; x-- {
+			at := term.Point{X: x, Y: y}
+			if !slices.ContainsFunc(windows, func(w Window) bool { return w.Rect.Contains(at) }) {
+				return at, true
+			}
+		}
+	}
+	return term.Point{}, false
 }
 
 // Flow is the screen's text with rows joined, for prose the terminal wraps.

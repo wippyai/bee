@@ -8,6 +8,7 @@ local protocol = require("protocol")
 local sql = require("sql")
 local json = require("json")
 local bounds = require("bounds")
+local funcs = require("funcs")
 local function call(operation: string, request: {[string]: unknown}): {[string]: unknown}
     local reply = assert(protocol.call(assert(system.node.id()), "node." .. operation, request, "60s"))
     assert(reply.ok, reply.error)
@@ -98,6 +99,44 @@ local function define_tests()
             end
             view:close()
             db:release()
+            call("leave", {})
+            process.unlisten(events)
+            if not ok then error(tostring(failure)) end
+        end)
+    end)
+    test.describe("Processes recent failures", function()
+        local SENTINEL = "sk-bee-sentinel-processes-5be0"
+        test.it("shows a count and asks the node to open them on its own display only", function()
+            local events = assert(process.listen(client.EVENTS, {message = true}))
+            local recorded = assert(funcs.call("bee.diagnostics:record", {kind = "attempt", id = "processes-one", stage = "raise",
+                label = "Label " .. SENTINEL, reason = "Reason " .. SENTINEL, cause = "cause " .. SENTINEL}))
+            test.eq(assert(bounds.object(recorded)).ok, true)
+            local state = assert(client.state(call("watch", {failures = true})))
+            local manager = call("open", {app = "bee.apps.processes.app:app", desktop = state.desktop})
+            local id = tostring(manager.id)
+            local view = assert(tty.attach(tostring(call("attach", {id = id}).ref)))
+            local ok, failure = pcall(function()
+                assert(view:resize(100, 30))
+                local shown = await(view, function(text) return text:match("Recent failures %(%d+%)") ~= nil end)
+                test.is_true(tonumber(shown:match("Recent failures %((%d+)%)")) >= 1)
+                test.is_nil((shown:find(SENTINEL, 1, true)))
+                key(view, "runes", "f")
+                while true do
+                    local message = assert((events:receive()))
+                    local data = bounds.object(message:payload():data())
+                    if data and data.kind == "failures" then
+                        test.eq(data.display, tostring(process.pid()))
+                        test.is_nil((tostring(json.encode(data)):find(SENTINEL, 1, true)))
+                        break
+                    end
+                end
+                call("watch", {desktop = state.desktop})
+                shown = await(view, function(text) return text:find("shown on the node's own display", 1, true) ~= nil end)
+                test.is_nil((shown:find("Recent failures %(")))
+                test.is_nil((shown:find(SENTINEL, 1, true)))
+            end)
+            call("close", {id = id, force = true})
+            view:close()
             call("leave", {})
             process.unlisten(events)
             if not ok then error(tostring(failure)) end

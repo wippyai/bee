@@ -13,7 +13,6 @@ local copy = require("copy")
 local bar = require("bar")
 local window_chrome = require("window_chrome")
 local workspace_menu = require("workspace_menu")
-local failures = require("failures")
 type Text = {cut: (string, integer, integer) -> string, plain: (string) -> string, width: (string) -> integer}
 local text = tty.text
 type Cursor = {x: integer, y: integer, visible: boolean}
@@ -28,7 +27,7 @@ local function styled(style: string, text: string): string return style .. text 
 type Overlays = {reviews: {[string]: {title: string, approval_id: string}}?, alert: Alert?, alert_popup: boolean?, start: menu.State?, catalog: {menu.Descriptor}?, destinations: {menu.Destination}?, editor: title_editor.State?,
     modal: dialog.State?, copy: copy.Overlay?, workspaces: workspace_menu.Menu?,
     -- Set by the node's own shell.
-    own: boolean?, failed: boolean?, failures: failures.Panel?}
+    own: boolean?, failed: boolean?}
 
 function M.draw(scene: model.Scene, order: {string}, contents: {[string]: Content},
     capture: layout.Capture?, preview: model.Rect?, status: string, label: string,
@@ -121,11 +120,6 @@ function M.draw(scene: model.Scene, order: {string}, contents: {[string]: Conten
     end
     if workspaces then
         workspace_menu.draw(canvas, width, height, prefs, workspaces)
-        cursor.visible = false
-    end
-    local panel = overlays.failures
-    if panel and overlays.own then
-        failures.draw(painter, width, height, panel)
         cursor.visible = false
     end
     if editor then cursor = title_editor.draw(canvas, editor, width, height, prefs) end

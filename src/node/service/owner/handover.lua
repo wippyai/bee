@@ -19,7 +19,7 @@ type Instance = {review: client.Review?, id: string, app: string, title: string,
 type SavedInstance = {review: client.Review?, id: string, app: string, title: string, desktop: string, workspace: string, handle: string, pid: string, terminal: boolean,
     execution_id: string, token: string, negotiate: boolean, closing: string?, dialog: Dialog?, args: {[string]: unknown}, resume_schema: string,
     singleton: boolean, revision: string?, definition: string?, update_target: string?, relaunch: boolean?, alias: AppAlias?, request: Request?}
-type SavedWatcher = {pid: string, desktop: string, sizes: client.WindowSizes?}
+type SavedWatcher = {pid: string, desktop: string, sizes: client.WindowSizes?, failures: boolean?}
 type UpdateProblem = {app: string, definition: string?, reason: string}
 type Saved = {instances: {SavedInstance}, watchers: {SavedWatcher}, revision: integer, alerts: {client.Alert}, update_problems: {[string]: UpdateProblem}}
 local function words(app_args: {[string]: unknown}): {string}

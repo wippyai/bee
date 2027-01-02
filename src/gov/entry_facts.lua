@@ -139,7 +139,7 @@ end
 
 -- The service list reads the supervisor, holding raw error text.
 local DIAGNOSTIC_ACTIONS = {"bee.diagnostics.read", "bee.diagnostics.record", "bee.processes.services"}
-local DIAGNOSTIC_RESOURCES = {"bee.diagnostics:recent", "bee.diagnostics:record", "bee:diagnostics_files",
+local DIAGNOSTIC_RESOURCES = {"bee.diagnostics:recent", "bee.diagnostics:record", "bee.diagnostics:count", "bee:diagnostics_files",
     "bee.apps.processes:services"}
 
 -- Failure-cause authority belongs to the person's shell; content naming it is

@@ -22,6 +22,16 @@ entries:
     actions: [system.read, funcs.call, bee.processes.services]
     resources: '*'
     effect: allow
+- name: failure_count
+  kind: security.policy.expr
+  meta:
+    comment: Processes reads how many failures the node keeps, never their text
+  policy:
+    expression: (action == "funcs.call" && resource == "bee.diagnostics:count") || (action == "bee.diagnostics.count" && resource
+      == "bee:diagnostics_files")
+    actions: [funcs.call, bee.diagnostics.count]
+    resources: '*'
+    effect: allow
 - name: service_states
   kind: security.policy
   meta:

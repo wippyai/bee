@@ -23,7 +23,7 @@ type Launch = part_handover.Launch
 type SavedWindow = part_handover.SavedWindow
 type Saved = part_handover.Saved
 type Jobs = {attach_job: (string, string) -> Result, call_job: (string, {[string]: unknown}) -> Result,
-    watch_job: (string, string, integer, client.WindowSizes, boolean?) -> Result}
+    watch_job: (string, string, integer, client.WindowSizes, boolean?, boolean?) -> Result}
 type DesktopReview = {id: string, approval_id: string, node: string}
 type Served = {check: membership.Check, serving: boolean}
 -- themed: appearance known; catalog_problem: stale app list; pending_launch:
@@ -54,7 +54,8 @@ type State = {
     capture: layout.Capture?, preview: model.Rect?, tab_hits: {render.TabHit}, stopped: string?,
     results: channel.Channel<Result>, served: channel.Channel<Served>, hive: membership.Membership, jobs: Jobs,
     revision: integer, synced: boolean, pending: {client.Event}, pending_from: {string},
-    -- own: the node's own shell; failed: an unseen service failure.
+    -- own: the node's own shell; failed: an unseen failure; failures: the
+    -- content of the Recent failures window.
     own: boolean, failed: boolean, failures: failures.Panel?,
     generation: integer, welcomed: boolean, notice: string?, noticed: boolean, reported: string,
 }
@@ -95,6 +96,11 @@ function M.new(target: string, saved: Saved?, launch: Launch?, surface: tty.Surf
                 M.refresh(state, item.id)
             else
                 state.status = "A window was lost across the upgrade: " .. tostring(err)
+            end
+        end
+        for _, scene in pairs(state.scenes) do
+            for _, win in ipairs(scene.windows) do
+                if win.id == model.FAILURES then state.failures = failures.new() end
             end
         end
     end
@@ -241,12 +247,47 @@ function M.window_sizes(width: integer, height: integer): client.WindowSizes
     return {window = {width = window.width, height = window.height}, pane = {width = pane.width, height = pane.height}}
 end
 
--- The showing display sizes each app.
+-- Opens the Recent failures window on this desktop, or brings it forward.
+function M.open_failures(state: State)
+    local current = M.scene(state)
+    for _, win in ipairs(current.windows) do
+        if win.id == model.FAILURES then
+            if win.mode == "collapsed" then M.set_scene(state, model.restore(current, win.id)) end
+            M.focus(state, win.id)
+            return
+        end
+    end
+    M.forget(state, model.FAILURES)
+    state.failures = state.failures or failures.new()
+    M.set_scene(state, model.add(M.scene(state), model.FAILURES, model.FAILURES, failures.TITLE))
+    local list = M.order(state)
+    list[#list + 1] = model.FAILURES
+end
+
+function M.close_failures(state: State)
+    M.forget(state, model.FAILURES)
+    state.failures = nil
+end
+
+-- Whether the window's content is on screen.
+function M.reads_failures(state: State): boolean
+    if not state.failures or not M.shows_failures(state) then return false end
+    for _, win in ipairs(model.visible(M.scene(state))) do
+        if win.id == model.FAILURES then return win.mode ~= "collapsed" end
+    end
+    return false
+end
+
+-- The showing display sizes each app and draws its own window.
 function M.fit(state: State)
     local current = M.scene(state)
     for _, win in ipairs(model.visible(current)) do
         local view = state.views[win.id]
-        if view and win.mode ~= "collapsed" then
+        local panel = state.failures
+        if win.id == model.FAILURES and panel and win.mode ~= "collapsed" and M.shows_failures(state) then
+            local width, height = content_size(current, win)
+            state.contents[win.id] = {rows = failures.draw(width, height, state.preferences, panel).rows}
+        elseif view and win.mode ~= "collapsed" then
             local width, height = content_size(current, win)
             local size = tostring(width) .. "x" .. tostring(height)
             if state.sizes[win.id] ~= size then
@@ -292,6 +333,15 @@ function M.adopt(state: State, id: string, title: string, view: tty.Viewport)
         M.set_scene(state, model.toggle_fullscreen(M.scene(state), id))
     end
     M.refresh(state, id)
+end
+
+-- The size of the content of window id, when it shows any.
+function M.body_size(state: State, id: string): (integer?, integer?)
+    local current = M.scene(state)
+    for _, win in ipairs(current.windows) do
+        if win.id == id then return content_size(current, win) end
+    end
+    return nil, nil
 end
 
 function M.drags(state: State, id: string): boolean

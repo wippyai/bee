@@ -178,6 +178,10 @@ entries:
     failures: bee.shell:failures
     render: bee.shell:render
     appearance: bee.ui:appearance
+    layout: bee.shell:layout
+    display_state: bee.shell.display:state
+    actions: bee.shell.display:actions
+    input: bee.shell.display:input
 - name: failures_test_policy
   kind: security.policy.expr
   meta: {type: test_support}

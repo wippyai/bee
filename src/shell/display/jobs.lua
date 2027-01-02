@@ -50,8 +50,9 @@ function M.new(current_target: () -> string, results: channel.Channel<Result>)
     end
 
     -- Watches once the owner serves, reporting "away" otherwise; strict requires the
-    -- exact desktop.
-    local function watch_job(node: string, requested: string, stamp: integer, sizes: client.WindowSizes, strict: boolean?): Result
+    -- exact desktop. failures: this display shows the node's kept failures.
+    local function watch_job(node: string, requested: string, stamp: integer, sizes: client.WindowSizes, strict: boolean?,
+        failures: boolean?): Result
         local holder = process.registry.lookup(client.DIRECTORY .. node, process.registry.EVENTUAL, {timeout = client.TIMEOUT})
         if not holder then seam.call("bee.shell.jobs.away"); return {kind = "away", desktop = requested} end
         local bound: channel.Channel<Binding> = channel.new(1)
@@ -62,6 +63,7 @@ function M.new(current_target: () -> string, results: channel.Channel<Result>)
         local args: {[string]: unknown} = {sizes = sizes}
         if requested ~= "" then args.desktop = requested end
         if strict then args.strict = true end
+        if failures then args.failures = true end
         local value, watch_error = client.call(node, "watch", args)
         if not value then
             if not client.serving(node) then return {kind = "away", desktop = requested} end

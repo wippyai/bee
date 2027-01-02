@@ -93,11 +93,19 @@ local function run(options: unknown)
                     assert(view:send({type = "key", key = name, key_type = name, action = "press"}))
                 end
                 shows("Desktop ")
-                shows("Recent failures")
-                key("end")
-                key("up")
-                key("up")
-                key("enter")
+                local function click(button: string, x: integer, y: integer)
+                    assert(view:send({type = "mouse", x = x, y = y, button = button, action = "press"}))
+                end
+                -- The desktop menu of the node's own shell lists the window.
+                key("esc")
+                click("right", 100, 30)
+                shows("Restore windows")
+                local rows = assert(view:snapshot()).rows
+                for y, row in ipairs(rows) do
+                    local plain = tty.text.plain(row)
+                    local at = plain:find("Recent failures", 1, true)
+                    if at then click("left", tty.text.width(plain:sub(1, at - 1)) + 1, y); break end
+                end
                 shows("Kept Across Restart")
                 key("down")
                 shows("refused boot-kept-cause")

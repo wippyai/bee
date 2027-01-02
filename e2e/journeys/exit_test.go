@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/wippyai/bee/e2e/stub"
-	"github.com/wippyai/bee/e2e/term"
 	"github.com/wippyai/bee/e2e/ui"
 )
 
@@ -44,16 +43,13 @@ func TestAgentExit(t *testing.T) {
 	// An agent that ends is no failure of a service or a start: Bee keeps no
 	// entry for it.
 	j.run.Record.Phase("failures")
-	listed := j.do(t, d, "Recent failures opens", choose(t, d, "Recent failures"), term.Where("the panel", func(s term.Snapshot) bool {
-		_, open := ui.RecentFailures(s)
-		return open
-	}))
+	listed := j.openFailures(t, d)
 	var kept error
 	if failures, _ := ui.RecentFailures(listed); failures.Count != 0 {
 		kept = fmt.Errorf("Recent failures holds %d entries", failures.Count)
 	}
 	j.check(t, d, "Recent failures has no entry", listed, kept)
-	j.do(t, d, "Esc closes the panel", key(d, "esc"), ui.WindowShows("Agents", "SESSIONS"))
+	j.do(t, d, "Esc closes the window", key(d, "esc"), ui.WindowShows("Agents", "SESSIONS"))
 
 	j.run.Record.Phase("again")
 	j.call(t, d, client, "session_send", map[string]any{"session": session, "input": "after the exit", "operation_key": "again"})

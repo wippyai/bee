@@ -366,6 +366,14 @@ entries:
     actions: [bee.hive.call.node.list, bee.hive.call.node.stats, bee.hive.call.node.close]
     resources: '*'
     effect: allow
+- name: failures_operation
+  kind: security.policy
+  meta:
+    comment: Asks whether the display showing an app is one that shows the node's kept failures, and opens them there
+  policy:
+    actions: [bee.hive.call.node.failures]
+    resources: '*'
+    effect: allow
 - name: state_operation
   kind: security.policy
   meta:

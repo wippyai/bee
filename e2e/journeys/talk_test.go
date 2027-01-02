@@ -125,7 +125,8 @@ func TestAgentsTalk(t *testing.T) {
 	row := j.see(t, d, "the row shows the failure", ui.RowShows("Agents", "✗"))
 	j.expect(t, "the row names the folder by its path", row, inPersonTerms(row))
 	j.closeWindow(t, d)
-	listed := j.do(t, d, "Recent failures lists it", choose(t, d, "Recent failures"), term.Where("the failure entry", func(s term.Snapshot) bool {
+	j.openFailures(t, d)
+	listed := j.see(t, d, "Recent failures lists it", term.Where("the failure entry", func(s term.Snapshot) bool {
 		failures, open := ui.RecentFailures(s)
 		return open && failures.Count > 0 && strings.Contains(strings.Join(failures.Lines, " "), "nowhere")
 	}))

@@ -6,7 +6,7 @@ entries:
   source: file://app_test.lua
   method: run
   meta: {type: test, suite: bee}
-  modules: [system, tty, channel, process, sql, json]
+  modules: [system, tty, channel, process, sql, json, funcs]
   imports:
     test: wippy.test:test
     client: bee.node:client

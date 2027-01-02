@@ -20,6 +20,7 @@ entries:
   - process
   - channel
   - time
+  - funcs
   imports:
     frame: bee.ui:frame
     appearance: bee.ui:appearance
@@ -30,6 +31,7 @@ entries:
     history_values: bee.apps.processes.app:history
     hive: bee.apps.processes.app:hive
     application: bee.app:client
+    bounds: bee.drivers.values:bounds
     confirmation: bee.approvals.app:confirmation
   security:
     policies:
@@ -39,6 +41,8 @@ entries:
     - bee.security.approvals:confirmation_client
     - bee.security.approvals:confirmation_authority
     - bee.apps.processes:observe
+    - bee.apps.processes:failure_count
+    - bee.node.security:failures_operation
     - bee.apps.processes:service_titles
 - name: view
   kind: library.lua

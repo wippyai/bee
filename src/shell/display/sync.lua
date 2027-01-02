@@ -21,6 +21,8 @@ local function node_event(state: State, event: client.Event)
         if event.attention then state.attention_pending[instance.id] = true end
         state.running[#state.running + 1] = instance
         if instance.desktop == state.desktop then actions.attach(state, instance.id) end
+    elseif event.kind == "failures" then
+        if event.display == tostring(process.pid()) then actions.invoke(state, "failures") end
     elseif event.kind == "attention" and event.id and event.focus then
         if state.views[event.id] then
             display_state.focus(state, event.id)
@@ -193,7 +195,7 @@ function M.apply(state: State, result: Result)
         local open = state.workspaces_open
         if open then workspace_menu.label(open, result.id, result.title) end
     elseif result.kind == "unseen" then
-        if result.unseen and not state.failures and display_state.shows_failures(state) then state.failed = true end
+        if result.unseen and display_state.shows_failures(state) then state.failed = true end
     elseif result.kind == "failures" then
         if state.failures then failures.loaded(state.failures, result.failures or {}, result.problem) end
     elseif result.kind == "shown" and result.desktop then

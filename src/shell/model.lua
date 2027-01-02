@@ -29,6 +29,9 @@ type Scene = {
 
 local M = {}
 
+-- The window the shell draws itself: the node's kept failures.
+M.FAILURES = "bee.shell.failures"
+
 local DEFAULT_WIDTH = 64
 local DEFAULT_HEIGHT = 20
 -- Compact frame size; displays that hold it open windows at least this large.

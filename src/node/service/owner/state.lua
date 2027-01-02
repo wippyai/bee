@@ -21,13 +21,14 @@ type CatalogApp = part_catalog.CatalogApp
 type Theme = part_catalog.Theme
 type DesktopReview = {review: confirmation.State, display: string, desktop: string}
 -- catalog_problem marks a stale catalog; watchers maps display to desktop;
--- desktop_reviews holds close confirmations; window_sizes maps display to sizes.
+-- desktop_reviews holds close confirmations; window_sizes maps display to sizes;
+-- failure_displays are this node's displays that show its kept failures.
 type State = {
     node: string, home_id: string,
     installed_apps: {CatalogApp}, installed_themes: {Theme}, default_theme: string?, current: appearance.Preferences,
     catalog_problem: string?, instances: {[string]: Instance}, by_pid: {[string]: string}, watchers: {[string]: string},
     window_sizes: {[string]: client.WindowSizes}, alerts: {[string]: client.Alert}, update_problems: {[string]: part_handover.UpdateProblem}, revision: integer,
-    desktop_reviews: {[string]: DesktopReview},
+    desktop_reviews: {[string]: DesktopReview}, failure_displays: {[string]: boolean},
 }
 
 function M.new(node: string, home_id: string): State
@@ -37,7 +38,8 @@ function M.new(node: string, home_id: string): State
     if not installed_themes then error("installed themes: " .. tostring(themes_error)) end
     return {node = node, home_id = home_id, installed_apps = installed_apps, installed_themes = installed_themes,
         default_theme = default_theme, current = part_catalog.stored_appearance(installed_themes, default_theme),
-        instances = {}, by_pid = {}, watchers = {}, window_sizes = {}, alerts = {}, update_problems = {}, revision = 0, desktop_reviews = {}}
+        instances = {}, by_pid = {}, watchers = {}, window_sizes = {}, alerts = {}, update_problems = {}, revision = 0, desktop_reviews = {},
+        failure_displays = {}}
 end
 
 function M.problem(state: State): string?
@@ -249,7 +251,8 @@ function M.handover(state: State): Saved
     end
     local saved_watchers: {SavedWatcher} = {}
     for pid, desktop in pairs(state.watchers) do
-        saved_watchers[#saved_watchers + 1] = {pid = pid, desktop = desktop, sizes = state.window_sizes[pid]}
+        saved_watchers[#saved_watchers + 1] = {pid = pid, desktop = desktop, sizes = state.window_sizes[pid],
+            failures = state.failure_displays[pid]}
     end
     local saved_alerts: {client.Alert} = {}
     for _, alert in pairs(state.alerts) do saved_alerts[#saved_alerts + 1] = alert end

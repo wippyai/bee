@@ -32,7 +32,7 @@ var StockApps = []App{
 }
 
 // StartEntries are the labels of the Start menu of a fresh desktop.
-var StartEntries = []string{"Agents", "Needs you", "Library", "Terminal", "Settings", "Processes", "Recent failures", "Bees", "Exit"}
+var StartEntries = []string{"Agents", "Needs you", "Library", "Terminal", "Settings", "Processes", "Bees", "Exit"}
 
 // footerMargin is the columns the shared footer leaves free at its right.
 const footerMargin = 2

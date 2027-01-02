@@ -338,6 +338,8 @@ function M.libraries(): {Case}
         ["Bee actions by a pattern"] = {actions = {"bee.*"}, resources = {ns .. ":main"}},
         ["a call of the causes function"] = {actions = {"funcs.call"}, resources = {"bee.diagnostics:recent"}},
         ["a call of the record function"] = {actions = {"funcs.call"}, resources = {"bee.diagnostics:record"}},
+        ["a call of the count function"] = {actions = {"funcs.call"}, resources = {"bee.diagnostics:count"}},
+        ["the count action"] = {actions = {"bee.diagnostics.count"}, resources = {ns .. ":main"}},
         ["a call of the service list"] = {actions = {"funcs.call"}, resources = {"bee.apps.processes:services"}},
         ["the service list action"] = {actions = {"bee.processes.services"}, resources = {ns .. ":main"}},
         ["a call of Bee functions by a pattern"] = {actions = {"funcs.call"}, resources = {"bee.*"}},

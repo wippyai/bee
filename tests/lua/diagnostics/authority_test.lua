@@ -162,6 +162,28 @@ local function define_tests()
             end
             test.eq(table.concat(holders, ","), "bee.harness.app:app")
         end)
+        test.it("is a count, and nothing else, to the Processes application", function()
+            local reply = assert(funcs.call("bee.diagnostics:record", {kind = "attempt", id = "authority-count", stage = "raise",
+                label = "Counted sk-bee-sentinel-count-91d2", reason = "it raised an unexpected error",
+                cause = "refused sk-bee-sentinel-count-91d2"}))
+            test.eq(assert(bounds.object(reply)).ok, true)
+            local held, identity = running("bee.apps.processes.app:app")
+            local answered, problem = funcs.new():with_actor(identity):with_scope(held):call("bee.diagnostics:count", {})
+            assert(not problem, tostring(problem))
+            local value = assert(bounds.object(answered))
+            local fields: {string} = {}
+            for name in pairs(value) do fields[#fields + 1] = name end
+            table.sort(fields)
+            test.eq(table.concat(fields, ","), "count,ok")
+            test.is_true((bounds.count(value.count) or 0) >= 1)
+            test.is_false(held:evaluate(identity, "bee.diagnostics.read", "bee:diagnostics_files") == "allow")
+        end)
+        test.it("is counted by one policy, and by no caller without it", function()
+            test.eq(table.concat(allowing("bee.diagnostics.count", "bee:diagnostics_files"), ","), "bee.apps.processes:failure_count," .. EVERYTHING)
+            local answered = funcs.new():with_actor(security.new_actor("bee.test.writer"))
+                :with_scope(scope({"bee.tests.diagnostics:caller_policy"})):call("bee.diagnostics:count", {})
+            test.eq(assert(bounds.object(answered)).code, "DENIED")
+        end)
         test.it("opens the store of raw causes from no other shipped policy", function()
             test.eq(table.concat(allowing("fs.get", "bee:diagnostics_files"), ","), "bee.diagnostics.security:ring," .. EVERYTHING)
             for _, id in ipairs(applications()) do

@@ -47,7 +47,7 @@ entries:
 - name: actions
   kind: library.lua
   source: file://actions.lua
-  modules: [process, funcs]
+  modules: [process, funcs, tty]
   imports:
     failures: bee.shell:failures
     bounds: bee.drivers.values:bounds
@@ -79,7 +79,6 @@ entries:
   source: file://input.lua
   modules: [tty]
   imports:
-    failures: bee.shell:failures
     client: bee.node:client
     model: bee.shell:model
     layout: bee.shell:layout

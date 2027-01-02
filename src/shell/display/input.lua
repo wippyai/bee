@@ -11,7 +11,6 @@ local title_editor = require("title_editor")
 local copy = require("copy")
 local workspace_menu = require("workspace_menu")
 local part_handover = require("part_handover")
-local failures = require("failures")
 local display_state = require("display_state")
 local actions = require("actions")
 local M = {}
@@ -70,16 +69,15 @@ end
 local function send_focused(state: State, event: tty.InputEvent)
     local id = input_focus(state)
     local view = state.views[id]
-    if view then
-        if state.alerts[id] and event.type == "key" and not event.ctrl and not event.alt then
+    if view or id == model.FAILURES then
+        if view and state.alerts[id] and event.type == "key" and not event.ctrl and not event.alt then
             local key = event.key:lower()
             if key == "a" or key == "d" or key == "f" or key:match("^[1-4]$") then
                 local snapshot = view:snapshot()
                 if state.presented_focus ~= id or not snapshot or snapshot.revision ~= state.presented_revisions[id] then return end
             end
         end
-        local sent, err = view:send(event)
-        if not sent then state.status = tostring(err) end
+        actions.deliver(state, id, event)
     end
 end
 
@@ -154,7 +152,7 @@ local function on_mouse(state: State, event: tty.MouseEvent)
             end
             if not state.capture and win.mode ~= "collapsed" and layout.contains(body, x, y) then
                 local content = state.contents[win.id]
-                if state.views[win.id] then actions.copied(state, win.id, copy.pointer(state.clip, win.id, body, content and content.rows or {}, event, display_state.drags(state, win.id))) end
+                if content then actions.copied(state, win.id, copy.pointer(state.clip, win.id, body, content and content.rows or {}, event, display_state.drags(state, win.id))) end
             end
             return
         end
@@ -294,11 +292,6 @@ function M.on_input(state: State, event: tty.TTYEvent): boolean
             set_scene(state, model.personalize(scene(state), response.state.id, response.state.left .. response.state.right, response.state.accent))
             state.editor = nil
         elseif response.action == "cancel" then state.editor = nil end
-        return false
-    end
-    local panel = state.failures
-    if panel and display_state.shows_failures(state) then
-        if failures.respond(panel, state.width, state.height, event) then state.failures = nil end
         return false
     end
     if copy.engaged(state.clip) then

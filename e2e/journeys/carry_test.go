@@ -239,17 +239,13 @@ func (j *journey) quiet(t *testing.T, d *bee.Display) {
 	}
 	j.expect(t, "no request waits and no failure is told", needs, asked)
 	j.closeWindow(t, d)
-	failures := j.do(t, d, "Recent failures opens", choose(t, d, "Recent failures"),
-		term.Where("the Recent failures panel", func(s term.Snapshot) bool { _, open := ui.RecentFailures(s); return open }))
+	failures := j.openFailures(t, d)
 	var recorded error
 	if panel, _ := ui.RecentFailures(failures); panel.Count != 0 {
 		recorded = fmt.Errorf("%d recent failures: %s", panel.Count, strings.Join(panel.Lines, " | "))
 	}
 	j.expect(t, "Recent failures is empty", failures, recorded)
-	j.do(t, d, "close Recent failures", key(d, "esc"), term.Where("the desktop", func(s term.Snapshot) bool {
-		_, open := ui.RecentFailures(s)
-		return !open
-	}))
+	j.do(t, d, "close Recent failures", key(d, "esc"), failuresGone())
 }
 
 // previousClient pairs a client on the previous release, whose request list

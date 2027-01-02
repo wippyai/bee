@@ -36,8 +36,9 @@ local function free_desktop(state: State): (string?, string?)
     return created.id, nil
 end
 
--- Shows the asked desktop unless shown elsewhere; strict requires it free.
-function M.watch(state: State, caller: string, desktop: unknown, strict: unknown, sizes: unknown): protocol.Reply
+-- Shows the asked desktop unless shown elsewhere; strict requires it free. A
+-- display of this node says whether it shows the node's kept failures.
+function M.watch(state: State, caller: string, desktop: unknown, strict: unknown, sizes: unknown, failures: unknown): protocol.Reply
     if strict ~= nil and type(strict) ~= "boolean" then
         return protocol.fail("watch strict must be a boolean")
     end
@@ -71,6 +72,7 @@ function M.watch(state: State, caller: string, desktop: unknown, strict: unknown
     end
     state.watchers[caller] = chosen or ""
     state.window_sizes[caller] = client.window_sizes(sizes)
+    state.failure_displays[caller] = (failures == true and protocol.node_of(caller) == state.node) or nil
     node_state.announce_workspaces(state)
     local value = node_state.snapshot(state, caller)
     value.desktop = chosen
@@ -80,7 +82,7 @@ end
 
 function M.leave(state: State, caller: string): protocol.Reply
     if state.watchers[caller] then
-        state.watchers[caller], state.window_sizes[caller] = nil, nil
+        state.watchers[caller], state.window_sizes[caller], state.failure_displays[caller] = nil, nil, nil
         process.unmonitor(caller)
         node_state.announce_workspaces(state)
     end
@@ -98,6 +100,20 @@ function M.show(state: State, caller: string, desktop: unknown, sizes: unknown):
     node_state.broadcast(state, {kind = "catalog"})
     node_state.announce_workspaces(state)
     return protocol.ok({desktop = desktop})
+end
+
+-- For the app calling from its window: whether the display showing it is one
+-- that shows the node's kept failures, and with open that display opens them.
+function M.failures(state: State, caller: string, open: unknown): protocol.Reply
+    local id = state.by_pid[caller]
+    local instance = id and state.instances[id] or nil
+    if not instance then return protocol.fail("failures are asked for from an app window") end
+    local display: string? = nil
+    for pid, desktop in pairs(state.watchers) do
+        if desktop == instance.desktop and state.failure_displays[pid] then display = pid end
+    end
+    if display and open == true then node_state.broadcast(state, {kind = "failures", display = display}) end
+    return protocol.ok({own = display ~= nil})
 end
 
 function M.add_workspace(state: State, path: unknown, label: unknown): protocol.Reply

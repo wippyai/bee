@@ -1,6 +1,7 @@
 -- MIT. A display's requests of its node: node calls run in coroutines and report
 -- tagged with their connection, so input and cancellation stay live.
 local process = require("process")
+local tty = require("tty")
 local funcs = require("funcs")
 local bounds = require("bounds")
 local failures = require("failures")
@@ -107,7 +108,7 @@ function M.show(state: State, next_desktop: string)
         end
     end
     for _, win in ipairs(display_state.scene(state).windows) do
-        if not live[win.id] then display_state.forget(state, win.id) end
+        if not live[win.id] and win.id ~= model.FAILURES then display_state.forget(state, win.id) end
     end
 end
 
@@ -134,9 +135,10 @@ function M.connect(state: State, requested: string, leaving: string?)
     local watch_job = state.jobs.watch_job
     state.reported = screen(state)
     local sizes = display_state.window_sizes(state.width, state.height)
+    local shows = display_state.shows_failures(state)
     run(state, function(): Result
         if leaving then client.call(leaving, "leave", {}) end
-        return watch_job(node, requested, stamp, sizes, strict)
+        return watch_job(node, requested, stamp, sizes, strict, shows)
     end)
 end
 local connect = M.connect
@@ -154,7 +156,6 @@ function M.retarget(state: State, node: string, gone: boolean?, requested: strin
     state.running, state.catalog, state.workspaces, state.desktops = {}, {}, {}, {}
     state.alerts, state.app_dialogs, state.modal = {}, {}, nil
     state.alert_popup, state.alert_fade, state.start = false, nil, nil
-    state.failures = nil
     state.catalog_problem = nil
     state.desktop = ""
     state.strict_desktop = false
@@ -209,14 +210,29 @@ local call = M.call
 
 function M.close_app(state: State, id: string)
     if id == "" then return end
+    if id == model.FAILURES then display_state.close_failures(state); return end
     call(state, "close", {id = id})
 end
 local close_app = M.close_app
 
+-- Gives an event to the content of window id: its app, or the shell's window.
+function M.deliver(state: State, id: string, event: tty.InputEvent)
+    if id == model.FAILURES then
+        local panel = state.failures
+        local width, height = display_state.body_size(state, id)
+        if panel and width and height and display_state.shows_failures(state)
+            and failures.respond(panel, width, height, event) then display_state.close_failures(state) end
+        return
+    end
+    local view = state.views[id]
+    if not view then return end
+    local sent, err = view:send(event)
+    if not sent then state.status = tostring(err) end
+end
+
 -- App events, clipboard text and status.
 function M.copied(state: State, id: string?, outcome: copy.Outcome)
-    local view = id and state.views[id]
-    if view then for _, item in ipairs(outcome.forward) do view:send(item) end end
+    if id then for _, item in ipairs(outcome.forward) do M.deliver(state, id, item) end end
     local value = outcome.copy
     if value then
         local done, err = state.surface:clipboard(value)
@@ -350,7 +366,8 @@ function M.invoke(state: State, action: string, selected_target: string?)
     end
     if action == "failures" then
         if display_state.shows_failures(state) then
-            state.failures, state.failed, state.workspaces_open = failures.new(), false, nil
+            display_state.open_failures(state)
+            state.failed, state.workspaces_open = false, nil
             M.load_failures(state)
         end
     elseif action == "attention" then

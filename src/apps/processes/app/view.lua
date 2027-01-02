@@ -8,7 +8,22 @@ local viz = require("viz")
 local hive = require("hive")
 type Row = {pid: string, source: string, state: string, steps: integer?}
 type Frame = {rows: {string}, hits: {frame.Hit}, controls: frame.Controls?, capacity: integer, offset: integer}
+-- own: the display showing this window shows the node's kept failures; count is
+-- known there.
+type Failures = {own: boolean, count: integer?}
 local M = {}
+M.ELSEWHERE = "Recent failures are shown on the node's own display"
+
+local function failures_button(failures: Failures?): frame.Button?
+    if not failures or not failures.own then return nil end
+    local count = failures.count and " (" .. tostring(failures.count) .. ")" or ""
+    return {kind = "failures", key = "F", label = "Recent failures" .. count, enabled = true}
+end
+
+local function elsewhere(failures: Failures?, status: string): string
+    if status == "" and failures and not failures.own then return M.ELSEWHERE end
+    return status
+end
 -- A service exiting without error finished; with error it stopped.
 local function service_state(item: probe.Service): string
     if item.state == "exited" and not item.errored then return "done" end
@@ -70,7 +85,7 @@ local HINTS = frame.hints({{key = "Tab", verb = "switch"}, {key = "Esc", verb = 
 local MORE = frame.hints({{key = "↑↓", verb = "select"}, {key = "S", verb = "sort"}, {key = "P", verb = "pause"}, {key = "Del", verb = "stop"}})
 function M.draw(width: integer, height: integer, snapshot: probe.Snapshot, history: history_values.History,
     preferences: appearance.Preferences, selected: string, offset: integer, paused: boolean,
-    status: string, confirming: boolean, services: boolean, rows: {Row}, by_steps: boolean): Frame
+    status: string, confirming: boolean, services: boolean, rows: {Row}, by_steps: boolean, failures: Failures?): Frame
     local painter = frame.new(width, height, preferences)
     local footer_buttons: {frame.Button} = {}
     local theme = painter.theme
@@ -134,8 +149,9 @@ function M.draw(width: integer, height: integer, snapshot: probe.Snapshot, histo
             {kind = "sort", key = "S", label = by_steps and (services and "Sort: restarts" or "Sort: steps") or "Sort: name", enabled = true},
             {kind = "stop", key = "Del", label = "Stop app", enabled = not services and selected ~= "", primary = confirming},
         }
+        footer_buttons[#footer_buttons + 1] = failures_button(failures)
     end
-    local footer = text.bound(status ~= "" and status or (snapshot.error or ""), 512)
+    local footer = text.bound(elsewhere(failures, status ~= "" and status or (snapshot.error or "")), 512)
     if confirming then footer = "Stop selected app?" end
     frame.footer(painter, footer, confirming and "Enter confirms · Esc cancels" or HINTS, MORE, footer_buttons)
     return {rows = frame.rows(painter), hits = painter.hits, controls = frame.controls(painter), capacity = window.capacity, offset = window.offset}
@@ -154,7 +170,7 @@ end
 
 -- Hive heap and goroutine charts with one line per node, then node rows.
 function M.draw_hive(width: integer, height: integer, nodes: {hive.Node}, preferences: appearance.Preferences,
-    selected: string, offset: integer, paused: boolean, status: string): Frame
+    selected: string, offset: integer, paused: boolean, status: string, failures: Failures?): Frame
     local painter = frame.new(width, height, preferences)
     local footer_buttons: {frame.Button} = {}
     local theme = painter.theme
@@ -215,8 +231,9 @@ function M.draw_hive(width: integer, height: integer, nodes: {hive.Node}, prefer
         footer_buttons = {
             {kind = "pause", key = "P", label = paused and "Resume" or "Pause", enabled = true, active = paused},
         }
+        footer_buttons[#footer_buttons + 1] = failures_button(failures)
     end
-    frame.footer(painter, text.bound(status, 512), HIVE_HINTS, HIVE_MORE, footer_buttons)
+    frame.footer(painter, text.bound(elsewhere(failures, status), 512), HIVE_HINTS, HIVE_MORE, footer_buttons)
     return {rows = frame.rows(painter), hits = painter.hits, controls = frame.controls(painter), capacity = window.capacity, offset = window.offset}
 end
 return M

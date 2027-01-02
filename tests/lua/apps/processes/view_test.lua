@@ -40,6 +40,19 @@ local function define_tests()
             test.contains(shown, "wippy.relay:central.service")
             test.contains(shown, "failed")
         end)
+        test.it("offers the count of kept failures on the node's own display and says where they are elsewhere", function()
+            local listed: probe.Snapshot = {processes = {}, services = {}, heap = 1048576, heap_objects = 1, reserved = 2097152,
+                gc_cycles = 1, goroutines = 2, error = "", queue = 0, executed = 0, host_executed = {}}
+            local function shown(failures: view.Failures?): string
+                local drawn = view.draw(100, 24, listed, history_values.new_history(), appearance.defaults(), "", 0, false, "", false, false,
+                    view.items(listed, false), false, failures)
+                return tty.text.plain(table.concat(drawn.rows, "\n"))
+            end
+            test.contains(shown({own = true, count = 3}), "F Recent failures (3)")
+            local away = shown({own = false})
+            test.contains(away, "Recent failures are shown on the node's own display")
+            test.is_nil((away:find("Recent failures (", 1, true)))
+        end)
         test.it("draws a failed service's status and none of the error the supervisor holds", function()
             local sample = probe.sample_with({
                 hosts = function(): (unknown, unknown?) return {}, nil end,

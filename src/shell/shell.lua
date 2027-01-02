@@ -39,6 +39,11 @@ local function paint(state: State)
         state.surface:present(chrome.loader(state.width, state.height, state.status), {width = state.width, height = state.height})
         return
     end
+    -- A notice the open window answers is read there.
+    if state.failed and display_state.reads_failures(state) then
+        state.failed = false
+        actions.load_failures(state)
+    end
     display_state.fit(state)
     local current = display_state.scene(state)
     local reviews: {[string]: client.Review} = {}
@@ -48,8 +53,7 @@ local function paint(state: State)
         {reviews = reviews, alert = display_state.current_alert(state), alert_popup = state.alert_popup, start = state.start,
             catalog = state.catalog, destinations = menu.destinations(state.desktops, state.desktop), editor = state.editor,
             modal = state.modal, copy = copy.overlay(state.clip), workspaces = state.workspaces_open,
-            own = display_state.shows_failures(state), failed = state.failed and display_state.shows_failures(state),
-            failures = state.failures})
+            own = display_state.shows_failures(state), failed = state.failed and display_state.shows_failures(state)})
     state.tab_hits = drawn.tabs
     assert(state.surface:present(drawn.rows, {width = state.width, height = state.height, cursor = drawn.cursor}))
     state.presented_focus = current.focus
@@ -85,6 +89,7 @@ local function display(target: string, saved: Saved?, launch: Launch?, requested
     local upgrading = false
     actions.connect(state, state.desktop)
     if own then actions.check_failures(state) end
+    if state.failures then actions.load_failures(state) end
     paint(state)
     if saved then seam.call("bee.shell.shell.resumed") end
     local quit_on_replay = false
@@ -109,7 +114,6 @@ local function display(target: string, saved: Saved?, launch: Launch?, requested
         elseif (attention and chosen.channel == attention) or (kept and chosen.channel == kept) then
             if not chosen.ok then
                 if chosen.channel == attention then attention = nil else kept = nil end
-            elseif state.failures then actions.load_failures(state)
             else state.failed = true end
         elseif chosen.channel == lifecycle then
             local event = chosen.value

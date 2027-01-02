@@ -77,9 +77,13 @@ Two limits hold:
 - The Agents app, its picker and its execution entry run as one process, so on
   this runtime recording authority cannot be narrower than that process.
 
-The person reads it in Recent failures, a panel of the shell of the node's own
-terminal, offered in its Start menu and by its notice. A `bee client` display, on
-this machine or another, and a shell showing another node offer neither.
+The person reads it in Recent failures, a window the shell of the node's own
+terminal draws itself, opened from its notice, its desktop menu or Processes. A
+`bee client` display, on this machine or another, and a shell showing another
+node offer none of these. Processes holds `bee.diagnostics.count`, which answers
+the number of kept failures and none of their text, and asks the node to open the
+window on such a display; the window is not kept across a node or display
+restart.
 
 A process running as the same OS user, such as a native agent or Terminal, can
 read the file: this boundary does not keep it out. The runtime's supervisor

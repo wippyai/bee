@@ -6,8 +6,9 @@ local logger = require("logger")
 local store = require("store")
 local bounds = require("bounds")
 local M = {}
-type Reply = {ok: boolean, code: string?, entries: unknown?, unseen: boolean?}
+type Reply = {ok: boolean, code: string?, entries: unknown?, unseen: boolean?, count: integer?}
 local READ = "bee.diagnostics.read"
+local COUNT = "bee.diagnostics.count"
 local RECORD = "bee.diagnostics.record"
 
 -- The ring's single writer, on one worker.
@@ -38,6 +39,14 @@ function M.record(value: unknown): Reply
         if not sent then logger:error("A kept failure raised no notice", {kind = subject.kind, id = subject.id}) end
     end
     return {ok = true}
+end
+
+-- The number of kept failures and nothing of them.
+function M.count(): Reply
+    if not security.can(COUNT, store.RESOURCE) then return {ok = false, code = "DENIED"} end
+    local entries, _, problem = store.recent()
+    if problem or not entries then return {ok = false, code = "STORAGE"} end
+    return {ok = true, count = #entries}
 end
 
 -- summary: whether anything is new; seen: the person opened the list.

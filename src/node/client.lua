@@ -20,10 +20,11 @@ type Desktop = {id: string, title: string, workspace: string, shown: boolean}
 -- revision orders events after the applied snapshot. opened and moved carry the
 -- instance; closed id and problem; appearance, workspaces, catalog, title, dialog,
 -- dialog_closed, attention (focus: give it the keyboard). problem on catalog or
--- snapshot: the app list is stale.
+-- snapshot: the app list is stale. failures asks display to show the node's kept
+-- failures.
 type Alert = {id: string, count: integer, title: string, approval_id: string, failed: boolean?, installed: boolean?, app: string?, desktop: string?, workspace: string?}
 type Event = {review: Review?, changed: boolean?, alert: Alert?, kind: string, revision: integer, instance: Instance?, id: string?, appearance: appearance.Preferences?,
-    workspaces: {Workspace}?, desktops: {Desktop}?, apps: {App}?, title: string?, dialog: Dialog?, attention: boolean?, problem: string?, focus: boolean?}
+    workspaces: {Workspace}?, desktops: {Desktop}?, apps: {App}?, title: string?, dialog: Dialog?, attention: boolean?, problem: string?, focus: boolean?, display: string?}
 -- owner is the node owner PID; supervisor's exit means the node stopped; desktop
 -- is the watch's choice; revision is the last included event.
 type State = {alerts: {Alert}?, node: string, owner: string, supervisor: string, revision: integer, home: string, desktop: string?, appearance: appearance.Preferences,
@@ -217,6 +218,9 @@ function M.event(data: unknown): Event?
         if data.changed == true then event.changed = true end
         if data.focus == true then event.focus = true end
         if data.kind == "closed" and type(data.problem) == "string" then event.problem = data.problem end
+    elseif data.kind == "failures" then
+        if type(data.display) ~= "string" then return nil end
+        event.display = data.display
     elseif data.kind == "review" then
         if type(data.id) ~= "string" then return nil end
         event.id, event.review = data.id, M.review(data.review)

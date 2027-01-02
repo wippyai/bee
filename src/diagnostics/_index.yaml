@@ -52,6 +52,18 @@ entries:
     bounds: bee.drivers.values:bounds
   security:
     policies: [bee.diagnostics.security:ring, bee.diagnostics.security:ring_writer]
+- name: count
+  kind: function.lua
+  meta:
+    comment: Answers how many failures are kept, without any of their text, to a caller allowed bee.diagnostics.count
+  source: file://methods.lua
+  method: count
+  modules: [security, funcs, events, logger]
+  imports:
+    store: bee.diagnostics:store
+    bounds: bee.drivers.values:bounds
+  security:
+    policies: [bee.diagnostics.security:ring]
 - name: kernel
   kind: registry.entry
   meta:

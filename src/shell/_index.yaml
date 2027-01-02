@@ -83,6 +83,7 @@ entries:
   modules: [tty, time]
   imports:
     frame: bee.ui:frame
+    appearance: bee.ui:appearance
     wrap: bee.harness.app:wrap
     utf8_text: bee.values:text
     diagnostic_text: bee.diagnostics:text
@@ -103,7 +104,6 @@ entries:
     layout: bee.shell:layout
     appearance: bee.ui:appearance
     workspace_menu: bee.shell:workspace_menu
-    failures: bee.shell:failures
     chrome: bee.shell:chrome
     menu: bee.shell:menu
     popup: bee.ui:popup

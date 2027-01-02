@@ -60,7 +60,7 @@ version, which reattaches their viewports and redraws.
 A display calls the node through `bee.node:client` over the Hive and watches
 its events: opened and moved instances, closed instances, appearance,
 workspaces and desktops, the installed app catalog, title changes, app
-dialogs and attention requests. Keyboard help and MCP clients open from the desktop context menu (right-click the background). Agents also opens MCP clients with M. Apps ask the person confirm or text questions
+dialogs and attention requests. Keyboard help and MCP clients open from the desktop context menu (right-click the background), and on the node's own display so does Recent failures, a window the shell draws itself. Agents also opens MCP clients with M. Apps ask the person confirm or text questions
 through `client.query`; the node shows the dialog on the displays watching the
 desktop and returns the answer to the app. A display that starts watching
 receives the pending dialogs. An app that needs the person raises an

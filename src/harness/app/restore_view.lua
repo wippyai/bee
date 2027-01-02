@@ -29,7 +29,7 @@ end
 function M.failed(width: integer, height: integer, preferences: appearance.Preferences, status: string,
     footer: string): frame.View
     return screen(width, height, preferences, {{y = 3, text = "Agent launch failed"}, {y = 5, text = status},
-        {y = 7, text = "Causes Bee kept are in BEE → Recent failures on this node.", role = "muted"}}, footer)
+        {y = 7, text = "Causes Bee kept: Processes → Recent failures, on this node.", role = "muted"}}, footer)
 end
 
 -- While an earlier agent may run, the person can declare it gone; what it left

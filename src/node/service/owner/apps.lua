@@ -112,6 +112,7 @@ function M.restore(state: State, value: unknown): boolean
             if type(item) == "table" and type(item.pid) == "string" and type(item.desktop) == "string" then
                 state.watchers[item.pid] = item.desktop
                 state.window_sizes[item.pid] = client.window_sizes(item.sizes)
+                state.failure_displays[item.pid] = item.failures == true or nil
             end
         end
     end
@@ -557,7 +558,7 @@ end
 
 function M.exited(state: State, pid: string, problem: string?)
     if state.watchers[pid] then
-        state.watchers[pid], state.window_sizes[pid] = nil, nil
+        state.watchers[pid], state.window_sizes[pid], state.failure_displays[pid] = nil, nil, nil
         node_state.announce_workspaces(state)
     end
     local id = state.by_pid[pid]

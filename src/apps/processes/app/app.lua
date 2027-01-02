@@ -15,8 +15,11 @@ local clock = require("clock")
 local hive = require("hive")
 local application = require("application")
 local confirmation = require("confirmation")
+local funcs = require("funcs")
+local bounds = require("bounds")
 
-type Result = {problem: string?, samples: {hive.Sample}?}
+type Failures = {own: boolean, count: integer?}
+type Result = {problem: string?, samples: {hive.Sample}?, failures: Failures?, asked: boolean?}
 
 local function sample_hive(): Result
     local samples: {hive.Sample} = {}
@@ -25,6 +28,19 @@ local function sample_hive(): Result
         samples[#samples + 1] = hive.decode(node, value, problem)
     end
     return {samples = samples}
+end
+
+-- Asks node about the display showing this window; open also presents the
+-- node's kept failures there. The count is read only on such a display.
+local function ask_failures(node: string, open: boolean): Result
+    local value, problem = client.call(node, "failures", {open = open})
+    if not value then return {asked = open, problem = problem} end
+    if value.own ~= true then return {asked = open, failures = {own = false}} end
+    local raw, call_error = funcs.call("bee.diagnostics:count", {})
+    local reply = bounds.object(raw)
+    local count: integer? = nil
+    if not call_error and reply and reply.ok == true then count = bounds.count(reply.count) end
+    return {asked = open, failures = {own = true, count = count}}
 end
 
 local function stop_app(node: string, instance_id: string, execution_id: string?): Result
@@ -63,6 +79,16 @@ local function main(value: unknown)
         if hive_sampling then return end
         hive_sampling = true
         coroutine.spawn(function() results:send(sample_hive()) end)
+    end
+    local failures: Failures? = nil
+    local failures_asking = false
+    local function failures_round()
+        if failures_asking then return end
+        failures_asking = true
+        coroutine.spawn(function() results:send(ask_failures(node, false)) end)
+    end
+    local function show_failures()
+        coroutine.spawn(function() results:send(ask_failures(node, true)) end)
     end
     local function set_mode(next_mode: string)
         mode = next_mode
@@ -153,11 +179,12 @@ local function main(value: unknown)
         end
     end
     order()
+    failures_round()
     while running do
         if dirty then
             local drawn = mode == "hive"
-                and view.draw_hive(width, height, hive.nodes(hive_state), preferences, hive_selected, offset, paused, status)
-                or view.draw(width, height, snapshot, history, preferences, selected, offset, paused, status, confirmation.active(review), services, rows, by_steps)
+                and view.draw_hive(width, height, hive.nodes(hive_state), preferences, hive_selected, offset, paused, status, failures)
+                or view.draw(width, height, snapshot, history, preferences, selected, offset, paused, status, confirmation.active(review), services, rows, by_steps, failures)
             frame.render(drawn, menu, preferences)
             hits, capacity, offset = drawn.hits, drawn.capacity, drawn.offset
             assert(output:present(drawn.rows, {width = width, height = height, cursor = {x = 1, y = 1, visible = false}}))
@@ -172,12 +199,19 @@ local function main(value: unknown)
             if event.value.kind == process.event.CANCEL then break end
         elseif ticks and event.channel == ticks then
             if mode == "hive" then hive_round() else sample() end
+            failures_round()
         elseif event.channel == changes then
             preferences = appearance.chosen(event.value:payload():data())
             dirty = true
         elseif event.channel == results then
             local result = event.value
-            if result.samples then
+            if result.asked ~= nil then
+                if not result.asked then failures_asking = false end
+                if result.failures then failures = result.failures end
+                if result.asked and result.problem then status = "Recent failures are unavailable: " .. result.problem end
+                if result.asked and failures and not failures.own then status = view.ELSEWHERE end
+                dirty = true
+            elseif result.samples then
                 hive_sampling = false
                 hive.record(hive_state, result.samples)
                 if hive_selected == "" then hive_selected = node end
@@ -222,6 +256,7 @@ local function main(value: unknown)
                     elseif data.key == "s" and mode ~= "hive" then by_steps = not by_steps; order(); reveal(); dirty = true
                     elseif data.key == " " or data.key == "p" then toggle_pause()
                     elseif (key == "delete" or key == "del") and mode == "processes" then end_app()
+                    elseif data.key == "f" then show_failures()
                     elseif key == "esc" or key == "escape" then running = false end
                 elseif data.type == "mouse" then
                     local x, y = math.floor(tonumber(data.x) or 1), math.floor(tonumber(data.y) or 1)
@@ -234,6 +269,7 @@ local function main(value: unknown)
                             set_mode(kind); order(); dirty = true
                         elseif kind == "sort" and not confirmation.active(review) then by_steps = not by_steps; order(); reveal(); dirty = true
                         elseif kind == "stop" and not confirmation.active(review) then end_app()
+                        elseif kind == "failures" then show_failures()
                         elseif hit and kind == "row" then
                             if mode == "hive" then hive_selected = hit.key
                             else selected = hit.key; confirmation.cancel(review); status = "" end

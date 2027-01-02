@@ -13,6 +13,7 @@ local exec = require("exec")
 local events = require("events")
 local json = require("json")
 local hash = require("hash")
+local peer_route = require("peer_route")
 local bounds = require("bounds")
 local folders = require("folders")
 local configuration = require("configuration")
@@ -226,7 +227,7 @@ local function define_tests()
         local function id_of_tools(): string
             local id = fresh("window-trust-caller")
             local tools: {Object} = {}
-            for _, name in ipairs({"thread_read", "session_open", "session_run", "session_send", "session_await", "session_list"}) do
+            for _, name in ipairs({"thread_read", "session_open", "session_run", "session_send", "session_await", "session_list", "question"}) do
                 tools[#tools + 1] = {tool = name, scope = {}}
             end
             local saved = reply_of(person():call("bee.harness.binding:call", {operation = "put", workspace_id = workspace,
@@ -628,6 +629,92 @@ local function define_tests()
                     refused(reply, "set the profile's folder trust to ask")
                     test.eq(#pending(), 0)
                 end
+            end)
+        end)
+        -- What another bee of the hive gets over the approvals route.
+        local function peer(op: string, args: Object): (string, Object)
+            local served = object(peer_route.serve({peer = "window-trust-peer", op = op, args = args}))
+            assert(served.ok == true, tostring(json.encode(served)))
+            return assert(json.encode(served.value)), object(served.value)
+        end
+        local function lacks(text: string, marker: string, where: string)
+            test.is_nil((text:find(marker, 1, true)), where .. " carries the file's content")
+        end
+        local MARKER = "guard-only-on-this-bee"
+        test.it("keeps the folder's configuration with this bee's own Needs you", function()
+            with_host(function()
+                local parent, tool = agent()
+                local profile = save_profile()
+                local path, absolute = folder("local-only")
+                write(absolute .. "/" .. HOOKS, hooks("./" .. MARKER .. ".sh"))
+                local announced = assert(events.subscribe("bee.attention"))
+                local subscription = assert(events.subscribe("bee.attention", "approval.requested"))
+                local future = open(person(), profile, path)
+                local asked_row: Object? = nil
+                local row = answer(subscription, "approved", future, function()
+                    local waiting = pending()[1]
+                    asked_row = waiting
+                    local id = waiting.approval_id
+                    -- The record holds no thread, so no thread record is written.
+                    test.is_nil(waiting.thread_id)
+                    test.is_nil(waiting.binding)
+
+                    local snapshot, page = peer("feed_snapshot", {workspace_id = workspace, limit = 64})
+                    lacks(snapshot, MARKER, "the approval feed")
+                    local listed = object(page.value)
+                    test.eq(#list(listed.items), 0)
+                    local events_page = peer("feed_read_after", {workspace_id = workspace, cursor = 0, limit = 64,
+                        expected_scope_revision = listed.scope_revision})
+                    lacks(events_page, MARKER, "the approval feed's changes")
+                    local read, refused_read = peer("read", {approval_id = id})
+                    lacks(read, MARKER, "a peer's read")
+                    test.eq(object(refused_read.error).code, "DENIED")
+                    local decided, refused_decide = peer("decide", {approval_id = id, expected_revision = waiting.revision,
+                        proposal_digest = waiting.proposal_digest, decision = "approved"})
+                    lacks(decided, MARKER, "a peer's decision")
+                    test.eq(object(refused_decide.error).code, "DENIED")
+
+                    local asked = tool("question", {operation = "read", approval_id = id})
+                    test.eq(asked.ok, false, tostring(json.encode(asked)))
+                    lacks(assert(json.encode(asked)), MARKER, "the agent's question tool")
+                end)
+                subscription:close()
+                test.contains(assert(json.encode(object(row.proposal).payload)), MARKER)
+                local session = started(result(future))
+                local kept = reply_of(decider():call("bee.approvals.binding:grant", {operation = "list", workspace_id = workspace}))
+                lacks(assert(json.encode(kept)), MARKER, "the grant")
+                local read = peer("read", {approval_id = row.approval_id})
+                lacks(read, MARKER, "a peer's read of the decided request")
+                local ring = reply_of(funcs.new():with_actor(assert(security.new_actor("window-trust-shell")))
+                    :with_scope(scope_of({"bee.shell:diagnostics"})):call("bee.diagnostics:recent", {}))
+                lacks(assert(json.encode(ring)), MARKER, "the diagnostics ring")
+                local seen = 0
+                while true do
+                    local event = channel.select({announced:channel():case_receive(), default = true})
+                    if event.default then break end
+                    seen = seen + 1
+                    lacks(assert(json.encode(event.value)), MARKER, "an announcement")
+                end
+                announced:close()
+                test.is_true(seen > 0)
+                test.not_nil(asked_row)
+                stop(session)
+                stop(parent)
+            end)
+        end)
+        test.it("lets a hive peer see a folder trust question that holds no file content", function()
+            with_host(function()
+                local profile = save_profile()
+                local path = folder("shared")
+                local subscription = assert(events.subscribe("bee.attention", "approval.requested"))
+                local future = open(person(), profile, path)
+                local row = answer(subscription, "denied", future, function()
+                    local snapshot = peer("feed_snapshot", {workspace_id = workspace, limit = 64})
+                    test.contains(snapshot, tostring(pending()[1].approval_id))
+                end)
+                subscription:close()
+                test.eq(row.policy, "configuration-setup")
+                result(future)
             end)
         end)
         test.it("starts the definition without a saved profile", function()

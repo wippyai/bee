@@ -73,14 +73,17 @@ function M.run(plan: resolution.Plan, workspace: string, root_ref: string, subpa
     -- The card shows this content, and the approval grants exactly it.
     local files: {Object} = {}
     for _, file in ipairs(config.files) do files[#files + 1] = {path = file.path, content = file.content} end
-    if #files > 0 then target.project_config = files end
+    -- A request holding file content is read and decided on this node alone:
+    -- hive peers reach the requests their policy admits them to.
+    local policy = "configuration-setup"
+    if #files > 0 then target.project_config, policy = files, "folder-configuration" end
     if existing then
         local differences: {Object} = {}
         for _, change in ipairs(config.changes) do differences[#differences + 1] = {path = change.path, change = change.change} end
         target.project_config_changes = differences
     end
     local view, wait_error = ask.person(invoke, ask.changes, {contract_version = 2, workspace_id = workspace,
-        idempotency_key = "folder-consent:" .. assert(uuid.v7()), request_kind = "permission", policy = "configuration-setup",
+        idempotency_key = "folder-consent:" .. assert(uuid.v7()), request_kind = "permission", policy = policy,
         presentation = "inbox", proposal = {kind = "operation", ref = profile_grants.FOLDER_TRUST, revision = "1", payload = target},
         prompt = {text = M.prompt(plan.choice.binding.driver_id, saved_name, physical)}})
     if not view then return wait_error end

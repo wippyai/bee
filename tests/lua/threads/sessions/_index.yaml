@@ -27,8 +27,9 @@ entries:
   meta: {type: test, suite: bee, timeout: 420s}
   modules: [funcs, security, registry, process, channel, time, system, uuid, env, exec, events, json, hash]
   security:
-    policies: [bee.tests.harness:apply_test_policy, bee.placement.native.security:placement_exec_policy, bee.node.security:workspace_folder_read_policy]
+    policies: [bee.tests.harness:apply_test_policy, bee.placement.native.security:placement_exec_policy, bee.node.security:workspace_folder_read_policy, bee.tests.approvals:peer_route_test_policy]
   imports:
+    peer_route: bee.approvals.service:peer
     test: wippy.test:test
     bounds: bee.drivers.values:bounds
     folders: bee.node:folders

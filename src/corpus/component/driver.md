@@ -68,6 +68,12 @@ symbolic link or lies behind one, is not a regular file, cannot be read, is not
 UTF-8 text, or that takes the files together past 6144 bytes is refused. A file
 in a further writable root is refused: no approval covers it.
 
+A request holding file content is filed under the `folder-configuration`
+approver policy, which admits this node's Needs you alone: hive peers neither
+read nor decide it, and it appears on no other machine. The content lives in that
+approval request's row, which approval retention keeps while the grant stands and
+seven days past the request's deadline; the grant holds paths and digests.
+
 The check covers the named files at agent start. Scripts their commands call are
 the folder's own files and are not part of it. A file created or changed while
 the agent runs is checked at the next start, and the CLI reads the files itself
